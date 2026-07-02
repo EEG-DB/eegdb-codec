@@ -1,0 +1,16 @@
+*.dll
+*.so
+*.dylib
+*.test
+*.out
+bin/
+build/
+dist/
+__pycache__/
+*.py[cod]
+*.egg-info/
+.pytest_cache/
+.mypy_cache/
+python/eegdb_codec/eegdbcodec.dll
+python/eegdb_codec/libeegdbcodec.*
+python/eegdb_codec/*.h
