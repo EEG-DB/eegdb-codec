@@ -10,8 +10,8 @@ import (
 	"math"
 	"unsafe"
 
-	"github.com/tomuGo/eegdb-codec/pkg/common"
-	"github.com/tomuGo/eegdb-codec/pkg/compress"
+	"github.com/eegdb/eegdb-codec/pkg/common"
+	"github.com/eegdb/eegdb-codec/pkg/compress"
 )
 
 const (

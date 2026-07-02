@@ -11,7 +11,7 @@ package wvencode
 **
  */
 
-///////////////////////////// local table storage ////////////////////////////
+// /////////////////////////// local table storage ////////////////////////////
 var sample_rates = [15]uint{6000, 8000, 9600, 11025, 12000, 16000, 22050, 24000, 32000, 44100, 48000, 64000, 88200, 96000, 192000}
 
 // This function returns a pointer to a string describing the last error
@@ -34,9 +34,13 @@ func WavpackGetErrorMessage(wpc *WavpackContext) string {
 // o CONFIG_JOINT_STEREO        select joint stereo (must set override also)
 // o CONFIG_JOINT_OVERRIDE      override default joint stereo selection
 // o CONFIG_HYBRID_SHAPE        select hybrid noise shaping (set override &
-//                                                      shaping_weight != 0)
+//
+//	shaping_weight != 0)
+//
 // o CONFIG_SHAPE_OVERRIDE      override default hybrid noise shaping
-//                               (set CONFIG_HYBRID_SHAPE and shaping_weight)
+//
+//	(set CONFIG_HYBRID_SHAPE and shaping_weight)
+//
 // o CONFIG_FAST_FLAG           "fast" compression mode
 // o CONFIG_HIGH_FLAG           "high" compression mode
 // o CONFIG_VERY_HIGH_FLAG      "very high" compression mode

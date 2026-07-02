@@ -4,9 +4,9 @@ import (
 	"math"
 	"testing"
 
+	"github.com/eegdb/eegdb-codec/pkg/common"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
-	"github.com/tomuGo/eegdb-codec/pkg/common"
 )
 
 func TestZstdInt16RoundTrip(t *testing.T) {

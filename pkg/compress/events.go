@@ -4,7 +4,7 @@ import (
 	"encoding/binary"
 	"fmt"
 
-	"github.com/tomuGo/eegdb-codec/pkg/common"
+	"github.com/eegdb/eegdb-codec/pkg/common"
 )
 
 // EncodeEvents compresses events with string dictionary encoding (DESIGN §6.1 EVENT: RLE+Dict).

@@ -6,8 +6,8 @@ import (
 	"math"
 	"os"
 
-	"github.com/tomuGo/eegdb-codec/pkg/compress/wavpacknative"
-	"github.com/tomuGo/eegdb-codec/pkg/compress/wvencode"
+	"github.com/eegdb/eegdb-codec/pkg/compress/wavpacknative"
+	"github.com/eegdb/eegdb-codec/pkg/compress/wvencode"
 )
 
 const (

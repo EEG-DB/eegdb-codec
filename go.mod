@@ -1,4 +1,4 @@
-module github.com/tomuGo/eegdb-codec
+module github.com/eegdb/eegdb-codec
 
 go 1.25.0
 

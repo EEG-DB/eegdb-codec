@@ -3,7 +3,7 @@ package main
 import (
 	"testing"
 
-	"github.com/tomuGo/eegdb-codec/pkg/common"
+	"github.com/eegdb/eegdb-codec/pkg/common"
 )
 
 func TestCodecAlgoSupported(t *testing.T) {
