@@ -4,6 +4,7 @@ BUILD_DIR=bin
 
 ifeq ($(OS),Windows_NT)
 CODEC_SHARED=$(BUILD_DIR)/eegdbcodec.dll
+PS=powershell -NoProfile -ExecutionPolicy Bypass
 else
 UNAME_S := $(shell uname -s)
 ifeq ($(UNAME_S),Darwin)
@@ -11,18 +12,35 @@ CODEC_SHARED=$(BUILD_DIR)/libeegdbcodec.dylib
 else
 CODEC_SHARED=$(BUILD_DIR)/libeegdbcodec.so
 endif
+PS=pwsh -NoProfile
 endif
 
 test:
+ifeq ($(OS),Windows_NT)
+	$(PS) -Command "$$env:GOCACHE = if ($$env:GOCACHE) { $$env:GOCACHE } else { Join-Path ([System.IO.Path]::GetTempPath()) 'eegdb-codec-gocache' }; go test ./..."
+else
 	GOCACHE=$${GOCACHE:-/tmp/eegdb-codec-gocache} go test ./...
+endif
 
 codec-shared:
+ifeq ($(OS),Windows_NT)
+	$(PS) -Command "New-Item -ItemType Directory -Force -Path '$(BUILD_DIR)' | Out-Null; $$env:GOCACHE = if ($$env:GOCACHE) { $$env:GOCACHE } else { Join-Path ([System.IO.Path]::GetTempPath()) 'eegdb-codec-gocache' }; $$env:CGO_ENABLED='1'; go build -buildvcs=false -buildmode=c-shared -o '$(CODEC_SHARED)' ./cmd/eegdb-codec"
+else
 	@mkdir -p $(BUILD_DIR)
 	GOCACHE=$${GOCACHE:-/tmp/eegdb-codec-gocache} CGO_ENABLED=1 go build -buildvcs=false -buildmode=c-shared -o $(CODEC_SHARED) ./cmd/eegdb-codec
+endif
 
 codec-wheel:
+ifeq ($(OS),Windows_NT)
+	$(PS) -File scripts/build-codec-wheel.ps1
+else
 	@chmod +x scripts/build-codec-wheel.sh
 	./scripts/build-codec-wheel.sh
+endif
 
 clean:
+ifeq ($(OS),Windows_NT)
+	$(PS) -Command "Remove-Item -Recurse -Force -ErrorAction SilentlyContinue '$(BUILD_DIR)','dist'; Remove-Item -Force -ErrorAction SilentlyContinue python/eegdb_codec/*.so,python/eegdb_codec/*.dylib,python/eegdb_codec/*.dll,python/eegdb_codec/*.h"
+else
 	rm -rf $(BUILD_DIR) dist python/eegdb_codec/*.so python/eegdb_codec/*.dylib python/eegdb_codec/*.dll python/eegdb_codec/*.h
+endif
