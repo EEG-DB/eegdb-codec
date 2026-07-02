@@ -3,7 +3,7 @@
 package wavpacknative
 
 /*
-#cgo CFLAGS: -I${SRCDIR}/vendor/include -I${SRCDIR}/vendor/src -std=c99 -O2 -D_GNU_SOURCE
+#cgo CFLAGS: -I${SRCDIR} -std=c99 -O2 -D_GNU_SOURCE
 #include <stdlib.h>
 #include "wavpack.h"
 */
