@@ -13,6 +13,10 @@ const (
 	grrbEntrySize       = 16
 	grrbHeaderFixedSize = 16
 	grrbNoParent        = int16(-1)
+
+	// graphRiceParentWindow bounds parent search to the previous K channels
+	// (plus channel 0 as a global reference). Full search is O(n²); this is O(n·K).
+	graphRiceParentWindow = 8
 )
 
 type graphRiceEntry struct {
@@ -83,6 +87,7 @@ func encodeGraphRice(channels [][]int32, channelIDs []uint16, bits uint8, sample
 	if err != nil {
 		return nil, err
 	}
+	residual := make([]int32, n)
 	for ch := 1; ch < nCh; ch++ {
 		bestPayload, err := EncodePredictiveRiceInt32(channels[ch])
 		if err != nil {
@@ -90,18 +95,34 @@ func encodeGraphRice(channels [][]int32, channelIDs []uint16, bits uint8, sample
 		}
 		bestParent := grrbNoParent
 
-		for parent := 0; parent < ch; parent++ {
-			residual := make([]int32, n)
+		tryParent := func(parent int) error {
+			src, ref := channels[ch], channels[parent]
 			for i := 0; i < n; i++ {
-				residual[i] = channels[ch][i] - channels[parent][i]
+				residual[i] = src[i] - ref[i]
 			}
 			payload, err := EncodePredictiveRiceInt32(residual)
 			if err != nil {
-				return nil, err
+				return err
 			}
 			if len(payload) < len(bestPayload) {
 				bestPayload = payload
 				bestParent = int16(parent)
+			}
+			return nil
+		}
+
+		// Always try channel 0 as a global reference.
+		if err := tryParent(0); err != nil {
+			return nil, err
+		}
+		// Bounded recent-window search (skip 0 if already tried).
+		start := ch - graphRiceParentWindow
+		if start < 1 {
+			start = 1
+		}
+		for parent := start; parent < ch; parent++ {
+			if err := tryParent(parent); err != nil {
+				return nil, err
 			}
 		}
 		payloads[ch] = bestPayload
