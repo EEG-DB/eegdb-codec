@@ -2,6 +2,7 @@ package compress
 
 import (
 	"testing"
+	"time"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -71,4 +72,48 @@ func TestGraphRiceInt24RoundTrip(t *testing.T) {
 	assert.Equal(t, ch0, got0)
 	assert.Equal(t, ch1[100:240], got1)
 	assert.Equal(t, ch2, got2)
+}
+
+func TestGraphRiceInt24LargeMontageBounded(t *testing.T) {
+	const (
+		nCh     = 67
+		n       = 2560
+		timeout = 5 * time.Second
+	)
+	channels := make([][]int32, nCh)
+	ids := make([]uint16, nCh)
+	for c := 0; c < nCh; c++ {
+		ids[c] = uint16(c)
+		channels[c] = make([]int32, n)
+		for i := 0; i < n; i++ {
+			base := int32(100_000 + i*3 + (i%19 - 9))
+			channels[c][i] = base + int32(c*7) + int32((i+c)%5-2)
+		}
+	}
+
+	start := time.Now()
+	blob, err := EncodeGraphRiceInt24(channels, ids, 1000)
+	elapsed := time.Since(start)
+	require.NoError(t, err)
+	require.Less(t, elapsed, timeout, "67ch GraphRice encode should stay O(n·K), got %v", elapsed)
+	t.Logf("67ch×%d GraphRice encode: %v (%d bytes)", n, elapsed, len(blob))
+
+	hdr, err := ParseGraphRice(blob)
+	require.NoError(t, err)
+	assert.Equal(t, int16(-1), hdr.Parents[0])
+	// Adjacent-correlated channels should pick a recent parent within the window.
+	for c := 1; c < nCh; c++ {
+		p := hdr.Parents[c]
+		if p == grrbNoParent {
+			continue
+		}
+		assert.True(t, p == 0 || (p >= int16(c-graphRiceParentWindow) && p < int16(c)),
+			"channel %d parent %d outside window", c, p)
+	}
+
+	for _, c := range []int{0, 1, 8, 33, 66} {
+		got, err := DecodeGraphRiceInt24Channel(blob, c, 0, n)
+		require.NoError(t, err, "ch %d", c)
+		assert.Equal(t, channels[c], got, "ch %d", c)
+	}
 }

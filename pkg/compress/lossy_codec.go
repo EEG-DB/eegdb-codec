@@ -47,6 +47,25 @@ func EncodeLossyInt32(samples []int32, codec LossyCodec, sampleRate float64, par
 	}
 }
 
+// EncodeLossyFloat32 applies µV-step quantize lossy encoding for FLOAT32 samples.
+// unit is the physical unit of samples ("V", "uV", ...); blockCodec selects the inner PCM codec.
+func EncodeLossyFloat32(samples []float32, codec LossyCodec, sampleRate float64, params LossyParams, unit string, blockCodec BlockCodec) ([]byte, uint8, error) {
+	if len(samples) == 0 {
+		return nil, 0, fmt.Errorf("lossy: empty float32 samples")
+	}
+	if codec != LossyCodecUV {
+		return nil, 0, fmt.Errorf("lossy: float32 only supports uv quantize, got %s", codec.String())
+	}
+	if params == (LossyParams{}) || params.UVPrecision <= 0 {
+		params = DefaultLossyParams()
+	}
+	step, err := StepPhysFromUVPrecision(params.UVPrecision, unit)
+	if err != nil {
+		return nil, 0, err
+	}
+	return EncodeFloat32Quantized(samples, step, blockCodec, sampleRate)
+}
+
 // DecodeLossyInt16Range decodes a lossy chunk; partial ranges decode the full chunk then slice.
 func DecodeLossyInt16Range(payload []byte, algo uint8, numSamples, start, end int) ([]int16, error) {
 	var (

@@ -28,6 +28,7 @@ const (
 	CompressPredictiveRice   = 0x17
 	CompressMultiChannelRice = 0x18
 	CompressGraphRice        = 0x19
+	CompressUVQuantize       = 0x1A // float fixed-step µV quantize → int16/int24 PCM
 )
 
 const DefaultSegmentDurationSec = 1.0
