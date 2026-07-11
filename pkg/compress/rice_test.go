@@ -1,11 +1,32 @@
 package compress
 
 import (
+	"encoding/binary"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
+
+func TestAdaptivePredictiveRicePartitionsAndRange(t *testing.T) {
+	samples := make([]int32, 700)
+	for i := range samples {
+		switch {
+		case i < 256:
+			samples[i] = int32(i * 7)
+		case i < 512:
+			samples[i] = 1234
+		default:
+			samples[i] = int32((i*97)%503 - 251)
+		}
+	}
+	payload := encodeAdaptivePredictiveRice(samples, 31, 256)
+	assert.Equal(t, byte(predictiveRiceVersion), payload[4])
+	assert.Equal(t, uint16(3), binary.LittleEndian.Uint16(payload[14:16]))
+	decoded, err := decodePredictiveRice(payload, len(samples), 240, 540)
+	require.NoError(t, err)
+	assert.Equal(t, samples[240:540], decoded)
+}
 
 func TestPredictiveRiceInt16RoundTrip(t *testing.T) {
 	samples := make([]int16, 1024)
@@ -58,12 +79,10 @@ func TestPredictiveRicePartitionedBeatsSingleK(t *testing.T) {
 		samples[i] = x
 	}
 
-	residuals := predictiveRiceResiduals(samples)
-	v1 := encodePredictiveRiceV1(samples[0], residuals, 31)
 	payload, err := EncodePredictiveRiceInt32(samples)
 	require.NoError(t, err)
-	assert.Equal(t, byte(2), payload[4], "partitioned Rice should be selected")
-	assert.Less(t, len(payload), len(v1))
+	assert.Equal(t, byte(predictiveRiceVersion), payload[4], "adaptive partitioned Rice should be selected")
+	assert.Less(t, len(payload), len(samples)*4)
 
 	got, err := DecodePredictiveRiceInt32Range(payload, len(samples), 123, 789)
 	require.NoError(t, err)

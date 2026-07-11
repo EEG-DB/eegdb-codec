@@ -76,7 +76,7 @@ func DecodeInt16SamplesRange(payload []byte, algo uint8, numSamples, start, end 
 	case commonCompressPredictiveRice:
 		return DecodePredictiveRiceInt16Range(payload, numSamples, start, end)
 	case commonCompressLZ4, commonCompressZstd:
-		inner, err := unwrapBlock(payload, algo)
+		inner, err := unwrapBlock(payload, algo, blockDecodeLimit(numSamples, 4))
 		if err != nil {
 			return nil, err
 		}
@@ -147,7 +147,7 @@ func DecodeInt32SamplesRange(payload []byte, algo uint8, numSamples, start, end 
 	case commonCompressFrameBitPack:
 		return FrameBitPackDecompressInt32Range(payload, numSamples, start, end)
 	case commonCompressLZ4, commonCompressZstd:
-		inner, err := unwrapBlock(payload, algo)
+		inner, err := unwrapBlock(payload, algo, blockDecodeLimit(numSamples, 8))
 		if err != nil {
 			return nil, err
 		}

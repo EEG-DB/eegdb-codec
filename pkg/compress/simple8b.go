@@ -28,7 +28,7 @@ func DecodeInt64Samples(payload []byte, algo uint8, numSamples int) ([]int64, er
 	case commonCompressDeltaOfDeltaS8b:
 		return deltaOfDeltaSimple8bDecompress(payload, numSamples)
 	case commonCompressLZ4, commonCompressZstd:
-		inner, err := unwrapBlock(payload, algo)
+		inner, err := unwrapBlock(payload, algo, blockDecodeLimit(numSamples, 12))
 		if err != nil {
 			return nil, err
 		}

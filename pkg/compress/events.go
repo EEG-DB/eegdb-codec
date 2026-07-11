@@ -30,7 +30,7 @@ func DecodeEvents(payload []byte, algo uint8, numEvents int) ([]common.Event, er
 	case commonCompressRLE:
 		return decodeEventsDict(payload, numEvents)
 	case commonCompressLZ4, commonCompressZstd:
-		inner, err := unwrapBlock(payload, algo)
+		inner, err := unwrapBlock(payload, algo, maxBlockInnerSize)
 		if err != nil {
 			return nil, err
 		}

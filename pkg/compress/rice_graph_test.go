@@ -74,6 +74,34 @@ func TestGraphRiceInt24RoundTrip(t *testing.T) {
 	assert.Equal(t, ch2, got2)
 }
 
+func TestGraphRiceLearnsLinearChannelScale(t *testing.T) {
+	const n = 2048
+	channels := make([][]int16, 3)
+	for ch := range channels {
+		channels[ch] = make([]int16, n)
+	}
+	for i := 0; i < n; i++ {
+		base := int16((i*37)%2000 - 1000)
+		channels[0][i] = base
+		channels[1][i] = 2*base + int16(i%3-1)
+		channels[2][i] = -base/2 + int16(i%5-2)
+	}
+	bundle, err := EncodeGraphRiceInt16(channels, []uint16{1, 2, 3}, 256)
+	require.NoError(t, err)
+	hdr, err := ParseGraphRice(bundle)
+	require.NoError(t, err)
+	assert.InDelta(t, 2*graphCoeffOne, hdr.CoefficientsQ12[1], 8)
+	assert.InDelta(t, -graphCoeffOne/2, hdr.CoefficientsQ12[2], 8)
+	for ch := range channels {
+		got, err := DecodeGraphRiceInt16Channel(bundle, ch, 111, 1900)
+		require.NoError(t, err)
+		assert.Equal(t, channels[ch][111:1900], got)
+	}
+	legacyReference, err := EncodeMCRiceInt16(channels, []uint16{1, 2, 3}, 256)
+	require.NoError(t, err)
+	assert.Less(t, len(bundle), len(legacyReference))
+}
+
 func TestGraphRiceInt24LargeMontageBounded(t *testing.T) {
 	const (
 		nCh     = 67

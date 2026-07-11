@@ -13,6 +13,9 @@ const (
 	grrbEntrySize       = 16
 	grrbHeaderFixedSize = 16
 	grrbNoParent        = int16(-1)
+	graphCoeffShift     = 12
+	graphCoeffOne       = int32(1 << graphCoeffShift)
+	graphCoeffLimit     = int32(8 << graphCoeffShift)
 
 	// graphRiceParentWindow bounds parent search to the previous K channels
 	// (plus channel 0 as a global reference). Full search is O(n²); this is O(n·K).
@@ -24,16 +27,18 @@ type graphRiceEntry struct {
 	Parent    int16
 	Offset    uint32
 	Size      uint32
+	CoeffQ12  int32
 }
 
 // GraphRiceHeader describes a parsed adaptive graph-residual Rice bundle.
 type GraphRiceHeader struct {
-	BitsPerSample uint8
-	ChannelIDs    []uint16
-	Parents       []int16
-	SampleRate    uint32
-	NumSamples    uint32
-	Payloads      [][]byte
+	BitsPerSample   uint8
+	ChannelIDs      []uint16
+	Parents         []int16
+	CoefficientsQ12 []int32
+	SampleRate      uint32
+	NumSamples      uint32
+	Payloads        [][]byte
 }
 
 func grrbHeaderSize(numChannels int) int {
@@ -78,6 +83,7 @@ func encodeGraphRice(channels [][]int32, channelIDs []uint16, bits uint8, sample
 
 	payloads := make([][]byte, nCh)
 	parents := make([]int16, nCh)
+	coefficients := make([]int32, nCh)
 	for ch := range parents {
 		parents[ch] = grrbNoParent
 	}
@@ -94,11 +100,12 @@ func encodeGraphRice(channels [][]int32, channelIDs []uint16, bits uint8, sample
 			return nil, err
 		}
 		bestParent := grrbNoParent
+		bestCoeff := int32(0)
 
-		tryParent := func(parent int) error {
+		tryParent := func(parent int, coeff int32) error {
 			src, ref := channels[ch], channels[parent]
 			for i := 0; i < n; i++ {
-				residual[i] = src[i] - ref[i]
+				residual[i] = src[i] - graphScaleSample(ref[i], coeff)
 			}
 			payload, err := EncodePredictiveRiceInt32(residual)
 			if err != nil {
@@ -107,12 +114,23 @@ func encodeGraphRice(channels [][]int32, channelIDs []uint16, bits uint8, sample
 			if len(payload) < len(bestPayload) {
 				bestPayload = payload
 				bestParent = int16(parent)
+				bestCoeff = coeff
 			}
 			return nil
 		}
 
 		// Always try channel 0 as a global reference.
-		if err := tryParent(0); err != nil {
+		tryParentCoefficients := func(parent int) error {
+			coeff := graphFitCoefficient(channels[ch], channels[parent])
+			if err := tryParent(parent, coeff); err != nil {
+				return err
+			}
+			if coeff != graphCoeffOne {
+				return tryParent(parent, graphCoeffOne)
+			}
+			return nil
+		}
+		if err := tryParentCoefficients(0); err != nil {
 			return nil, err
 		}
 		// Bounded recent-window search (skip 0 if already tried).
@@ -121,12 +139,13 @@ func encodeGraphRice(channels [][]int32, channelIDs []uint16, bits uint8, sample
 			start = 1
 		}
 		for parent := start; parent < ch; parent++ {
-			if err := tryParent(parent); err != nil {
+			if err := tryParentCoefficients(parent); err != nil {
 				return nil, err
 			}
 		}
 		payloads[ch] = bestPayload
 		parents[ch] = bestParent
+		coefficients[ch] = bestCoeff
 	}
 
 	hdrSize := grrbHeaderSize(nCh)
@@ -154,6 +173,7 @@ func encodeGraphRice(channels [][]int32, channelIDs []uint16, bits uint8, sample
 		binary.LittleEndian.PutUint16(out[entryOff+2:entryOff+4], uint16(parents[i]))
 		binary.LittleEndian.PutUint32(out[entryOff+4:entryOff+8], uint32(pos))
 		binary.LittleEndian.PutUint32(out[entryOff+8:entryOff+12], uint32(len(payloads[i])))
+		binary.LittleEndian.PutUint32(out[entryOff+12:entryOff+16], uint32(coefficients[i]))
 		copy(out[pos:], payloads[i])
 		pos += len(payloads[i])
 	}
@@ -191,11 +211,13 @@ func ParseGraphRice(data []byte) (GraphRiceHeader, error) {
 
 	ids := make([]uint16, nCh)
 	parents := make([]int16, nCh)
+	coefficients := make([]int32, nCh)
 	payloads := make([][]byte, nCh)
 	for i := 0; i < nCh; i++ {
 		entryOff := grrbHeaderFixedSize + i*grrbEntrySize
 		ids[i] = binary.LittleEndian.Uint16(data[entryOff : entryOff+2])
 		parents[i] = int16(binary.LittleEndian.Uint16(data[entryOff+2 : entryOff+4]))
+		coefficients[i] = int32(binary.LittleEndian.Uint32(data[entryOff+12 : entryOff+16]))
 		payloadOff := int(binary.LittleEndian.Uint32(data[entryOff+4 : entryOff+8]))
 		payloadSize := int(binary.LittleEndian.Uint32(data[entryOff+8 : entryOff+12]))
 		if parents[i] != grrbNoParent && (parents[i] < 0 || int(parents[i]) >= i) {
@@ -211,12 +233,13 @@ func ParseGraphRice(data []byte) (GraphRiceHeader, error) {
 		return GraphRiceHeader{}, fmt.Errorf("grrb: bundle CRC mismatch")
 	}
 	return GraphRiceHeader{
-		BitsPerSample: bits,
-		ChannelIDs:    ids,
-		Parents:       parents,
-		SampleRate:    binary.LittleEndian.Uint32(data[8:12]),
-		NumSamples:    binary.LittleEndian.Uint32(data[12:16]),
-		Payloads:      payloads,
+		BitsPerSample:   bits,
+		ChannelIDs:      ids,
+		Parents:         parents,
+		CoefficientsQ12: coefficients,
+		SampleRate:      binary.LittleEndian.Uint32(data[8:12]),
+		NumSamples:      binary.LittleEndian.Uint32(data[12:16]),
+		Payloads:        payloads,
 	}, nil
 }
 
@@ -272,11 +295,40 @@ func decodeGraphRiceChannel(bundle []byte, channelIndex int, sampleStart, sample
 				return nil, err
 			}
 			for i := range values {
-				values[i] += parentValues[i]
+				values[i] += graphScaleSample(parentValues[i], hdr.CoefficientsQ12[idx])
 			}
 		}
 		memo[idx] = values
 		return values, nil
 	}
 	return decode(channelIndex)
+}
+
+func graphScaleSample(v int32, coeff int32) int32 {
+	product := int64(v) * int64(coeff)
+	if product < 0 {
+		return -int32((-product + 1<<(graphCoeffShift-1)) >> graphCoeffShift)
+	}
+	return int32((product + 1<<(graphCoeffShift-1)) >> graphCoeffShift)
+}
+
+// graphFitCoefficient computes a bounded, zero-intercept least-squares slope.
+// float64 is used only by the encoder; decoding remains deterministic integer math.
+func graphFitCoefficient(src, parent []int32) int32 {
+	var xy, xx float64
+	for i, x := range parent {
+		xy += float64(src[i]) * float64(x)
+		xx += float64(x) * float64(x)
+	}
+	if xx == 0 {
+		return graphCoeffOne
+	}
+	q := int64(math.Round((xy / xx) * float64(graphCoeffOne)))
+	if q > int64(graphCoeffLimit) {
+		q = int64(graphCoeffLimit)
+	}
+	if q < -int64(graphCoeffLimit) {
+		q = -int64(graphCoeffLimit)
+	}
+	return int32(q)
 }

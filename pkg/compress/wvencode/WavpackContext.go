@@ -12,6 +12,7 @@ package wvencode
  */
 
 import (
+	"io"
 	"os"
 )
 
@@ -20,8 +21,8 @@ type WavpackContext struct {
 	stream             WavpackStream
 	error_message      string
 	Infile             os.File
-	Outfile            *os.File
-	Correction_outfile *os.File
+	Outfile            io.Writer
+	Correction_outfile io.Writer
 	total_samples      uint // was uint32_t in C
 	lossy_blocks       int
 	wvc_flag           int

@@ -257,7 +257,7 @@ func DecodeFloat32Samples(payload []byte, algo uint8, numSamples int) ([]float32
 	case commonCompressGorilla:
 		return GorillaDecompressFloat32(payload, numSamples)
 	case commonCompressLZ4, commonCompressZstd:
-		inner, err := unwrapBlock(payload, algo)
+		inner, err := unwrapBlock(payload, algo, blockDecodeLimit(numSamples, 8))
 		if err != nil {
 			return nil, err
 		}
@@ -285,7 +285,7 @@ func DecodeFloat64Samples(payload []byte, algo uint8, numSamples int) ([]float64
 	case commonCompressGorilla:
 		return GorillaDecompressFloat64(payload, numSamples)
 	case commonCompressLZ4, commonCompressZstd:
-		inner, err := unwrapBlock(payload, algo)
+		inner, err := unwrapBlock(payload, algo, blockDecodeLimit(numSamples, 16))
 		if err != nil {
 			return nil, err
 		}

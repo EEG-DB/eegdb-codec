@@ -24,6 +24,7 @@ func TestFLACInt16RoundTrip(t *testing.T) {
 	payload, algo, err := EncodeInt16SamplesWithCodec(samples, BlockCodecFLAC, 250)
 	require.NoError(t, err)
 	assert.Equal(t, uint8(commonCompressFLAC), algo)
+	assert.Less(t, len(payload), len(samples)*2, "prediction analysis should beat raw PCM")
 
 	got, err := DecodeInt16Samples(payload, algo, len(samples))
 	require.NoError(t, err)

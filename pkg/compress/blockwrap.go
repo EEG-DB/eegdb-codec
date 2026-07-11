@@ -9,7 +9,12 @@ import (
 	"github.com/pierrec/lz4/v4"
 )
 
-const blockInnerLenSize = 4
+const (
+	blockInnerLenSize = 4
+	// A corrupt wire header must not be able to force a multi-gigabyte
+	// allocation before the compressed data has been validated.
+	maxBlockInnerSize = 256 << 20
+)
 
 // Algo codes mirrored from common.Compress* to avoid import cycle.
 const (
@@ -42,7 +47,7 @@ func initZstd() {
 		if err != nil {
 			panic(fmt.Sprintf("zstd encoder: %v", err))
 		}
-		zstdDec, err = zstd.NewReader(nil)
+		zstdDec, err = zstd.NewReader(nil, zstd.WithDecoderMaxMemory(maxBlockInnerSize))
 		if err != nil {
 			panic(fmt.Sprintf("zstd decoder: %v", err))
 		}
@@ -99,24 +104,38 @@ func wrapZstd(inner []byte, signalAlgo uint8) ([]byte, uint8, error) {
 	return inner, signalAlgo, nil
 }
 
-func unwrapBlock(wire []byte, algo uint8) ([]byte, error) {
+func unwrapBlock(wire []byte, algo uint8, maxInnerLen int) ([]byte, error) {
+	if maxInnerLen <= 0 || maxInnerLen > maxBlockInnerSize {
+		maxInnerLen = maxBlockInnerSize
+	}
 	switch algo {
 	case commonCompressLZ4:
-		return lz4Unwrap(wire)
+		return lz4Unwrap(wire, maxInnerLen)
 	case commonCompressZstd:
-		return zstdUnwrap(wire)
+		return zstdUnwrap(wire, maxInnerLen)
 	default:
 		return nil, fmt.Errorf("unsupported block compression algo: %d", algo)
 	}
 }
 
-func lz4Unwrap(wire []byte) ([]byte, error) {
+func blockDecodeLimit(numItems, bytesPerItem int) int {
+	const framingAllowance = 1 << 20
+	if numItems < 0 || bytesPerItem <= 0 || numItems > (maxBlockInnerSize-framingAllowance)/bytesPerItem {
+		return maxBlockInnerSize
+	}
+	return numItems*bytesPerItem + framingAllowance
+}
+
+func lz4Unwrap(wire []byte, maxInnerLen int) ([]byte, error) {
 	if len(wire) < blockInnerLenSize {
 		return nil, fmt.Errorf("lz4 payload too short: %d bytes", len(wire))
 	}
 	innerLen := int(binary.LittleEndian.Uint32(wire[:blockInnerLenSize]))
 	if innerLen <= 0 {
 		return nil, fmt.Errorf("invalid lz4 inner length: %d", innerLen)
+	}
+	if innerLen > maxInnerLen {
+		return nil, fmt.Errorf("lz4 inner length %d exceeds limit %d", innerLen, maxInnerLen)
 	}
 	lz4Data := wire[blockInnerLenSize:]
 	dst := make([]byte, innerLen)
@@ -130,7 +149,7 @@ func lz4Unwrap(wire []byte) ([]byte, error) {
 	return dst, nil
 }
 
-func zstdUnwrap(wire []byte) ([]byte, error) {
+func zstdUnwrap(wire []byte, maxInnerLen int) ([]byte, error) {
 	initZstd()
 	if len(wire) < blockInnerLenSize {
 		return nil, fmt.Errorf("zstd payload too short: %d bytes", len(wire))
@@ -138,6 +157,9 @@ func zstdUnwrap(wire []byte) ([]byte, error) {
 	innerLen := int(binary.LittleEndian.Uint32(wire[:blockInnerLenSize]))
 	if innerLen <= 0 {
 		return nil, fmt.Errorf("invalid zstd inner length: %d", innerLen)
+	}
+	if innerLen > maxInnerLen {
+		return nil, fmt.Errorf("zstd inner length %d exceeds limit %d", innerLen, maxInnerLen)
 	}
 	zstdData := wire[blockInnerLenSize:]
 	dst, err := zstdDec.DecodeAll(zstdData, make([]byte, 0, innerLen))

@@ -1,10 +1,10 @@
 package compress
 
 import (
+	"bytes"
 	"encoding/binary"
 	"fmt"
 	"math"
-	"os"
 
 	"github.com/eegdb/eegdb-codec/pkg/compress/wavpacknative"
 	"github.com/eegdb/eegdb-codec/pkg/compress/wvencode"
@@ -39,14 +39,8 @@ func encodeWavPackPCM(samples []int32, bits int, sampleRate float64) ([]byte, er
 	}
 	bytesPerSample := (bits + 7) / 8
 
-	tmp, err := os.CreateTemp("", "eegdb-wv-*.wv")
-	if err != nil {
-		return nil, fmt.Errorf("wavpack temp file: %w", err)
-	}
-	tmpPath := tmp.Name()
-	defer os.Remove(tmpPath)
-
-	wpc := &wvencode.WavpackContext{Outfile: tmp}
+	var stream bytes.Buffer
+	wpc := &wvencode.WavpackContext{Outfile: &stream}
 	cfg := &wvencode.WavpackConfig{
 		Bits_per_sample:  bits,
 		Bytes_per_sample: bytesPerSample,
@@ -55,11 +49,9 @@ func encodeWavPackPCM(samples []int32, bits int, sampleRate float64) ([]byte, er
 		Flags:            wvencode.CONFIG_HIGH_FLAG,
 	}
 	if wvencode.WavpackSetConfiguration(wpc, cfg, uint(n)) == wvencode.FALSE {
-		tmp.Close()
 		return nil, fmt.Errorf("wavpack config: %s", wvencode.WavpackGetErrorMessage(wpc))
 	}
 	if wvencode.WavpackPackInit(wpc) == wvencode.FALSE {
-		tmp.Close()
 		return nil, fmt.Errorf("wavpack init: %s", wvencode.WavpackGetErrorMessage(wpc))
 	}
 
@@ -73,23 +65,14 @@ func encodeWavPackPCM(samples []int32, bits int, sampleRate float64) ([]byte, er
 		count := uint(end - offset)
 		wpc.Byte_idx = 0
 		if wvencode.WavpackPackSamples(wpc, buf[offset:end], count) == wvencode.FALSE {
-			tmp.Close()
 			return nil, fmt.Errorf("wavpack pack: %s", wvencode.WavpackGetErrorMessage(wpc))
 		}
 		offset = end
 	}
 	if wvencode.WavpackFlushSamples(wpc) == wvencode.FALSE {
-		tmp.Close()
 		return nil, fmt.Errorf("wavpack flush: %s", wvencode.WavpackGetErrorMessage(wpc))
 	}
-	if err := tmp.Close(); err != nil {
-		return nil, fmt.Errorf("wavpack close: %w", err)
-	}
-
-	raw, err := os.ReadFile(tmpPath)
-	if err != nil {
-		return nil, fmt.Errorf("wavpack read: %w", err)
-	}
+	raw := stream.Bytes()
 
 	out := make([]byte, wvpHeaderSize+len(raw))
 	binary.LittleEndian.PutUint32(out[wvpHeaderNumSamples:], uint32(n))

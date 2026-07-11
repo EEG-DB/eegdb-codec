@@ -53,6 +53,8 @@ func encodeFLAC(samples []int32, bits uint8, sampleRate float64, numSamples int)
 	if err != nil {
 		return nil, fmt.Errorf("flac encoder: %w", err)
 	}
+	// WriteFrame analyzes subframes marked PredVerbatim when analysis is enabled
+	// and replaces them with a smaller constant or fixed-predictor subframe.
 	enc.EnablePredictionAnalysis(true)
 
 	for offset := 0; offset < numSamples; {
