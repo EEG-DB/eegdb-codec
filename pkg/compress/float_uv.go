@@ -6,6 +6,7 @@ import (
 	"math"
 	"strings"
 
+	"github.com/eegdb/eegdb-codec/internal/codec/signal/framebp"
 	"github.com/eegdb/eegdb-codec/pkg/codec"
 	"github.com/eegdb/eegdb-codec/pkg/wire"
 )
@@ -96,7 +97,7 @@ func EncodeFloat32Quantized(samples []float32, stepPhys float64, blockCodec code
 	} else {
 		inner, innerAlgo, err = EncodeInt32SamplesWithCodec(i32, blockCodec, sampleRate)
 		if err == nil {
-			if frame, ferr := FrameBitPackCompressInt32(i32); ferr == nil && len(frame) < len(inner) {
+			if frame, ferr := framebp.FrameBitPackCompressInt32(i32); ferr == nil && len(frame) < len(inner) {
 				inner, innerAlgo = frame, uint8(wire.AlgoFrameBitPack)
 			}
 		}

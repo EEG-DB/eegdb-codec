@@ -34,10 +34,21 @@ Do not edit generated files by hand.
 |-------|--------|
 | 0 Scaffolding | Done |
 | 1 wire + block + segment | Done |
-| 2 signal layer | Pending |
+| 2 signal layer | Done |
 | 3 format + wavpack | Pending |
 | 4 registry + facade | Pending |
 | 5 C ABI + Python | Pending |
 | 6 benchmark + docs | Pending |
 
-Legacy code under `pkg/common` and `pkg/compress` remains until Phase 4 completes.
+Legacy code under `pkg/common` is removed. `pkg/compress` still provides transitional facades over `internal/codec/signal/*` until Phase 4 completes.
+
+### Signal layer (`internal/codec/signal/`)
+
+| Package | Algorithms |
+|---------|------------|
+| `deltabp` | Delta+BitPack int16/int32, segmented EDBS |
+| `rice` | Predictive Rice int16/int32 |
+| `framebp` | Frame BitPack int32 |
+| `gorilla` | Gorilla XOR float32/float64 |
+| `simple8b` | Simple8b int64 |
+| `events` | Event dict encoding |

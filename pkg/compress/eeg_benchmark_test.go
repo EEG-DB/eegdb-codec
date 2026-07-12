@@ -6,6 +6,8 @@ import (
 	"os"
 	"strconv"
 	"testing"
+
+	"github.com/eegdb/eegdb-codec/internal/codec/signal/rice"
 )
 
 var (
@@ -37,7 +39,7 @@ func BenchmarkEEGCodecs(b *testing.B) {
 		compressedBytes := 0
 		for ch := range channels {
 			var err error
-			payloads[ch], err = EncodePredictiveRiceInt16(channels[ch])
+			payloads[ch], err = rice.EncodePredictiveRiceInt16(channels[ch])
 			if err != nil {
 				b.Fatal(err)
 			}
@@ -49,7 +51,7 @@ func BenchmarkEEGCodecs(b *testing.B) {
 			b.ResetTimer()
 			for i := 0; i < b.N; i++ {
 				for _, ch := range channels {
-					payload, err := EncodePredictiveRiceInt16(ch)
+					payload, err := rice.EncodePredictiveRiceInt16(ch)
 					if err != nil {
 						b.Fatal(err)
 					}
@@ -67,7 +69,7 @@ func BenchmarkEEGCodecs(b *testing.B) {
 			b.ResetTimer()
 			for i := 0; i < b.N; i++ {
 				for ch, payload := range payloads {
-					values, err := DecodePredictiveRiceInt16Range(payload, len(channels[ch]), 0, len(channels[ch]))
+					values, err := rice.DecodePredictiveRiceInt16Range(payload, len(channels[ch]), 0, len(channels[ch]))
 					if err != nil {
 						b.Fatal(err)
 					}
@@ -86,7 +88,7 @@ func BenchmarkEEGCodecs(b *testing.B) {
 			b.ResetTimer()
 			for i := 0; i < b.N; i++ {
 				start := (i * 997) % span
-				values, err := DecodePredictiveRiceInt16Range(payloads[rangeChannel], len(channels[rangeChannel]), start, start+window)
+				values, err := rice.DecodePredictiveRiceInt16Range(payloads[rangeChannel], len(channels[rangeChannel]), start, start+window)
 				if err != nil {
 					b.Fatal(err)
 				}
@@ -168,7 +170,7 @@ func decodeAdaptiveChannels(b *testing.B, payloads [][]byte, samples, start, end
 	decoded := make([][]int16, len(payloads))
 	for ch, payload := range payloads {
 		var err error
-		decoded[ch], err = DecodePredictiveRiceInt16Range(payload, samples, start, end)
+		decoded[ch], err = rice.DecodePredictiveRiceInt16Range(payload, samples, start, end)
 		if err != nil {
 			b.Fatal(err)
 		}

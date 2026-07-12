@@ -5,6 +5,9 @@ import (
 	"testing"
 
 	"github.com/eegdb/eegdb-codec/internal/codec/segment"
+	"github.com/eegdb/eegdb-codec/internal/codec/signal/deltabp"
+	"github.com/eegdb/eegdb-codec/internal/codec/signal/framebp"
+	"github.com/eegdb/eegdb-codec/internal/codec/signal/gorilla"
 	"github.com/eegdb/eegdb-codec/pkg/codec"
 	"github.com/eegdb/eegdb-codec/pkg/wire"
 )
@@ -21,7 +24,7 @@ func benchmarkAdditionalEEGCodecs(b *testing.B, channels [][]int16, ids []uint16
 		{
 			name: "delta-bitpack",
 			encode: func(samples []int16) ([]byte, uint8, error) {
-				p, err := encodeSegmentedInt16(samples, segmentSize)
+				p, err := deltabp.EncodeSegmentedInt16(samples, segmentSize)
 				return p, uint8(wire.AlgoDeltaBitPack), err
 			},
 			decode: DecodeInt16SamplesRange,
@@ -329,7 +332,7 @@ func benchmarkFloat32Codecs(b *testing.B, channels [][]int16, rate float64, wind
 			for ch := range floats {
 				var err error
 				if cfg.raw {
-					payloads[ch], err = GorillaCompressFloat32(floats[ch])
+					payloads[ch], err = gorilla.CompressFloat32(floats[ch])
 					algos[ch] = uint8(wire.AlgoGorillaXOR)
 				} else {
 					payloads[ch], algos[ch], err = EncodeFloat32SamplesWithCodec(floats[ch], cfg.codec)
@@ -358,7 +361,7 @@ func benchmarkFloat32Codecs(b *testing.B, channels [][]int16, rate float64, wind
 						var p []byte
 						var e error
 						if cfg.raw {
-							p, e = GorillaCompressFloat32(v)
+							p, e = gorilla.CompressFloat32(v)
 						} else {
 							p, _, e = EncodeFloat32SamplesWithCodec(v, cfg.codec)
 						}
@@ -523,12 +526,12 @@ func benchmarkFrameBitPackInt24(b *testing.B, channels [][]int16, window int) {
 		compressed := 0
 		for ch := range values {
 			var e error
-			payloads[ch], e = FrameBitPackCompressInt32(values[ch])
+			payloads[ch], e = framebp.FrameBitPackCompressInt32(values[ch])
 			if e != nil {
 				b.Fatal(e)
 			}
 			compressed += len(payloads[ch])
-			decoded, e := FrameBitPackDecompressInt32(payloads[ch], len(values[ch]))
+			decoded, e := framebp.FrameBitPackDecompressInt32(payloads[ch], len(values[ch]))
 			if e != nil {
 				b.Fatal(e)
 			}
@@ -545,7 +548,7 @@ func benchmarkFrameBitPackInt24(b *testing.B, channels [][]int16, window int) {
 			b.ResetTimer()
 			for i := 0; i < b.N; i++ {
 				for _, v := range values {
-					p, e := FrameBitPackCompressInt32(v)
+					p, e := framebp.FrameBitPackCompressInt32(v)
 					if e != nil {
 						b.Fatal(e)
 					}
@@ -561,7 +564,7 @@ func benchmarkFrameBitPackInt24(b *testing.B, channels [][]int16, window int) {
 			b.ResetTimer()
 			for i := 0; i < b.N; i++ {
 				for ch, p := range payloads {
-					v, e := FrameBitPackDecompressInt32(p, len(values[ch]))
+					v, e := framebp.FrameBitPackDecompressInt32(p, len(values[ch]))
 					if e != nil {
 						b.Fatal(e)
 					}
@@ -579,7 +582,7 @@ func benchmarkFrameBitPackInt24(b *testing.B, channels [][]int16, window int) {
 			b.ResetTimer()
 			for i := 0; i < b.N; i++ {
 				start := (i * 997) % span
-				v, e := FrameBitPackDecompressInt32Range(payloads[last], len(values[last]), start, start+window)
+				v, e := framebp.FrameBitPackDecompressInt32Range(payloads[last], len(values[last]), start, start+window)
 				if e != nil {
 					b.Fatal(e)
 				}

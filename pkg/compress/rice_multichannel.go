@@ -5,6 +5,8 @@ import (
 	"fmt"
 	"hash/crc32"
 	"math"
+
+	"github.com/eegdb/eegdb-codec/internal/codec/signal/rice"
 )
 
 const (
@@ -72,7 +74,7 @@ func encodeMCRice(channels [][]int32, channelIDs []uint16, bits uint8, sampleRat
 	payloads := make([][]byte, nCh)
 	ref := channels[0]
 	var err error
-	payloads[0], err = EncodePredictiveRiceInt32(ref)
+	payloads[0], err = rice.EncodePredictiveRiceInt32(ref)
 	if err != nil {
 		return nil, err
 	}
@@ -81,7 +83,7 @@ func encodeMCRice(channels [][]int32, channelIDs []uint16, bits uint8, sampleRat
 		for i := 0; i < n; i++ {
 			residual[i] = channels[ch][i] - ref[i]
 		}
-		payloads[ch], err = EncodePredictiveRiceInt32(residual)
+		payloads[ch], err = rice.EncodePredictiveRiceInt32(residual)
 		if err != nil {
 			return nil, err
 		}
@@ -205,14 +207,14 @@ func decodeMCRiceChannel(bundle []byte, channelIndex int, sampleStart, sampleEnd
 	if sampleStart > sampleEnd {
 		return nil, fmt.Errorf("mcrb: invalid range [%d:%d)", sampleStart, sampleEnd)
 	}
-	ref, err := DecodePredictiveRiceInt32Range(hdr.Payloads[0], n, sampleStart, sampleEnd)
+	ref, err := rice.DecodePredictiveRiceInt32Range(hdr.Payloads[0], n, sampleStart, sampleEnd)
 	if err != nil {
 		return nil, err
 	}
 	if channelIndex == 0 {
 		return ref, nil
 	}
-	residual, err := DecodePredictiveRiceInt32Range(hdr.Payloads[channelIndex], n, sampleStart, sampleEnd)
+	residual, err := rice.DecodePredictiveRiceInt32Range(hdr.Payloads[channelIndex], n, sampleStart, sampleEnd)
 	if err != nil {
 		return nil, err
 	}

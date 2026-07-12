@@ -5,6 +5,9 @@ import (
 
 	"github.com/eegdb/eegdb-codec/internal/codec/block"
 	"github.com/eegdb/eegdb-codec/internal/codec/segment"
+	"github.com/eegdb/eegdb-codec/internal/codec/signal/deltabp"
+	"github.com/eegdb/eegdb-codec/internal/codec/signal/framebp"
+	"github.com/eegdb/eegdb-codec/internal/codec/signal/rice"
 	"github.com/eegdb/eegdb-codec/pkg/codec"
 	"github.com/eegdb/eegdb-codec/pkg/wire"
 )
@@ -39,7 +42,7 @@ func EncodeInt16SamplesWithCodec(samples []int16, blockCodec codec.BlockCodec, s
 
 	if blockCodec != codec.BlockCodecFLAC && blockCodec != codec.BlockCodecWavPack {
 		segmentSize := segment.SamplesForRate(sampleRate)
-		delta, err := encodeSegmentedInt16(samples, segmentSize)
+		delta, err := deltabp.EncodeSegmentedInt16(samples, segmentSize)
 		if err != nil {
 			return nil, 0, err
 		}
@@ -51,7 +54,7 @@ func EncodeInt16SamplesWithCodec(samples []int16, blockCodec codec.BlockCodec, s
 	}
 
 	if blockCodec == codec.BlockCodecBest {
-		if p, err := EncodePredictiveRiceInt16(samples); err == nil {
+		if p, err := rice.EncodePredictiveRiceInt16(samples); err == nil {
 			candidates = append(candidates, pcmCandidate{p, uint8(wire.AlgoPredictiveRice)})
 		}
 	}
@@ -79,15 +82,15 @@ func DecodeInt16Samples(payload []byte, algo uint8, numSamples int) ([]int16, er
 func DecodeInt16SamplesRange(payload []byte, algo uint8, numSamples, start, end int) ([]int16, error) {
 	switch wire.Algo(algo) {
 	case wire.AlgoDeltaBitPack:
-		return decodeSegmentedInt16Range(payload, numSamples, start, end)
+		return deltabp.DecodeSegmentedInt16Range(payload, numSamples, start, end)
 	case wire.AlgoPredictiveRice:
-		return DecodePredictiveRiceInt16Range(payload, numSamples, start, end)
+		return rice.DecodePredictiveRiceInt16Range(payload, numSamples, start, end)
 	case wire.AlgoLZ4, wire.AlgoZstd:
 		inner, err := block.Unwrap(payload, wire.Algo(algo), block.DecodeLimit(numSamples, 4))
 		if err != nil {
 			return nil, err
 		}
-		return decodeSegmentedInt16Range(inner, numSamples, start, end)
+		return deltabp.DecodeSegmentedInt16Range(inner, numSamples, start, end)
 	case wire.AlgoFLAC:
 		return decodeFLACInt16Range(payload, numSamples, start, end)
 	case wire.AlgoWavPack:
@@ -108,7 +111,7 @@ func EncodeInt32SamplesWithCodec(samples []int32, blockCodec codec.BlockCodec, s
 
 	if blockCodec != codec.BlockCodecFLAC && blockCodec != codec.BlockCodecWavPack {
 		segmentSize := segment.SamplesForRate(sampleRate)
-		delta, err := encodeSegmentedInt32(samples, segmentSize)
+		delta, err := deltabp.EncodeSegmentedInt32(samples, segmentSize)
 		if err != nil {
 			return nil, 0, err
 		}
@@ -120,7 +123,7 @@ func EncodeInt32SamplesWithCodec(samples []int32, blockCodec codec.BlockCodec, s
 	}
 
 	if blockCodec == codec.BlockCodecBest {
-		if p, err := EncodePredictiveRiceInt32(samples); err == nil {
+		if p, err := rice.EncodePredictiveRiceInt32(samples); err == nil {
 			candidates = append(candidates, pcmCandidate{p, uint8(wire.AlgoPredictiveRice)})
 		}
 	}
@@ -148,17 +151,17 @@ func DecodeInt32Samples(payload []byte, algo uint8, numSamples int) ([]int32, er
 func DecodeInt32SamplesRange(payload []byte, algo uint8, numSamples, start, end int) ([]int32, error) {
 	switch wire.Algo(algo) {
 	case wire.AlgoDeltaBitPack:
-		return decodeSegmentedInt32Range(payload, numSamples, start, end)
+		return deltabp.DecodeSegmentedInt32Range(payload, numSamples, start, end)
 	case wire.AlgoPredictiveRice:
-		return DecodePredictiveRiceInt32Range(payload, numSamples, start, end)
+		return rice.DecodePredictiveRiceInt32Range(payload, numSamples, start, end)
 	case wire.AlgoFrameBitPack:
-		return FrameBitPackDecompressInt32Range(payload, numSamples, start, end)
+		return framebp.FrameBitPackDecompressInt32Range(payload, numSamples, start, end)
 	case wire.AlgoLZ4, wire.AlgoZstd:
 		inner, err := block.Unwrap(payload, wire.Algo(algo), block.DecodeLimit(numSamples, 8))
 		if err != nil {
 			return nil, err
 		}
-		return decodeSegmentedInt32Range(inner, numSamples, start, end)
+		return deltabp.DecodeSegmentedInt32Range(inner, numSamples, start, end)
 	case wire.AlgoFLAC:
 		return decodeFLACInt24Range(payload, numSamples, start, end)
 	case wire.AlgoWavPack:

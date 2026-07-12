@@ -5,6 +5,8 @@ import (
 	"fmt"
 	"hash/crc32"
 	"math"
+
+	"github.com/eegdb/eegdb-codec/internal/codec/signal/rice"
 )
 
 const (
@@ -89,13 +91,13 @@ func encodeGraphRice(channels [][]int32, channelIDs []uint16, bits uint8, sample
 	}
 
 	var err error
-	payloads[0], err = EncodePredictiveRiceInt32(channels[0])
+	payloads[0], err = rice.EncodePredictiveRiceInt32(channels[0])
 	if err != nil {
 		return nil, err
 	}
 	residual := make([]int32, n)
 	for ch := 1; ch < nCh; ch++ {
-		bestPayload, err := EncodePredictiveRiceInt32(channels[ch])
+		bestPayload, err := rice.EncodePredictiveRiceInt32(channels[ch])
 		if err != nil {
 			return nil, err
 		}
@@ -107,7 +109,7 @@ func encodeGraphRice(channels [][]int32, channelIDs []uint16, bits uint8, sample
 			for i := 0; i < n; i++ {
 				residual[i] = src[i] - graphScaleSample(ref[i], coeff)
 			}
-			payload, err := EncodePredictiveRiceInt32(residual)
+			payload, err := rice.EncodePredictiveRiceInt32(residual)
 			if err != nil {
 				return err
 			}
@@ -284,7 +286,7 @@ func decodeGraphRiceChannel(bundle []byte, channelIndex int, sampleStart, sample
 		if values, ok := memo[idx]; ok {
 			return values, nil
 		}
-		values, err := DecodePredictiveRiceInt32Range(hdr.Payloads[idx], n, sampleStart, sampleEnd)
+		values, err := rice.DecodePredictiveRiceInt32Range(hdr.Payloads[idx], n, sampleStart, sampleEnd)
 		if err != nil {
 			return nil, err
 		}

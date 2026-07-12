@@ -1,4 +1,4 @@
-package compress
+package deltabp
 
 import (
 	"encoding/binary"
@@ -11,7 +11,7 @@ import (
 //   magic "EDBS" | u32 segment_count | repeat: u32 num_samples | deltabp_blob
 // Short windows prevent one large delta from widening bit-width across an entire block.
 
-func encodeSegmentedInt16(samples []int16, segmentSize int) ([]byte, error) {
+func EncodeSegmentedInt16(samples []int16, segmentSize int) ([]byte, error) {
 	if segmentSize <= 1 {
 		segmentSize = segment.FallbackSamples
 	}
@@ -55,11 +55,11 @@ func encodeSegmentedInt16(samples []int16, segmentSize int) ([]byte, error) {
 	return out, nil
 }
 
-func decodeSegmentedInt16(data []byte, numSamples int) ([]int16, error) {
-	return decodeSegmentedInt16Range(data, numSamples, 0, numSamples)
+func DecodeSegmentedInt16(data []byte, numSamples int) ([]int16, error) {
+	return DecodeSegmentedInt16Range(data, numSamples, 0, numSamples)
 }
 
-func decodeSegmentedInt16Range(data []byte, numSamples, start, end int) ([]int16, error) {
+func DecodeSegmentedInt16Range(data []byte, numSamples, start, end int) ([]int16, error) {
 	if start < 0 || end > numSamples || start > end {
 		return nil, fmt.Errorf("invalid sample range [%d:%d) for %d samples", start, end, numSamples)
 	}
@@ -122,7 +122,7 @@ func decodeSegmentedInt16Range(data []byte, numSamples, start, end int) ([]int16
 	return out, nil
 }
 
-func encodeSegmentedInt32(samples []int32, segmentSize int) ([]byte, error) {
+func EncodeSegmentedInt32(samples []int32, segmentSize int) ([]byte, error) {
 	if segmentSize <= 1 {
 		segmentSize = segment.FallbackSamples
 	}
@@ -166,11 +166,11 @@ func encodeSegmentedInt32(samples []int32, segmentSize int) ([]byte, error) {
 	return out, nil
 }
 
-func decodeSegmentedInt32(data []byte, numSamples int) ([]int32, error) {
-	return decodeSegmentedInt32Range(data, numSamples, 0, numSamples)
+func DecodeSegmentedInt32(data []byte, numSamples int) ([]int32, error) {
+	return DecodeSegmentedInt32Range(data, numSamples, 0, numSamples)
 }
 
-func decodeSegmentedInt32Range(data []byte, numSamples, start, end int) ([]int32, error) {
+func DecodeSegmentedInt32Range(data []byte, numSamples, start, end int) ([]int32, error) {
 	if start < 0 || end > numSamples || start > end {
 		return nil, fmt.Errorf("invalid sample range [%d:%d) for %d samples", start, end, numSamples)
 	}

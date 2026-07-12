@@ -4,6 +4,10 @@ import (
 	"math"
 	"testing"
 
+	"github.com/eegdb/eegdb-codec/internal/codec/segment"
+	"github.com/eegdb/eegdb-codec/internal/codec/signal/deltabp"
+	"github.com/eegdb/eegdb-codec/internal/codec/signal/rice"
+	"github.com/eegdb/eegdb-codec/pkg/codec"
 	"github.com/eegdb/eegdb-codec/pkg/wire"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -67,11 +71,45 @@ func TestSine512LZ4SmallerThanDeltaOnly(t *testing.T) {
 		samples[i] = int16(math.Round(d))
 	}
 
-	delta, err := DeltaBitPackCompress(samples)
+	delta, err := deltabp.DeltaBitPackCompress(samples)
 	require.NoError(t, err)
 
 	payload, algo, err := EncodeInt16Samples(samples)
 	require.NoError(t, err)
 	assert.Contains(t, []uint8{uint8(wire.AlgoLZ4), uint8(wire.AlgoZstd), uint8(wire.AlgoFLAC), uint8(wire.AlgoWavPack), uint8(wire.AlgoPredictiveRice)}, algo)
 	assert.Less(t, len(payload), len(delta))
+}
+
+func TestDecodeInt16SamplesRangeWrapped(t *testing.T) {
+	samples := make([]int16, 512)
+	for i := range samples {
+		samples[i] = int16(i * 2)
+	}
+	payload, algo, err := EncodeInt16SamplesWithCodec(samples, codec.BlockCodecLZ4, 512)
+	require.NoError(t, err)
+
+	got, err := DecodeInt16SamplesRange(payload, algo, len(samples), 100, 200)
+	require.NoError(t, err)
+	assert.Equal(t, samples[100:200], got)
+}
+
+func TestBestIncludesPredictiveRiceCandidate(t *testing.T) {
+	samples := make([]int16, 4096)
+	for i := range samples {
+		samples[i] = int16(200 + i/8)
+	}
+
+	ricePayload, err := rice.EncodePredictiveRiceInt16(samples)
+	require.NoError(t, err)
+	deltaPayload, err := deltabp.EncodeSegmentedInt16(samples, segment.SamplesForRate(512))
+	require.NoError(t, err)
+	assert.Less(t, len(ricePayload), len(deltaPayload))
+
+	payload, algo, err := EncodeInt16SamplesWithCodec(samples, codec.BlockCodecBest, 512)
+	require.NoError(t, err)
+	assert.Contains(t, []uint8{uint8(wire.AlgoPredictiveRice), uint8(wire.AlgoLZ4), uint8(wire.AlgoZstd), uint8(wire.AlgoFLAC), uint8(wire.AlgoWavPack)}, algo)
+
+	got, err := DecodeInt16Samples(payload, algo, len(samples))
+	require.NoError(t, err)
+	assert.Equal(t, samples, got)
 }
