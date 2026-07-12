@@ -4,16 +4,18 @@ import (
 	"encoding/binary"
 	"fmt"
 
-	"github.com/eegdb/eegdb-codec/pkg/common"
+	"github.com/eegdb/eegdb-codec/internal/codec/block"
+	"github.com/eegdb/eegdb-codec/pkg/codec"
+	"github.com/eegdb/eegdb-codec/pkg/wire"
 )
 
 // EncodeEvents compresses events with string dictionary encoding (DESIGN §6.1 EVENT: RLE+Dict).
-func EncodeEvents(events []common.Event) (payload []byte, algo uint8, err error) {
-	return EncodeEventsWithCodec(events, BlockCodecBest)
+func EncodeEvents(events []wire.Event) (payload []byte, algo uint8, err error) {
+	return EncodeEventsWithCodec(events, codec.BlockCodecBest)
 }
 
 // EncodeEventsWithCodec applies dictionary encoding with optional block codec.
-func EncodeEventsWithCodec(events []common.Event, codec BlockCodec) (payload []byte, algo uint8, err error) {
+func EncodeEventsWithCodec(events []wire.Event, blockCodec codec.BlockCodec) (payload []byte, algo uint8, err error) {
 	if len(events) == 0 {
 		return nil, 0, fmt.Errorf("empty events")
 	}
@@ -21,21 +23,22 @@ func EncodeEventsWithCodec(events []common.Event, codec BlockCodec) (payload []b
 	if err != nil {
 		return nil, 0, err
 	}
-	return wrapBlock(inner, commonCompressRLE, codec)
+	p, a, err := block.Wrap(inner, wire.AlgoRLE, blockCodec)
+	return p, uint8(a), err
 }
 
 // DecodeEvents decompresses event chunk payload.
-func DecodeEvents(payload []byte, algo uint8, numEvents int) ([]common.Event, error) {
-	switch algo {
-	case commonCompressRLE:
+func DecodeEvents(payload []byte, algo uint8, numEvents int) ([]wire.Event, error) {
+	switch wire.Algo(algo) {
+	case wire.AlgoRLE:
 		return decodeEventsDict(payload, numEvents)
-	case commonCompressLZ4, commonCompressZstd:
-		inner, err := unwrapBlock(payload, algo, maxBlockInnerSize)
+	case wire.AlgoLZ4, wire.AlgoZstd:
+		inner, err := block.Unwrap(payload, wire.Algo(algo), block.MaxInnerSize)
 		if err != nil {
 			return nil, err
 		}
 		return decodeEventsDict(inner, numEvents)
-	case commonCompressNone:
+	case wire.AlgoNone:
 		return decodeEventsRaw(payload, numEvents)
 	default:
 		return nil, fmt.Errorf("unsupported event compression algo: %d", algo)
@@ -46,7 +49,7 @@ func DecodeEvents(payload []byte, algo uint8, numEvents int) ([]common.Event, er
 // [num_events u32][dict_count u16]
 // dict entries: [code_len u16][code][desc_len u16][desc]
 // events: [onset i64][duration i64][channel u16][dict_idx u16]
-func encodeEventsDict(events []common.Event) ([]byte, error) {
+func encodeEventsDict(events []wire.Event) ([]byte, error) {
 	type dictKey struct {
 		code string
 		desc string
@@ -105,7 +108,7 @@ func encodeEventsDict(events []common.Event) ([]byte, error) {
 	return out, nil
 }
 
-func decodeEventsDict(data []byte, n int) ([]common.Event, error) {
+func decodeEventsDict(data []byte, n int) ([]wire.Event, error) {
 	if len(data) < 6 {
 		return nil, fmt.Errorf("event dict payload too short")
 	}
@@ -141,12 +144,12 @@ func decodeEventsDict(data []byte, n int) ([]common.Event, error) {
 		dict[i] = struct{ code, desc string }{code: code, desc: desc}
 	}
 
-	events := make([]common.Event, 0, n)
+	events := make([]wire.Event, 0, n)
 	for i := 0; i < n; i++ {
 		if off+20 > len(data) {
 			return nil, fmt.Errorf("truncated event record %d", i)
 		}
-		e := common.Event{
+		e := wire.Event{
 			Onset:     int64(binary.LittleEndian.Uint64(data[off : off+8])),
 			Duration:  int64(binary.LittleEndian.Uint64(data[off+8 : off+16])),
 			ChannelID: binary.LittleEndian.Uint16(data[off+16 : off+18]),
@@ -167,14 +170,14 @@ func decodeEventsDict(data []byte, n int) ([]common.Event, error) {
 }
 
 // decodeEventsRaw supports legacy uncompressed event chunks.
-func decodeEventsRaw(data []byte, n int) ([]common.Event, error) {
-	events := make([]common.Event, 0, n)
+func decodeEventsRaw(data []byte, n int) ([]wire.Event, error) {
+	events := make([]wire.Event, 0, n)
 	off := 0
 	for i := 0; i < n; i++ {
 		if off+20 > len(data) {
 			return nil, fmt.Errorf("truncated event %d header", i)
 		}
-		e := common.Event{
+		e := wire.Event{
 			Onset:     int64(binary.LittleEndian.Uint64(data[off : off+8])),
 			Duration:  int64(binary.LittleEndian.Uint64(data[off+8 : off+16])),
 			ChannelID: binary.LittleEndian.Uint16(data[off+16 : off+18]),

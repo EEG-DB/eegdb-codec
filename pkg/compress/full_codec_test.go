@@ -4,7 +4,8 @@ import (
 	"math"
 	"testing"
 
-	"github.com/eegdb/eegdb-codec/pkg/common"
+	"github.com/eegdb/eegdb-codec/pkg/codec"
+	"github.com/eegdb/eegdb-codec/pkg/wire"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
@@ -18,9 +19,9 @@ func TestZstdInt16RoundTrip(t *testing.T) {
 		samples[i] = int16(math.Round(d))
 	}
 
-	payload, algo, err := EncodeInt16SamplesWithCodec(samples, BlockCodecZstd, 0)
+	payload, algo, err := EncodeInt16SamplesWithCodec(samples, codec.BlockCodecZstd, 0)
 	require.NoError(t, err)
-	assert.Equal(t, uint8(commonCompressZstd), algo)
+	assert.Equal(t, uint8(wire.AlgoZstd), algo)
 
 	got, err := DecodeInt16Samples(payload, algo, len(samples))
 	require.NoError(t, err)
@@ -32,9 +33,9 @@ func TestBestPicksSmallestPayload(t *testing.T) {
 	for i := range samples {
 		samples[i] = int16(1000 + i%3)
 	}
-	payload, algo, err := EncodeInt16SamplesWithCodec(samples, BlockCodecBest, 0)
+	payload, algo, err := EncodeInt16SamplesWithCodec(samples, codec.BlockCodecBest, 0)
 	require.NoError(t, err)
-	assert.Contains(t, []uint8{commonCompressDeltaBitPack, commonCompressLZ4, commonCompressZstd, commonCompressFLAC, commonCompressWavPack}, algo)
+	assert.Contains(t, []uint8{uint8(wire.AlgoDeltaBitPack), uint8(wire.AlgoLZ4), uint8(wire.AlgoZstd), uint8(wire.AlgoFLAC), uint8(wire.AlgoWavPack)}, algo)
 	assert.Less(t, len(payload), len(samples)*2)
 
 	got, err := DecodeInt16Samples(payload, algo, len(samples))
@@ -49,9 +50,9 @@ func TestInt64DODSimple8bRoundTrip(t *testing.T) {
 		samples[i] = samples[i-1] + int64((i%7)-3)
 	}
 
-	payload, algo, err := EncodeInt64SamplesWithCodec(samples, BlockCodecBest)
+	payload, algo, err := EncodeInt64SamplesWithCodec(samples, codec.BlockCodecBest)
 	require.NoError(t, err)
-	assert.Contains(t, []uint8{commonCompressDeltaOfDeltaS8b, commonCompressLZ4, commonCompressZstd}, algo)
+	assert.Contains(t, []uint8{uint8(wire.AlgoDeltaOfDeltaS8b), uint8(wire.AlgoLZ4), uint8(wire.AlgoZstd)}, algo)
 	assert.Less(t, len(payload), len(samples)*8)
 
 	got, err := DecodeInt64Samples(payload, algo, len(samples))
@@ -60,15 +61,15 @@ func TestInt64DODSimple8bRoundTrip(t *testing.T) {
 }
 
 func TestEventsDictRoundTrip(t *testing.T) {
-	events := []common.Event{
+	events := []wire.Event{
 		{Onset: 1000, Duration: 500, ChannelID: 1, Code: "S  1", Description: "spindle"},
 		{Onset: 2000, Duration: 0, ChannelID: 1, Code: "S  1", Description: "spindle"},
 		{Onset: 3000, Duration: 100, ChannelID: 2, Code: "R  1", Description: "rem"},
 	}
 
-	payload, algo, err := EncodeEventsWithCodec(events, BlockCodecZstd)
+	payload, algo, err := EncodeEventsWithCodec(events, codec.BlockCodecZstd)
 	require.NoError(t, err)
-	assert.Contains(t, []uint8{commonCompressRLE, commonCompressLZ4, commonCompressZstd}, algo)
+	assert.Contains(t, []uint8{uint8(wire.AlgoRLE), uint8(wire.AlgoLZ4), uint8(wire.AlgoZstd)}, algo)
 
 	got, err := DecodeEvents(payload, algo, len(events))
 	require.NoError(t, err)
@@ -80,9 +81,9 @@ func TestFloat32ZstdRoundTrip(t *testing.T) {
 	for i := range samples {
 		samples[i] = float32(10.0 + 0.01*math.Sin(float64(i)/8.0))
 	}
-	payload, algo, err := EncodeFloat32SamplesWithCodec(samples, BlockCodecZstd)
+	payload, algo, err := EncodeFloat32SamplesWithCodec(samples, codec.BlockCodecZstd)
 	require.NoError(t, err)
-	assert.Contains(t, []uint8{commonCompressGorilla, commonCompressZstd}, algo)
+	assert.Contains(t, []uint8{uint8(wire.AlgoGorillaXOR), uint8(wire.AlgoZstd)}, algo)
 
 	got, err := DecodeFloat32Samples(payload, algo, len(samples))
 	require.NoError(t, err)

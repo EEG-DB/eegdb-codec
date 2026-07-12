@@ -1,25 +1,19 @@
-package compress
+package codec
 
 import "fmt"
 
 // BlockCodec selects the optional secondary block compressor applied after
-// signal-level encoding (Delta+BitPack, Gorilla, etc.). DESIGN §6.1 Level 2.
+// signal-level encoding (Delta+BitPack, Gorilla, etc.).
 type BlockCodec int
 
 const (
-	// BlockCodecLZ4 favors encode/decode speed (L0 hot flush).
 	BlockCodecLZ4 BlockCodec = iota
-	// BlockCodecZstd favors compression ratio (L1+ cold data).
 	BlockCodecZstd
-	// BlockCodecFLAC uses FLAC lossless PCM encoding.
 	BlockCodecFLAC
-	// BlockCodecWavPack uses WavPack lossless PCM encoding.
 	BlockCodecWavPack
-	// BlockCodecBest picks the smallest payload among all supported codecs.
 	BlockCodecBest
 )
 
-// ParseBlockCodec parses a config string (lz4|zstd|flac|wavpack|best).
 func ParseBlockCodec(s string) (BlockCodec, error) {
 	switch s {
 	case "", "best":
@@ -52,7 +46,6 @@ func (c BlockCodec) String() string {
 	}
 }
 
-// ValidBlockCodec reports whether c is a known block codec selector.
 func ValidBlockCodec(c BlockCodec) bool {
 	return c >= BlockCodecLZ4 && c <= BlockCodecBest
 }

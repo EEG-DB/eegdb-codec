@@ -3,6 +3,10 @@ package compress
 import (
 	"math"
 	"testing"
+
+	"github.com/eegdb/eegdb-codec/internal/codec/segment"
+	"github.com/eegdb/eegdb-codec/pkg/codec"
+	"github.com/eegdb/eegdb-codec/pkg/wire"
 )
 
 type int16BenchmarkCodec struct {
@@ -12,26 +16,26 @@ type int16BenchmarkCodec struct {
 }
 
 func benchmarkAdditionalEEGCodecs(b *testing.B, channels [][]int16, ids []uint16, rate float64, window int) {
-	segmentSize := SegmentSamplesForRate(rate)
+	segmentSize := segment.SamplesForRate(rate)
 	int16Codecs := []int16BenchmarkCodec{
 		{
 			name: "delta-bitpack",
 			encode: func(samples []int16) ([]byte, uint8, error) {
 				p, err := encodeSegmentedInt16(samples, segmentSize)
-				return p, commonCompressDeltaBitPack, err
+				return p, uint8(wire.AlgoDeltaBitPack), err
 			},
 			decode: DecodeInt16SamplesRange,
 		},
 	}
 	for _, cfg := range []struct {
 		name  string
-		codec BlockCodec
+		codec codec.BlockCodec
 	}{
-		{"delta-lz4", BlockCodecLZ4},
-		{"delta-zstd", BlockCodecZstd},
-		{"flac", BlockCodecFLAC},
-		{"wavpack", BlockCodecWavPack},
-		{"best", BlockCodecBest},
+		{"delta-lz4", codec.BlockCodecLZ4},
+		{"delta-zstd", codec.BlockCodecZstd},
+		{"flac", codec.BlockCodecFLAC},
+		{"wavpack", codec.BlockCodecWavPack},
+		{"best", codec.BlockCodecBest},
 	} {
 		cfg := cfg
 		int16Codecs = append(int16Codecs, int16BenchmarkCodec{
@@ -314,9 +318,9 @@ func benchmarkFloat32Codecs(b *testing.B, channels [][]int16, rate float64, wind
 	}
 	for _, cfg := range []struct {
 		name  string
-		codec BlockCodec
+		codec codec.BlockCodec
 		raw   bool
-	}{{"gorilla-raw", 0, true}, {"gorilla-lz4", BlockCodecLZ4, false}, {"gorilla-zstd", BlockCodecZstd, false}, {"gorilla-best", BlockCodecBest, false}} {
+	}{{"gorilla-raw", 0, true}, {"gorilla-lz4", codec.BlockCodecLZ4, false}, {"gorilla-zstd", codec.BlockCodecZstd, false}, {"gorilla-best", codec.BlockCodecBest, false}} {
 		cfg := cfg
 		b.Run("float32-lossless/"+cfg.name, func(b *testing.B) {
 			payloads := make([][]byte, len(floats))
@@ -326,7 +330,7 @@ func benchmarkFloat32Codecs(b *testing.B, channels [][]int16, rate float64, wind
 				var err error
 				if cfg.raw {
 					payloads[ch], err = GorillaCompressFloat32(floats[ch])
-					algos[ch] = commonCompressGorilla
+					algos[ch] = uint8(wire.AlgoGorillaXOR)
 				} else {
 					payloads[ch], algos[ch], err = EncodeFloat32SamplesWithCodec(floats[ch], cfg.codec)
 				}
@@ -408,7 +412,7 @@ func benchmarkFloat32Codecs(b *testing.B, channels [][]int16, rate float64, wind
 		compressed := 0
 		for ch := range floats {
 			var e error
-			payloads[ch], _, e = EncodeFloat32Quantized(floats[ch], .1, BlockCodecBest, rate)
+			payloads[ch], _, e = EncodeFloat32Quantized(floats[ch], .1, codec.BlockCodecBest, rate)
 			if e != nil {
 				b.Fatal(e)
 			}
@@ -421,7 +425,7 @@ func benchmarkFloat32Codecs(b *testing.B, channels [][]int16, rate float64, wind
 			b.ResetTimer()
 			for i := 0; i < b.N; i++ {
 				for _, v := range floats {
-					p, _, e := EncodeFloat32Quantized(v, .1, BlockCodecBest, rate)
+					p, _, e := EncodeFloat32Quantized(v, .1, codec.BlockCodecBest, rate)
 					if e != nil {
 						b.Fatal(e)
 					}

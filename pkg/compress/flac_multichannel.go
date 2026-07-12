@@ -8,6 +8,8 @@ import (
 	"io"
 	"math"
 
+	"github.com/eegdb/eegdb-codec/internal/codec/segment"
+
 	"github.com/mewkiz/flac"
 	"github.com/mewkiz/flac/frame"
 	"github.com/mewkiz/flac/meta"
@@ -150,7 +152,7 @@ func encodeMultiChannelFLAC(channels [][]int32, bits uint8, sampleRate float64, 
 	if rate == 0 {
 		rate = 256
 	}
-	blockSize := uint16(SegmentSamplesForRate(sampleRate))
+	blockSize := uint16(segment.SamplesForRate(sampleRate))
 	if blockSize < 16 {
 		blockSize = 16
 	}

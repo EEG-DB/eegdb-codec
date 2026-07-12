@@ -4,10 +4,10 @@ import (
 	"math"
 	"testing"
 
+	"github.com/eegdb/eegdb-codec/pkg/wire"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
-
 func TestEncodeInt16SamplesLZ4RoundTrip(t *testing.T) {
 	samples := make([]int16, 512)
 	for i := range samples {
@@ -35,7 +35,7 @@ func TestEncodeInt16SamplesSmallDeltaUsesDeltaOnly(t *testing.T) {
 
 	payload, algo, err := EncodeInt16Samples(samples)
 	require.NoError(t, err)
-	assert.Contains(t, []uint8{commonCompressDeltaBitPack, commonCompressLZ4, commonCompressPredictiveRice}, algo)
+	assert.Contains(t, []uint8{uint8(wire.AlgoDeltaBitPack), uint8(wire.AlgoLZ4), uint8(wire.AlgoPredictiveRice)}, algo)
 	assert.Less(t, len(payload), len(samples)*2)
 
 	got, err := DecodeInt16Samples(payload, algo, len(samples))
@@ -72,6 +72,6 @@ func TestSine512LZ4SmallerThanDeltaOnly(t *testing.T) {
 
 	payload, algo, err := EncodeInt16Samples(samples)
 	require.NoError(t, err)
-	assert.Contains(t, []uint8{commonCompressLZ4, commonCompressZstd, commonCompressFLAC, commonCompressWavPack, commonCompressPredictiveRice}, algo)
+	assert.Contains(t, []uint8{uint8(wire.AlgoLZ4), uint8(wire.AlgoZstd), uint8(wire.AlgoFLAC), uint8(wire.AlgoWavPack), uint8(wire.AlgoPredictiveRice)}, algo)
 	assert.Less(t, len(payload), len(delta))
 }

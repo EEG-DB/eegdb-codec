@@ -6,37 +6,36 @@ import (
 	"math"
 	"strings"
 
-	"github.com/eegdb/eegdb-codec/pkg/common"
+	"github.com/eegdb/eegdb-codec/pkg/codec"
+	"github.com/eegdb/eegdb-codec/pkg/wire"
 )
 
 const (
-	uvqMagic           = "UVQ1"
-	uvqHeaderSize      = 4 + 8 + 1 + 1 + 4 // magic + step + bits + innerAlgo + innerLen
-	uvqBitsInt16      = 1
-	uvqBitsInt24      = 2
+	uvqMagic      = "UVQ1"
+	uvqHeaderSize = 4 + 8 + 1 + 1 + 4 // magic + step + bits + innerAlgo + innerLen
+	uvqBitsInt16  = 1
+	uvqBitsInt24  = 2
 )
 
-// StepPhysFromUVPrecision converts a µV precision into a step in the sample's physical unit.
-// unit ""/"uV"/"µV" → step = precisionUV; "V" → precisionUV * 1e-6.
+// StepPhysFromUVPrecision converts a microvolt precision into a step in the sample's physical unit.
+// unit ""/"uV" uses precisionUV directly; "V" uses precisionUV * 1e-6.
 func StepPhysFromUVPrecision(precisionUV float64, unit string) (float64, error) {
 	if precisionUV <= 0 || math.IsNaN(precisionUV) || math.IsInf(precisionUV, 0) {
 		return 0, fmt.Errorf("uvq: invalid precision_uv %v", precisionUV)
 	}
 	u := strings.ToLower(strings.TrimSpace(unit))
-	u = strings.ReplaceAll(u, "µ", "u")
+	u = strings.ReplaceAll(u, "\u00b5", "u")
 	switch u {
 	case "", "uv":
 		return precisionUV, nil
 	case "v":
 		return precisionUV * 1e-6, nil
 	default:
-		// Treat unknown as uV; callers may warn.
 		return precisionUV, nil
 	}
 }
 
 // QuantizeFloat32ToInt applies fixed-step quantization and picks INT16 or INT24.
-// Returns bits (16 or 24), int16 slice (if bits==16), int32 slice (if bits==24), and step.
 func QuantizeFloat32ToInt(samples []float32, stepPhys float64) (bits int, i16 []int16, i32 []int32, err error) {
 	if stepPhys <= 0 || math.IsNaN(stepPhys) || math.IsInf(stepPhys, 0) {
 		return 0, nil, nil, fmt.Errorf("uvq: invalid step %v", stepPhys)
@@ -81,9 +80,8 @@ func QuantizeFloat32ToInt(samples []float32, stepPhys float64) (bits int, i16 []
 	return 24, nil, out, nil
 }
 
-// EncodeFloat32Quantized lossily compresses float32 by fixed-step quantize → int16/int24 PCM codecs.
-// stepPhys is in the same units as samples. Wire algo is CompressUVQuantize (0x1A).
-func EncodeFloat32Quantized(samples []float32, stepPhys float64, codec BlockCodec, sampleRate float64) ([]byte, uint8, error) {
+// EncodeFloat32Quantized lossily compresses float32 by fixed-step quantize to int16/int24 PCM codecs.
+func EncodeFloat32Quantized(samples []float32, stepPhys float64, blockCodec codec.BlockCodec, sampleRate float64) ([]byte, uint8, error) {
 	if len(samples) == 0 {
 		return nil, 0, fmt.Errorf("uvq: empty samples")
 	}
@@ -94,12 +92,12 @@ func EncodeFloat32Quantized(samples []float32, stepPhys float64, codec BlockCode
 	var inner []byte
 	var innerAlgo uint8
 	if bits == 16 {
-		inner, innerAlgo, err = EncodeInt16SamplesWithCodec(i16, codec, sampleRate)
+		inner, innerAlgo, err = EncodeInt16SamplesWithCodec(i16, blockCodec, sampleRate)
 	} else {
-		inner, innerAlgo, err = EncodeInt32SamplesWithCodec(i32, codec, sampleRate)
+		inner, innerAlgo, err = EncodeInt32SamplesWithCodec(i32, blockCodec, sampleRate)
 		if err == nil {
 			if frame, ferr := FrameBitPackCompressInt32(i32); ferr == nil && len(frame) < len(inner) {
-				inner, innerAlgo = frame, commonCompressFrameBitPack
+				inner, innerAlgo = frame, uint8(wire.AlgoFrameBitPack)
 			}
 		}
 	}
@@ -118,15 +116,13 @@ func EncodeFloat32Quantized(samples []float32, stepPhys float64, codec BlockCode
 	out[13] = innerAlgo
 	binary.LittleEndian.PutUint32(out[14:18], uint32(len(inner)))
 	copy(out[18:], inner)
-	return out, common.CompressUVQuantize, nil
+	return out, uint8(wire.AlgoUVQuantize), nil
 }
 
-// DecodeFloat32Quantized reconstructs float32 samples from a UVQ payload.
 func DecodeFloat32Quantized(payload []byte, numSamples int) ([]float32, error) {
 	return DecodeFloat32QuantizedRange(payload, numSamples, 0, numSamples)
 }
 
-// DecodeFloat32QuantizedRange reconstructs samples[start:end).
 func DecodeFloat32QuantizedRange(payload []byte, numSamples, start, end int) ([]float32, error) {
 	if len(payload) < uvqHeaderSize {
 		return nil, fmt.Errorf("uvq: payload too short")

@@ -3,59 +3,17 @@ package compress
 import (
 	"encoding/binary"
 	"fmt"
+
+	"github.com/eegdb/eegdb-codec/internal/codec/segment"
 )
 
 // Segmented delta+bitpack wire (algo 0x01 when sample count exceeds segment size):
 //   magic "EDBS" | u32 segment_count | repeat: u32 num_samples | deltabp_blob
 // Short windows prevent one large delta from widening bit-width across an entire block.
 
-const segmentMagic = "EDBS"
-
-func isSegmentedDeltaPayload(data []byte) bool {
-	return len(data) >= 8 && string(data[:4]) == segmentMagic
-}
-
-func int16DeltaBlobLen(blob []byte, numSamples int) (int, error) {
-	if numSamples <= 0 {
-		return 0, fmt.Errorf("invalid segment samples: %d", numSamples)
-	}
-	if numSamples == 1 {
-		if len(blob) < 3 {
-			return 0, fmt.Errorf("int16 deltabp too short for 1 sample")
-		}
-		return 3, nil
-	}
-	if len(blob) < 3 {
-		return 0, fmt.Errorf("int16 deltabp header too short")
-	}
-	bitWidth := blob[2]
-	packedBits := uint64(bitWidth) * uint64(numSamples-1)
-	packedLen := int((packedBits + 7) / 8)
-	return 3 + packedLen, nil
-}
-
-func int32DeltaBlobLen(blob []byte, numSamples int) (int, error) {
-	if numSamples <= 0 {
-		return 0, fmt.Errorf("invalid segment samples: %d", numSamples)
-	}
-	if numSamples == 1 {
-		if len(blob) < 5 {
-			return 0, fmt.Errorf("int32 deltabp too short for 1 sample")
-		}
-		return 5, nil
-	}
-	if len(blob) < 5 {
-		return 0, fmt.Errorf("int32 deltabp header too short")
-	}
-	bitWidth := blob[4]
-	packedBits := uint64(bitWidth) * uint64(numSamples-1)
-	packedLen := int((packedBits + 7) / 8)
-	return 5 + packedLen, nil
-}
-
 func encodeSegmentedInt16(samples []int16, segmentSize int) ([]byte, error) {
 	if segmentSize <= 1 {
-		segmentSize = fallbackSegmentSamples
+		segmentSize = segment.FallbackSamples
 	}
 	if len(samples) <= segmentSize {
 		return DeltaBitPackCompress(samples)
@@ -84,7 +42,7 @@ func encodeSegmentedInt16(samples []int16, segmentSize int) ([]byte, error) {
 		size += 4 + len(p.blob)
 	}
 	out := make([]byte, 0, size)
-	out = append(out, segmentMagic...)
+	out = append(out, segment.Magic...)
 	var cnt [4]byte
 	binary.LittleEndian.PutUint32(cnt[:], uint32(len(parts)))
 	out = append(out, cnt[:]...)
@@ -108,7 +66,7 @@ func decodeSegmentedInt16Range(data []byte, numSamples, start, end int) ([]int16
 	if start == end {
 		return nil, nil
 	}
-	if !isSegmentedDeltaPayload(data) {
+	if !segment.IsDeltaPayload(data) {
 		full, err := DeltaBitPackDecompress(data, numSamples)
 		if err != nil {
 			return nil, err
@@ -125,7 +83,7 @@ func decodeSegmentedInt16Range(data []byte, numSamples, start, end int) ([]int16
 		}
 		n := int(binary.LittleEndian.Uint32(data[off : off+4]))
 		off += 4
-		blen, err := int16DeltaBlobLen(data[off:], n)
+		blen, err := segment.Int16DeltaBlobLen(data[off:], n)
 		if err != nil {
 			return nil, fmt.Errorf("segment %d: %w", i, err)
 		}
@@ -166,7 +124,7 @@ func decodeSegmentedInt16Range(data []byte, numSamples, start, end int) ([]int16
 
 func encodeSegmentedInt32(samples []int32, segmentSize int) ([]byte, error) {
 	if segmentSize <= 1 {
-		segmentSize = fallbackSegmentSamples
+		segmentSize = segment.FallbackSamples
 	}
 	if len(samples) <= segmentSize {
 		return DeltaBitPackCompressInt32(samples)
@@ -195,7 +153,7 @@ func encodeSegmentedInt32(samples []int32, segmentSize int) ([]byte, error) {
 		size += 4 + len(p.blob)
 	}
 	out := make([]byte, 0, size)
-	out = append(out, segmentMagic...)
+	out = append(out, segment.Magic...)
 	var cnt [4]byte
 	binary.LittleEndian.PutUint32(cnt[:], uint32(len(parts)))
 	out = append(out, cnt[:]...)
@@ -219,7 +177,7 @@ func decodeSegmentedInt32Range(data []byte, numSamples, start, end int) ([]int32
 	if start == end {
 		return nil, nil
 	}
-	if !isSegmentedDeltaPayload(data) {
+	if !segment.IsDeltaPayload(data) {
 		full, err := DeltaBitPackDecompressInt32(data, numSamples)
 		if err != nil {
 			return nil, err
@@ -236,7 +194,7 @@ func decodeSegmentedInt32Range(data []byte, numSamples, start, end int) ([]int32
 		}
 		n := int(binary.LittleEndian.Uint32(data[off : off+4]))
 		off += 4
-		blen, err := int32DeltaBlobLen(data[off:], n)
+		blen, err := segment.Int32DeltaBlobLen(data[off:], n)
 		if err != nil {
 			return nil, fmt.Errorf("segment %d: %w", i, err)
 		}

@@ -4,6 +4,9 @@ import (
 	"encoding/binary"
 	"testing"
 
+	"github.com/eegdb/eegdb-codec/internal/codec/segment"
+	"github.com/eegdb/eegdb-codec/pkg/codec"
+	"github.com/eegdb/eegdb-codec/pkg/wire"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
@@ -97,13 +100,13 @@ func TestBestIncludesPredictiveRiceCandidate(t *testing.T) {
 
 	ricePayload, err := EncodePredictiveRiceInt16(samples)
 	require.NoError(t, err)
-	deltaPayload, err := encodeSegmentedInt16(samples, SegmentSamplesForRate(512))
+	deltaPayload, err := encodeSegmentedInt16(samples, segment.SamplesForRate(512))
 	require.NoError(t, err)
 	assert.Less(t, len(ricePayload), len(deltaPayload))
 
-	payload, algo, err := EncodeInt16SamplesWithCodec(samples, BlockCodecBest, 512)
+	payload, algo, err := EncodeInt16SamplesWithCodec(samples, codec.BlockCodecBest, 512)
 	require.NoError(t, err)
-	assert.Contains(t, []uint8{commonCompressPredictiveRice, commonCompressLZ4, commonCompressZstd, commonCompressFLAC, commonCompressWavPack}, algo)
+	assert.Contains(t, []uint8{uint8(wire.AlgoPredictiveRice), uint8(wire.AlgoLZ4), uint8(wire.AlgoZstd), uint8(wire.AlgoFLAC), uint8(wire.AlgoWavPack)}, algo)
 
 	got, err := DecodeInt16Samples(payload, algo, len(samples))
 	require.NoError(t, err)

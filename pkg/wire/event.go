@@ -1,4 +1,4 @@
-package common
+package wire
 
 // Event represents a discrete event encoded in EEGDB event chunks.
 type Event struct {

@@ -4,6 +4,8 @@ import (
 	"fmt"
 	"math"
 	"sort"
+
+	"github.com/eegdb/eegdb-codec/internal/codec/segment"
 )
 
 func encodeDCTLossyInt16(samples []int16, sampleRate float64, params LossyParams) ([]byte, error) {
@@ -38,7 +40,7 @@ func encodeDCTLossy(samples []float64, sampleRate float64, params LossyParams) (
 	if keep <= 0 {
 		keep = DefaultLossyParams().DCTKeepRatio
 	}
-	segSize := SegmentSamplesForRate(sampleRate)
+	segSize := segment.SamplesForRate(sampleRate)
 	segSize = nextPow2(segSize)
 	if segSize < 16 {
 		segSize = 16

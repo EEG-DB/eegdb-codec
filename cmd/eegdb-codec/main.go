@@ -10,7 +10,7 @@ import (
 	"math"
 	"unsafe"
 
-	"github.com/eegdb/eegdb-codec/pkg/common"
+	"github.com/eegdb/eegdb-codec/pkg/wire"
 	"github.com/eegdb/eegdb-codec/pkg/compress"
 )
 
@@ -54,13 +54,13 @@ func EEGDBCodecDecode(dataType C.uint8_t, algo C.uint8_t, numSamples C.int, inpu
 	var raw []byte
 	var err error
 
-	switch uint8(dataType) {
-	case common.DataTypeADC_RAW_INT16:
+	switch wire.DataType(dataType) {
+	case wire.DataTypeADC_RAW_INT16:
 		var samples []int16
-		switch uint8(algo) {
-		case common.CompressNone:
+		switch wire.Algo(algo) {
+		case wire.AlgoNone:
 			samples, err = decodeRawInt16(payload, n)
-		case common.CompressDWTLossy, common.CompressDCTLossy:
+		case wire.AlgoDWTLossy, wire.AlgoDCTLossy:
 			samples, err = compress.DecodeLossyInt16Range(payload, uint8(algo), n, 0, n)
 		default:
 			samples, err = compress.DecodeInt16SamplesRange(payload, uint8(algo), n, 0, n)
@@ -68,12 +68,12 @@ func EEGDBCodecDecode(dataType C.uint8_t, algo C.uint8_t, numSamples C.int, inpu
 		if err == nil {
 			raw = encodeInt16(samples)
 		}
-	case common.DataTypeADC_RAW_INT24:
+	case wire.DataTypeADC_RAW_INT24:
 		var samples []int32
-		switch uint8(algo) {
-		case common.CompressNone:
+		switch wire.Algo(algo) {
+		case wire.AlgoNone:
 			samples, err = decodeRawInt24(payload, n)
-		case common.CompressDWTLossy, common.CompressDCTLossy:
+		case wire.AlgoDWTLossy, wire.AlgoDCTLossy:
 			samples, err = compress.DecodeLossyInt32Range(payload, uint8(algo), n, 0, n)
 		default:
 			samples, err = compress.DecodeInt32SamplesRange(payload, uint8(algo), n, 0, n)
@@ -81,9 +81,9 @@ func EEGDBCodecDecode(dataType C.uint8_t, algo C.uint8_t, numSamples C.int, inpu
 		if err == nil {
 			raw = encodeInt32(samples)
 		}
-	case common.DataTypeFLOAT32:
+	case wire.DataTypeFLOAT32:
 		var samples []float32
-		if uint8(algo) == common.CompressNone {
+		if wire.Algo(algo) == wire.AlgoNone {
 			samples, err = decodeRawFloat32(payload, n)
 		} else {
 			samples, err = compress.DecodeFloat32Samples(payload, uint8(algo), n)
@@ -91,9 +91,9 @@ func EEGDBCodecDecode(dataType C.uint8_t, algo C.uint8_t, numSamples C.int, inpu
 		if err == nil {
 			raw = encodeFloat32(samples)
 		}
-	case common.DataTypeFLOAT64:
+	case wire.DataTypeFLOAT64:
 		var samples []float64
-		if uint8(algo) == common.CompressNone {
+		if wire.Algo(algo) == wire.AlgoNone {
 			samples, err = decodeRawFloat64(payload, n)
 		} else {
 			samples, err = compress.DecodeFloat64Samples(payload, uint8(algo), n)
@@ -101,9 +101,9 @@ func EEGDBCodecDecode(dataType C.uint8_t, algo C.uint8_t, numSamples C.int, inpu
 		if err == nil {
 			raw = encodeFloat64(samples)
 		}
-	case common.DataTypeINT64:
+	case wire.DataTypeINT64:
 		var samples []int64
-		if uint8(algo) == common.CompressNone {
+		if wire.Algo(algo) == wire.AlgoNone {
 			samples, err = decodeRawInt64(payload, n)
 		} else {
 			samples, err = compress.DecodeInt64Samples(payload, uint8(algo), n)
@@ -131,42 +131,42 @@ func EEGDBCodecDecode(dataType C.uint8_t, algo C.uint8_t, numSamples C.int, inpu
 func main() {}
 
 func codecAlgoSupported(dataType, algo uint8) bool {
-	switch dataType {
-	case common.DataTypeADC_RAW_INT16:
-		switch algo {
-		case common.CompressNone,
-			common.CompressDeltaBitPack,
-			common.CompressPredictiveRice,
-			common.CompressLZ4,
-			common.CompressZstd,
-			common.CompressFLAC,
-			common.CompressWavPack,
-			common.CompressDWTLossy,
-			common.CompressDCTLossy:
+	switch wire.DataType(dataType) {
+	case wire.DataTypeADC_RAW_INT16:
+		switch wire.Algo(algo) {
+		case wire.AlgoNone,
+			wire.AlgoDeltaBitPack,
+			wire.AlgoPredictiveRice,
+			wire.AlgoLZ4,
+			wire.AlgoZstd,
+			wire.AlgoFLAC,
+			wire.AlgoWavPack,
+			wire.AlgoDWTLossy,
+			wire.AlgoDCTLossy:
 			return true
 		}
-	case common.DataTypeADC_RAW_INT24:
-		switch algo {
-		case common.CompressNone,
-			common.CompressDeltaBitPack,
-			common.CompressPredictiveRice,
-			common.CompressFrameBitPack,
-			common.CompressLZ4,
-			common.CompressZstd,
-			common.CompressFLAC,
-			common.CompressWavPack,
-			common.CompressDWTLossy,
-			common.CompressDCTLossy:
+	case wire.DataTypeADC_RAW_INT24:
+		switch wire.Algo(algo) {
+		case wire.AlgoNone,
+			wire.AlgoDeltaBitPack,
+			wire.AlgoPredictiveRice,
+			wire.AlgoFrameBitPack,
+			wire.AlgoLZ4,
+			wire.AlgoZstd,
+			wire.AlgoFLAC,
+			wire.AlgoWavPack,
+			wire.AlgoDWTLossy,
+			wire.AlgoDCTLossy:
 			return true
 		}
-	case common.DataTypeFLOAT32, common.DataTypeFLOAT64:
-		switch algo {
-		case common.CompressNone, common.CompressGorillaXOR, common.CompressLZ4, common.CompressZstd:
+	case wire.DataTypeFLOAT32, wire.DataTypeFLOAT64:
+		switch wire.Algo(algo) {
+		case wire.AlgoNone, wire.AlgoGorillaXOR, wire.AlgoLZ4, wire.AlgoZstd:
 			return true
 		}
-	case common.DataTypeINT64:
-		switch algo {
-		case common.CompressNone, common.CompressDeltaOfDeltaS8b, common.CompressLZ4, common.CompressZstd:
+	case wire.DataTypeINT64:
+		switch wire.Algo(algo) {
+		case wire.AlgoNone, wire.AlgoDeltaOfDeltaS8b, wire.AlgoLZ4, wire.AlgoZstd:
 			return true
 		}
 	}

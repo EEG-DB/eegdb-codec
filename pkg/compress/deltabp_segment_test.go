@@ -3,6 +3,8 @@ package compress
 import (
 	"testing"
 
+	"github.com/eegdb/eegdb-codec/internal/codec/segment"
+	"github.com/eegdb/eegdb-codec/pkg/codec"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
@@ -15,7 +17,7 @@ func TestSegmentedInt16RoundTrip(t *testing.T) {
 	}
 	enc, err := encodeSegmentedInt16(samples, 250)
 	require.NoError(t, err)
-	assert.True(t, isSegmentedDeltaPayload(enc))
+	assert.True(t, segment.IsDeltaPayload(enc))
 
 	got, err := decodeSegmentedInt16(enc, len(samples))
 	require.NoError(t, err)
@@ -29,7 +31,7 @@ func TestSegmentedInt32RoundTrip(t *testing.T) {
 	}
 	enc, err := encodeSegmentedInt32(samples, 250)
 	require.NoError(t, err)
-	assert.True(t, isSegmentedDeltaPayload(enc))
+	assert.True(t, segment.IsDeltaPayload(enc))
 
 	got, err := decodeSegmentedInt32(enc, len(samples))
 	require.NoError(t, err)
@@ -59,7 +61,7 @@ func TestDecodeInt16SamplesRangeWrapped(t *testing.T) {
 	for i := range samples {
 		samples[i] = int16(i * 2)
 	}
-	payload, algo, err := EncodeInt16SamplesWithCodec(samples, BlockCodecLZ4, 512)
+	payload, algo, err := EncodeInt16SamplesWithCodec(samples, codec.BlockCodecLZ4, 512)
 	require.NoError(t, err)
 
 	got, err := DecodeInt16SamplesRange(payload, algo, len(samples), 100, 200)

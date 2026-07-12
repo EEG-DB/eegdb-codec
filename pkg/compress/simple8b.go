@@ -3,15 +3,19 @@ package compress
 import (
 	"encoding/binary"
 	"fmt"
+
+	"github.com/eegdb/eegdb-codec/internal/codec/block"
+	"github.com/eegdb/eegdb-codec/pkg/codec"
+	"github.com/eegdb/eegdb-codec/pkg/wire"
 )
 
 // EncodeInt64Samples compresses int64 samples with delta-of-delta + Simple8b (DESIGN §5.4 0x02).
 func EncodeInt64Samples(samples []int64) (payload []byte, algo uint8, err error) {
-	return EncodeInt64SamplesWithCodec(samples, BlockCodecBest)
+	return EncodeInt64SamplesWithCodec(samples, codec.BlockCodecBest)
 }
 
 // EncodeInt64SamplesWithCodec applies DOD+Simple8b with optional block codec.
-func EncodeInt64SamplesWithCodec(samples []int64, codec BlockCodec) (payload []byte, algo uint8, err error) {
+func EncodeInt64SamplesWithCodec(samples []int64, blockCodec codec.BlockCodec) (payload []byte, algo uint8, err error) {
 	if len(samples) == 0 {
 		return nil, 0, fmt.Errorf("empty int64 samples")
 	}
@@ -19,16 +23,17 @@ func EncodeInt64SamplesWithCodec(samples []int64, codec BlockCodec) (payload []b
 	if err != nil {
 		return nil, 0, err
 	}
-	return wrapBlock(inner, commonCompressDeltaOfDeltaS8b, codec)
+	p, a, err := block.Wrap(inner, wire.AlgoDeltaOfDeltaS8b, blockCodec)
+	return p, uint8(a), err
 }
 
 // DecodeInt64Samples decompresses int64 chunk payload.
 func DecodeInt64Samples(payload []byte, algo uint8, numSamples int) ([]int64, error) {
-	switch algo {
-	case commonCompressDeltaOfDeltaS8b:
+	switch wire.Algo(algo) {
+	case wire.AlgoDeltaOfDeltaS8b:
 		return deltaOfDeltaSimple8bDecompress(payload, numSamples)
-	case commonCompressLZ4, commonCompressZstd:
-		inner, err := unwrapBlock(payload, algo, blockDecodeLimit(numSamples, 12))
+	case wire.AlgoLZ4, wire.AlgoZstd:
+		inner, err := block.Unwrap(payload, wire.Algo(algo), block.DecodeLimit(numSamples, 12))
 		if err != nil {
 			return nil, err
 		}

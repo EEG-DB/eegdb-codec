@@ -4,6 +4,8 @@ import (
 	"math"
 	"testing"
 
+	"github.com/eegdb/eegdb-codec/pkg/codec"
+	"github.com/eegdb/eegdb-codec/pkg/wire"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
@@ -21,9 +23,9 @@ func synthInt16(n int) []int16 {
 
 func TestFLACInt16RoundTrip(t *testing.T) {
 	samples := synthInt16(2500)
-	payload, algo, err := EncodeInt16SamplesWithCodec(samples, BlockCodecFLAC, 250)
+	payload, algo, err := EncodeInt16SamplesWithCodec(samples, codec.BlockCodecFLAC, 250)
 	require.NoError(t, err)
-	assert.Equal(t, uint8(commonCompressFLAC), algo)
+	assert.Equal(t, uint8(wire.AlgoFLAC), algo)
 	assert.Less(t, len(payload), len(samples)*2, "prediction analysis should beat raw PCM")
 
 	got, err := DecodeInt16Samples(payload, algo, len(samples))
@@ -33,9 +35,9 @@ func TestFLACInt16RoundTrip(t *testing.T) {
 
 func TestWavPackInt16RoundTrip(t *testing.T) {
 	samples := synthInt16(2500)
-	payload, algo, err := EncodeInt16SamplesWithCodec(samples, BlockCodecWavPack, 250)
+	payload, algo, err := EncodeInt16SamplesWithCodec(samples, codec.BlockCodecWavPack, 250)
 	require.NoError(t, err)
-	assert.Equal(t, uint8(commonCompressWavPack), algo)
+	assert.Equal(t, uint8(wire.AlgoWavPack), algo)
 
 	got, err := DecodeInt16Samples(payload, algo, len(samples))
 	require.NoError(t, err)
@@ -44,7 +46,7 @@ func TestWavPackInt16RoundTrip(t *testing.T) {
 
 func TestFLACPartialRangeMatchesFull(t *testing.T) {
 	samples := synthInt16(2500)
-	payload, algo, err := EncodeInt16SamplesWithCodec(samples, BlockCodecFLAC, 250)
+	payload, algo, err := EncodeInt16SamplesWithCodec(samples, codec.BlockCodecFLAC, 250)
 	require.NoError(t, err)
 
 	full, err := DecodeInt16SamplesRange(payload, algo, len(samples), 0, len(samples))
@@ -56,7 +58,7 @@ func TestFLACPartialRangeMatchesFull(t *testing.T) {
 
 func TestWavPackPartialRangeMatchesFull(t *testing.T) {
 	samples := synthInt16(2500)
-	payload, algo, err := EncodeInt16SamplesWithCodec(samples, BlockCodecWavPack, 250)
+	payload, algo, err := EncodeInt16SamplesWithCodec(samples, codec.BlockCodecWavPack, 250)
 	require.NoError(t, err)
 
 	full, err := DecodeInt16SamplesRange(payload, algo, len(samples), 0, len(samples))
@@ -71,14 +73,14 @@ func TestBestMaySelectFLACOrWavPack(t *testing.T) {
 	for i := range samples {
 		samples[i] = int16(1000 + i%3)
 	}
-	payload, algo, err := EncodeInt16SamplesWithCodec(samples, BlockCodecBest, 256)
+	payload, algo, err := EncodeInt16SamplesWithCodec(samples, codec.BlockCodecBest, 256)
 	require.NoError(t, err)
 	assert.Contains(t, []uint8{
-		commonCompressDeltaBitPack,
-		commonCompressLZ4,
-		commonCompressZstd,
-		commonCompressFLAC,
-		commonCompressWavPack,
+		uint8(wire.AlgoDeltaBitPack),
+		uint8(wire.AlgoLZ4),
+		uint8(wire.AlgoZstd),
+		uint8(wire.AlgoFLAC),
+		uint8(wire.AlgoWavPack),
 	}, algo)
 	assert.Less(t, len(payload), len(samples)*2)
 
@@ -92,9 +94,9 @@ func TestFLACInt24RoundTrip(t *testing.T) {
 	for i := range samples {
 		samples[i] = int32(10000 + (i%5)*100)
 	}
-	payload, algo, err := EncodeInt32SamplesWithCodec(samples, BlockCodecFLAC, 256)
+	payload, algo, err := EncodeInt32SamplesWithCodec(samples, codec.BlockCodecFLAC, 256)
 	require.NoError(t, err)
-	assert.Equal(t, uint8(commonCompressFLAC), algo)
+	assert.Equal(t, uint8(wire.AlgoFLAC), algo)
 
 	got, err := DecodeInt32Samples(payload, algo, len(samples))
 	require.NoError(t, err)
@@ -106,9 +108,9 @@ func TestWavPackInt24RoundTrip(t *testing.T) {
 	for i := range samples {
 		samples[i] = int32(10000 + (i%5)*100)
 	}
-	payload, algo, err := EncodeInt32SamplesWithCodec(samples, BlockCodecWavPack, 256)
+	payload, algo, err := EncodeInt32SamplesWithCodec(samples, codec.BlockCodecWavPack, 256)
 	require.NoError(t, err)
-	assert.Equal(t, uint8(commonCompressWavPack), algo)
+	assert.Equal(t, uint8(wire.AlgoWavPack), algo)
 
 	got, err := DecodeInt32Samples(payload, algo, len(samples))
 	require.NoError(t, err)

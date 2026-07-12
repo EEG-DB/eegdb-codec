@@ -3,6 +3,8 @@ package compress
 import (
 	"encoding/binary"
 	"fmt"
+
+	"github.com/eegdb/eegdb-codec/internal/codec/block"
 )
 
 const (
@@ -21,12 +23,11 @@ type lossyWireHeader struct {
 }
 
 func encodeLossyWire(hdr lossyWireHeader, segments [][]int16) ([]byte, error) {
-	initZstd()
 	var segBuf []byte
 	segBuf = binary.AppendUvarint(segBuf, uint64(len(segments)))
 	for _, seg := range segments {
 		raw := int16SliceToBytes(seg)
-		comp := zstdEnc.EncodeAll(raw, nil)
+		comp := block.CompressZstdRaw(raw)
 		segBuf = binary.AppendUvarint(segBuf, uint64(len(comp)))
 		segBuf = append(segBuf, comp...)
 	}
@@ -69,7 +70,7 @@ func decodeLossyWire(wire []byte) (lossyWireHeader, [][]int16, error) {
 		if pos+int(compLen) > len(wire) {
 			return hdr, nil, fmt.Errorf("lossy: segment %d truncated", i)
 		}
-		raw, err := zstdDec.DecodeAll(wire[pos:pos+int(compLen)], nil)
+		raw, err := block.DecompressZstdRaw(wire[pos : pos+int(compLen)])
 		if err != nil {
 			return hdr, nil, fmt.Errorf("lossy zstd: %w", err)
 		}

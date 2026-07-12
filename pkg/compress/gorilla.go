@@ -5,6 +5,10 @@ import (
 	"fmt"
 	"math"
 	"math/bits"
+
+	"github.com/eegdb/eegdb-codec/internal/codec/block"
+	"github.com/eegdb/eegdb-codec/pkg/codec"
+	"github.com/eegdb/eegdb-codec/pkg/wire"
 )
 
 // Gorilla wire: [first value LE 4/8 bytes][bit-packed XOR stream]
@@ -240,24 +244,25 @@ func (r *bitReader) readBits(n int) (uint64, bool) {
 
 // EncodeFloat32Samples applies Gorilla then optional block codec (default: best).
 func EncodeFloat32Samples(samples []float32) (payload []byte, algo uint8, err error) {
-	return EncodeFloat32SamplesWithCodec(samples, BlockCodecBest)
+	return EncodeFloat32SamplesWithCodec(samples, codec.BlockCodecBest)
 }
 
 // EncodeFloat32SamplesWithCodec applies Gorilla XOR + LZ4/Zstd (0x03/0x10/0x11).
-func EncodeFloat32SamplesWithCodec(samples []float32, codec BlockCodec) (payload []byte, algo uint8, err error) {
+func EncodeFloat32SamplesWithCodec(samples []float32, blockCodec codec.BlockCodec) (payload []byte, algo uint8, err error) {
 	inner, err := GorillaCompressFloat32(samples)
 	if err != nil {
 		return nil, 0, err
 	}
-	return wrapBlock(inner, commonCompressGorilla, codec)
+	p, a, err := block.Wrap(inner, wire.AlgoGorillaXOR, blockCodec)
+	return p, uint8(a), err
 }
 
 func DecodeFloat32Samples(payload []byte, algo uint8, numSamples int) ([]float32, error) {
-	switch algo {
-	case commonCompressGorilla:
+	switch wire.Algo(algo) {
+	case wire.AlgoGorillaXOR:
 		return GorillaDecompressFloat32(payload, numSamples)
-	case commonCompressLZ4, commonCompressZstd:
-		inner, err := unwrapBlock(payload, algo, blockDecodeLimit(numSamples, 8))
+	case wire.AlgoLZ4, wire.AlgoZstd:
+		inner, err := block.Unwrap(payload, wire.Algo(algo), block.DecodeLimit(numSamples, 8))
 		if err != nil {
 			return nil, err
 		}
@@ -268,24 +273,25 @@ func DecodeFloat32Samples(payload []byte, algo uint8, numSamples int) ([]float32
 }
 
 func EncodeFloat64Samples(samples []float64) (payload []byte, algo uint8, err error) {
-	return EncodeFloat64SamplesWithCodec(samples, BlockCodecBest)
+	return EncodeFloat64SamplesWithCodec(samples, codec.BlockCodecBest)
 }
 
 // EncodeFloat64SamplesWithCodec applies Gorilla XOR + LZ4/Zstd.
-func EncodeFloat64SamplesWithCodec(samples []float64, codec BlockCodec) (payload []byte, algo uint8, err error) {
+func EncodeFloat64SamplesWithCodec(samples []float64, blockCodec codec.BlockCodec) (payload []byte, algo uint8, err error) {
 	inner, err := GorillaCompressFloat64(samples)
 	if err != nil {
 		return nil, 0, err
 	}
-	return wrapBlock(inner, commonCompressGorilla, codec)
+	p, a, err := block.Wrap(inner, wire.AlgoGorillaXOR, blockCodec)
+	return p, uint8(a), err
 }
 
 func DecodeFloat64Samples(payload []byte, algo uint8, numSamples int) ([]float64, error) {
-	switch algo {
-	case commonCompressGorilla:
+	switch wire.Algo(algo) {
+	case wire.AlgoGorillaXOR:
 		return GorillaDecompressFloat64(payload, numSamples)
-	case commonCompressLZ4, commonCompressZstd:
-		inner, err := unwrapBlock(payload, algo, blockDecodeLimit(numSamples, 16))
+	case wire.AlgoLZ4, wire.AlgoZstd:
+		inner, err := block.Unwrap(payload, wire.Algo(algo), block.DecodeLimit(numSamples, 16))
 		if err != nil {
 			return nil, err
 		}

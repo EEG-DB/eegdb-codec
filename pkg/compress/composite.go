@@ -1,6 +1,13 @@
 package compress
 
-import "fmt"
+import (
+	"fmt"
+
+	"github.com/eegdb/eegdb-codec/internal/codec/block"
+	"github.com/eegdb/eegdb-codec/internal/codec/segment"
+	"github.com/eegdb/eegdb-codec/pkg/codec"
+	"github.com/eegdb/eegdb-codec/pkg/wire"
+)
 
 type pcmCandidate struct {
 	payload []byte
@@ -22,41 +29,41 @@ func pickSmallestCandidate(candidates []pcmCandidate) ([]byte, uint8, error) {
 
 // EncodeInt16Samples compresses int16 samples with Delta+BitPack + block codec (default: best).
 func EncodeInt16Samples(samples []int16) (payload []byte, algo uint8, err error) {
-	return EncodeInt16SamplesWithCodec(samples, BlockCodecBest, 0)
+	return EncodeInt16SamplesWithCodec(samples, codec.BlockCodecBest, 0)
 }
 
 // EncodeInt16SamplesWithCodec compresses int16 samples (DESIGN §5.4 0x01/0x10/0x11/0x12/0x13).
 // sampleRate selects the segment window (segment_duration_sec × rate); 0 uses fallback segment size.
-func EncodeInt16SamplesWithCodec(samples []int16, codec BlockCodec, sampleRate float64) (payload []byte, algo uint8, err error) {
+func EncodeInt16SamplesWithCodec(samples []int16, blockCodec codec.BlockCodec, sampleRate float64) (payload []byte, algo uint8, err error) {
 	var candidates []pcmCandidate
 
-	if codec != BlockCodecFLAC && codec != BlockCodecWavPack {
-		segmentSize := SegmentSamplesForRate(sampleRate)
+	if blockCodec != codec.BlockCodecFLAC && blockCodec != codec.BlockCodecWavPack {
+		segmentSize := segment.SamplesForRate(sampleRate)
 		delta, err := encodeSegmentedInt16(samples, segmentSize)
 		if err != nil {
 			return nil, 0, err
 		}
-		p, a, err := wrapBlock(delta, commonCompressDeltaBitPack, codec)
+		p, a, err := block.Wrap(delta, wire.AlgoDeltaBitPack, blockCodec)
 		if err != nil {
 			return nil, 0, err
 		}
-		candidates = append(candidates, pcmCandidate{p, a})
+		candidates = append(candidates, pcmCandidate{p, uint8(a)})
 	}
 
-	if codec == BlockCodecBest {
+	if blockCodec == codec.BlockCodecBest {
 		if p, err := EncodePredictiveRiceInt16(samples); err == nil {
-			candidates = append(candidates, pcmCandidate{p, commonCompressPredictiveRice})
+			candidates = append(candidates, pcmCandidate{p, uint8(wire.AlgoPredictiveRice)})
 		}
 	}
 
-	if codec == BlockCodecFLAC || codec == BlockCodecBest {
+	if blockCodec == codec.BlockCodecFLAC || blockCodec == codec.BlockCodecBest {
 		if p, err := encodeFLACInt16(samples, sampleRate); err == nil {
-			candidates = append(candidates, pcmCandidate{p, commonCompressFLAC})
+			candidates = append(candidates, pcmCandidate{p, uint8(wire.AlgoFLAC)})
 		}
 	}
-	if codec == BlockCodecWavPack || codec == BlockCodecBest {
+	if blockCodec == codec.BlockCodecWavPack || blockCodec == codec.BlockCodecBest {
 		if p, err := encodeWavPackInt16(samples, sampleRate); err == nil {
-			candidates = append(candidates, pcmCandidate{p, commonCompressWavPack})
+			candidates = append(candidates, pcmCandidate{p, uint8(wire.AlgoWavPack)})
 		}
 	}
 
@@ -70,20 +77,20 @@ func DecodeInt16Samples(payload []byte, algo uint8, numSamples int) ([]int16, er
 
 // DecodeInt16SamplesRange decompresses samples[start:end) from a chunk of numSamples total.
 func DecodeInt16SamplesRange(payload []byte, algo uint8, numSamples, start, end int) ([]int16, error) {
-	switch algo {
-	case commonCompressDeltaBitPack:
+	switch wire.Algo(algo) {
+	case wire.AlgoDeltaBitPack:
 		return decodeSegmentedInt16Range(payload, numSamples, start, end)
-	case commonCompressPredictiveRice:
+	case wire.AlgoPredictiveRice:
 		return DecodePredictiveRiceInt16Range(payload, numSamples, start, end)
-	case commonCompressLZ4, commonCompressZstd:
-		inner, err := unwrapBlock(payload, algo, blockDecodeLimit(numSamples, 4))
+	case wire.AlgoLZ4, wire.AlgoZstd:
+		inner, err := block.Unwrap(payload, wire.Algo(algo), block.DecodeLimit(numSamples, 4))
 		if err != nil {
 			return nil, err
 		}
 		return decodeSegmentedInt16Range(inner, numSamples, start, end)
-	case commonCompressFLAC:
+	case wire.AlgoFLAC:
 		return decodeFLACInt16Range(payload, numSamples, start, end)
-	case commonCompressWavPack:
+	case wire.AlgoWavPack:
 		return decodeWavPackInt16Range(payload, numSamples, start, end)
 	default:
 		return nil, fmt.Errorf("unsupported int16 compression algo: %d", algo)
@@ -92,40 +99,40 @@ func DecodeInt16SamplesRange(payload []byte, algo uint8, numSamples, start, end 
 
 // EncodeInt32Samples compresses int32 samples (INT24 wire) with Delta+BitPack + block codec.
 func EncodeInt32Samples(samples []int32) (payload []byte, algo uint8, err error) {
-	return EncodeInt32SamplesWithCodec(samples, BlockCodecBest, 0)
+	return EncodeInt32SamplesWithCodec(samples, codec.BlockCodecBest, 0)
 }
 
 // EncodeInt32SamplesWithCodec compresses int32 samples for INT24 storage.
-func EncodeInt32SamplesWithCodec(samples []int32, codec BlockCodec, sampleRate float64) (payload []byte, algo uint8, err error) {
+func EncodeInt32SamplesWithCodec(samples []int32, blockCodec codec.BlockCodec, sampleRate float64) (payload []byte, algo uint8, err error) {
 	var candidates []pcmCandidate
 
-	if codec != BlockCodecFLAC && codec != BlockCodecWavPack {
-		segmentSize := SegmentSamplesForRate(sampleRate)
+	if blockCodec != codec.BlockCodecFLAC && blockCodec != codec.BlockCodecWavPack {
+		segmentSize := segment.SamplesForRate(sampleRate)
 		delta, err := encodeSegmentedInt32(samples, segmentSize)
 		if err != nil {
 			return nil, 0, err
 		}
-		p, a, err := wrapBlock(delta, commonCompressDeltaBitPack, codec)
+		p, a, err := block.Wrap(delta, wire.AlgoDeltaBitPack, blockCodec)
 		if err != nil {
 			return nil, 0, err
 		}
-		candidates = append(candidates, pcmCandidate{p, a})
+		candidates = append(candidates, pcmCandidate{p, uint8(a)})
 	}
 
-	if codec == BlockCodecBest {
+	if blockCodec == codec.BlockCodecBest {
 		if p, err := EncodePredictiveRiceInt32(samples); err == nil {
-			candidates = append(candidates, pcmCandidate{p, commonCompressPredictiveRice})
+			candidates = append(candidates, pcmCandidate{p, uint8(wire.AlgoPredictiveRice)})
 		}
 	}
 
-	if codec == BlockCodecFLAC || codec == BlockCodecBest {
+	if blockCodec == codec.BlockCodecFLAC || blockCodec == codec.BlockCodecBest {
 		if p, err := encodeFLACInt24(samples, sampleRate); err == nil {
-			candidates = append(candidates, pcmCandidate{p, commonCompressFLAC})
+			candidates = append(candidates, pcmCandidate{p, uint8(wire.AlgoFLAC)})
 		}
 	}
-	if codec == BlockCodecWavPack || codec == BlockCodecBest {
+	if blockCodec == codec.BlockCodecWavPack || blockCodec == codec.BlockCodecBest {
 		if p, err := encodeWavPackInt24(samples, sampleRate); err == nil {
-			candidates = append(candidates, pcmCandidate{p, commonCompressWavPack})
+			candidates = append(candidates, pcmCandidate{p, uint8(wire.AlgoWavPack)})
 		}
 	}
 
@@ -139,22 +146,22 @@ func DecodeInt32Samples(payload []byte, algo uint8, numSamples int) ([]int32, er
 
 // DecodeInt32SamplesRange decompresses samples[start:end) from a chunk of numSamples total.
 func DecodeInt32SamplesRange(payload []byte, algo uint8, numSamples, start, end int) ([]int32, error) {
-	switch algo {
-	case commonCompressDeltaBitPack:
+	switch wire.Algo(algo) {
+	case wire.AlgoDeltaBitPack:
 		return decodeSegmentedInt32Range(payload, numSamples, start, end)
-	case commonCompressPredictiveRice:
+	case wire.AlgoPredictiveRice:
 		return DecodePredictiveRiceInt32Range(payload, numSamples, start, end)
-	case commonCompressFrameBitPack:
+	case wire.AlgoFrameBitPack:
 		return FrameBitPackDecompressInt32Range(payload, numSamples, start, end)
-	case commonCompressLZ4, commonCompressZstd:
-		inner, err := unwrapBlock(payload, algo, blockDecodeLimit(numSamples, 8))
+	case wire.AlgoLZ4, wire.AlgoZstd:
+		inner, err := block.Unwrap(payload, wire.Algo(algo), block.DecodeLimit(numSamples, 8))
 		if err != nil {
 			return nil, err
 		}
 		return decodeSegmentedInt32Range(inner, numSamples, start, end)
-	case commonCompressFLAC:
+	case wire.AlgoFLAC:
 		return decodeFLACInt24Range(payload, numSamples, start, end)
-	case commonCompressWavPack:
+	case wire.AlgoWavPack:
 		raw, _, _, err := decodeWavPackRange(payload, numSamples, start, end)
 		return raw, err
 	default:

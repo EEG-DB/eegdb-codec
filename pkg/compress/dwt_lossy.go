@@ -3,6 +3,8 @@ package compress
 import (
 	"fmt"
 	"math"
+
+	"github.com/eegdb/eegdb-codec/internal/codec/segment"
 )
 
 const sqrt2 = 1.4142135623730951
@@ -43,7 +45,7 @@ func encodeDWTLossy(samples []float64, sampleRate float64, params LossyParams) (
 	if thr <= 0 {
 		thr = DefaultLossyParams().DWTThresholdRatio
 	}
-	segSize := SegmentSamplesForRate(sampleRate)
+	segSize := segment.SamplesForRate(sampleRate)
 	segSize = nextPow2(segSize)
 	if segSize < 8 {
 		segSize = 8

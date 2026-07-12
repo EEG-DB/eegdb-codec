@@ -1,4 +1,4 @@
-.PHONY: test codec-shared codec-wheel clean
+.PHONY: gen test test-int bench codec-shared codec-wheel clean
 
 BUILD_DIR=bin
 
@@ -15,6 +15,14 @@ endif
 PS=pwsh -NoProfile
 endif
 
+gen:
+ifeq ($(OS),Windows_NT)
+	$(PS) -File scripts/gen-all.ps1
+else
+	@chmod +x scripts/gen-all.sh
+	./scripts/gen-all.sh
+endif
+
 test:
 ifeq ($(OS),Windows_NT)
 	$(PS) -Command "$$env:GOCACHE = if ($$env:GOCACHE) { $$env:GOCACHE } else { Join-Path ([System.IO.Path]::GetTempPath()) 'eegdb-codec-gocache' }; go test ./..."
@@ -22,7 +30,21 @@ else
 	GOCACHE=$${GOCACHE:-/tmp/eegdb-codec-gocache} go test ./...
 endif
 
-codec-shared:
+test-int:
+ifeq ($(OS),Windows_NT)
+	$(PS) -Command "$$env:GOCACHE = if ($$env:GOCACHE) { $$env:GOCACHE } else { Join-Path ([System.IO.Path]::GetTempPath()) 'eegdb-codec-gocache' }; go test ./test/integration/... ./test/security/..."
+else
+	GOCACHE=$${GOCACHE:-/tmp/eegdb-codec-gocache} go test ./test/integration/... ./test/security/...
+endif
+
+bench:
+ifeq ($(OS),Windows_NT)
+	$(PS) -Command "$$env:GOCACHE = if ($$env:GOCACHE) { $$env:GOCACHE } else { Join-Path ([System.IO.Path]::GetTempPath()) 'eegdb-codec-gocache' }; go test ./test/bench/... -run '^$$' -bench . -benchmem"
+else
+	GOCACHE=$${GOCACHE:-/tmp/eegdb-codec-gocache} go test ./test/bench/... -run '^$$' -bench . -benchmem
+endif
+
+codec-shared: gen
 ifeq ($(OS),Windows_NT)
 	$(PS) -Command "New-Item -ItemType Directory -Force -Path '$(BUILD_DIR)' | Out-Null; $$env:GOCACHE = if ($$env:GOCACHE) { $$env:GOCACHE } else { Join-Path ([System.IO.Path]::GetTempPath()) 'eegdb-codec-gocache' }; $$env:CGO_ENABLED='1'; go build -buildvcs=false -buildmode=c-shared -o '$(CODEC_SHARED)' ./cmd/eegdb-codec"
 else
@@ -30,7 +52,7 @@ else
 	GOCACHE=$${GOCACHE:-/tmp/eegdb-codec-gocache} CGO_ENABLED=1 go build -buildvcs=false -buildmode=c-shared -o $(CODEC_SHARED) ./cmd/eegdb-codec
 endif
 
-codec-wheel:
+codec-wheel: codec-shared
 ifeq ($(OS),Windows_NT)
 	$(PS) -File scripts/build-codec-wheel.ps1
 else
