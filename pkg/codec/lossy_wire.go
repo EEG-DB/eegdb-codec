@@ -1,4 +1,4 @@
-package compress
+﻿package codec
 
 import (
 	"encoding/binary"
@@ -19,7 +19,7 @@ type lossyWireHeader struct {
 	SegmentSize uint32
 	Levels      uint8
 	Method      uint8
-	ParamPermil uint16 // threshold or keep ratio × 1000
+	ParamPermil uint16 // threshold or keep ratio 脳 1000
 }
 
 func encodeLossyWire(hdr lossyWireHeader, segments [][]int16) ([]byte, error) {

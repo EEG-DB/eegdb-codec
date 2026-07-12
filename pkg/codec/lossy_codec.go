@@ -1,20 +1,18 @@
-package compress
+﻿package codec
 
 import (
 	"fmt"
-
-	"github.com/eegdb/eegdb-codec/pkg/codec"
 	"github.com/eegdb/eegdb-codec/pkg/wire"
 )
 // EncodeLossyInt16 applies transform-based lossy encoding (DWT or DCT).
-func EncodeLossyInt16(samples []int16, codec LossyCodec, sampleRate float64, params LossyParams) ([]byte, uint8, error) {
+func EncodeLossyInt16(samples []int16, lossy LossyCodec, sampleRate float64, params LossyParams) ([]byte, uint8, error) {
 	if len(samples) == 0 {
 		return nil, 0, fmt.Errorf("lossy: empty int16 samples")
 	}
 	if params == (LossyParams{}) {
 		params = DefaultLossyParams()
 	}
-	switch codec {
+	switch lossy {
 	case LossyCodecDWT:
 		p, err := encodeDWTLossyInt16(samples, sampleRate, params)
 		return p, uint8(wire.AlgoDWTLossy), err
@@ -22,19 +20,19 @@ func EncodeLossyInt16(samples []int16, codec LossyCodec, sampleRate float64, par
 		p, err := encodeDCTLossyInt16(samples, sampleRate, params)
 		return p, uint8(wire.AlgoDCTLossy), err
 	default:
-		return nil, 0, fmt.Errorf("lossy: unsupported codec %s", codec.String())
+		return nil, 0, fmt.Errorf("lossy: unsupported codec %s", lossy.String())
 	}
 }
 
 // EncodeLossyInt32 applies transform-based lossy encoding for INT24 wire samples.
-func EncodeLossyInt32(samples []int32, codec LossyCodec, sampleRate float64, params LossyParams) ([]byte, uint8, error) {
+func EncodeLossyInt32(samples []int32, lossy LossyCodec, sampleRate float64, params LossyParams) ([]byte, uint8, error) {
 	if len(samples) == 0 {
 		return nil, 0, fmt.Errorf("lossy: empty int32 samples")
 	}
 	if params == (LossyParams{}) {
 		params = DefaultLossyParams()
 	}
-	switch codec {
+	switch lossy {
 	case LossyCodecDWT:
 		p, err := encodeDWTLossyInt32(samples, sampleRate, params)
 		return p, uint8(wire.AlgoDWTLossy), err
@@ -42,12 +40,12 @@ func EncodeLossyInt32(samples []int32, codec LossyCodec, sampleRate float64, par
 		p, err := encodeDCTLossyInt32(samples, sampleRate, params)
 		return p, uint8(wire.AlgoDCTLossy), err
 	default:
-		return nil, 0, fmt.Errorf("lossy: unsupported codec %s", codec.String())
+		return nil, 0, fmt.Errorf("lossy: unsupported codec %s", lossy.String())
 	}
 }
 
 // EncodeLossyFloat32 applies uV-step quantize lossy encoding for FLOAT32 samples.
-func EncodeLossyFloat32(samples []float32, lossy LossyCodec, sampleRate float64, params LossyParams, unit string, blockCodec codec.BlockCodec) ([]byte, uint8, error) {
+func EncodeLossyFloat32(samples []float32, lossy LossyCodec, sampleRate float64, params LossyParams, unit string, blockCodec BlockCodec) ([]byte, uint8, error) {
 	if len(samples) == 0 {
 		return nil, 0, fmt.Errorf("lossy: empty float32 samples")
 	}

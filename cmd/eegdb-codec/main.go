@@ -11,7 +11,7 @@ import (
 	"unsafe"
 
 	"github.com/eegdb/eegdb-codec/pkg/wire"
-	"github.com/eegdb/eegdb-codec/pkg/compress"
+	"github.com/eegdb/eegdb-codec/pkg/codec"
 )
 
 const (
@@ -61,9 +61,9 @@ func EEGDBCodecDecode(dataType C.uint8_t, algo C.uint8_t, numSamples C.int, inpu
 		case wire.AlgoNone:
 			samples, err = decodeRawInt16(payload, n)
 		case wire.AlgoDWTLossy, wire.AlgoDCTLossy:
-			samples, err = compress.DecodeLossyInt16Range(payload, uint8(algo), n, 0, n)
+			samples, err = codec.DecodeLossyInt16Range(payload, uint8(algo), n, 0, n)
 		default:
-			samples, err = compress.DecodeInt16SamplesRange(payload, uint8(algo), n, 0, n)
+			samples, err = codec.DecodeInt16SamplesRange(payload, uint8(algo), n, 0, n)
 		}
 		if err == nil {
 			raw = encodeInt16(samples)
@@ -74,9 +74,9 @@ func EEGDBCodecDecode(dataType C.uint8_t, algo C.uint8_t, numSamples C.int, inpu
 		case wire.AlgoNone:
 			samples, err = decodeRawInt24(payload, n)
 		case wire.AlgoDWTLossy, wire.AlgoDCTLossy:
-			samples, err = compress.DecodeLossyInt32Range(payload, uint8(algo), n, 0, n)
+			samples, err = codec.DecodeLossyInt32Range(payload, uint8(algo), n, 0, n)
 		default:
-			samples, err = compress.DecodeInt32SamplesRange(payload, uint8(algo), n, 0, n)
+			samples, err = codec.DecodeInt32SamplesRange(payload, uint8(algo), n, 0, n)
 		}
 		if err == nil {
 			raw = encodeInt32(samples)
@@ -86,7 +86,7 @@ func EEGDBCodecDecode(dataType C.uint8_t, algo C.uint8_t, numSamples C.int, inpu
 		if wire.Algo(algo) == wire.AlgoNone {
 			samples, err = decodeRawFloat32(payload, n)
 		} else {
-			samples, err = compress.DecodeFloat32Samples(payload, uint8(algo), n)
+			samples, err = codec.DecodeFloat32Samples(payload, uint8(algo), n)
 		}
 		if err == nil {
 			raw = encodeFloat32(samples)
@@ -96,7 +96,7 @@ func EEGDBCodecDecode(dataType C.uint8_t, algo C.uint8_t, numSamples C.int, inpu
 		if wire.Algo(algo) == wire.AlgoNone {
 			samples, err = decodeRawFloat64(payload, n)
 		} else {
-			samples, err = compress.DecodeFloat64Samples(payload, uint8(algo), n)
+			samples, err = codec.DecodeFloat64Samples(payload, uint8(algo), n)
 		}
 		if err == nil {
 			raw = encodeFloat64(samples)
@@ -106,7 +106,7 @@ func EEGDBCodecDecode(dataType C.uint8_t, algo C.uint8_t, numSamples C.int, inpu
 		if wire.Algo(algo) == wire.AlgoNone {
 			samples, err = decodeRawInt64(payload, n)
 		} else {
-			samples, err = compress.DecodeInt64Samples(payload, uint8(algo), n)
+			samples, err = codec.DecodeInt64Samples(payload, uint8(algo), n)
 		}
 		if err == nil {
 			raw = encodeInt64(samples)

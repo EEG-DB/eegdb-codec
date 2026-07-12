@@ -1,4 +1,4 @@
-package compress
+﻿package codec
 
 func samplesToInt32(in []int16) []int32 {
 	out := make([]int32, len(in))

@@ -1,15 +1,15 @@
-package compress
+﻿package codec
 
 import "fmt"
 
-// LossyCodec selects transform-based lossy signal encoding (DESIGN §6.5).
+// LossyCodec selects transform-based lossy signal encoding (DESIGN 搂6.5).
 type LossyCodec int
 
 const (
 	LossyCodecNone LossyCodec = iota
 	LossyCodecDWT
 	LossyCodecDCT
-	LossyCodecUV // fixed µV-step quantize for FLOAT (see LossyParams.UVPrecision)
+	LossyCodecUV // fixed 碌V-step quantize for FLOAT (see LossyParams.UVPrecision)
 )
 
 // LossyParams tunes transform-based lossy codecs.
@@ -17,7 +17,7 @@ type LossyParams struct {
 	DWTLevels         int     // Haar decomposition levels (default 3)
 	DWTThresholdRatio float64 // zero details with |c| < ratio*max|detail| (default 0.05)
 	DCTKeepRatio      float64 // fraction of DCT coefficients kept by magnitude (default 0.15)
-	UVPrecision       float64 // µV step for LossyCodecUV (1, 0.1, 0.01, 0.001)
+	UVPrecision       float64 // 碌V step for LossyCodecUV (1, 0.1, 0.01, 0.001)
 }
 
 func DefaultLossyParams() LossyParams {
@@ -76,7 +76,7 @@ func (c LossyCodec) String() string {
 	}
 }
 
-// UVPrecision reports whether this codec is a µV-quantize mode.
+// UVPrecision reports whether this codec is a 碌V-quantize mode.
 func (c LossyCodec) IsUV() bool {
 	return c == LossyCodecUV
 }

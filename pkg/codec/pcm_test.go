@@ -1,4 +1,4 @@
-package compress
+﻿package codec
 
 import (
 	"math"
@@ -7,7 +7,6 @@ import (
 	"github.com/eegdb/eegdb-codec/internal/codec/segment"
 	"github.com/eegdb/eegdb-codec/internal/codec/signal/deltabp"
 	"github.com/eegdb/eegdb-codec/internal/codec/signal/rice"
-	"github.com/eegdb/eegdb-codec/pkg/codec"
 	"github.com/eegdb/eegdb-codec/pkg/wire"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -85,7 +84,7 @@ func TestDecodeInt16SamplesRangeWrapped(t *testing.T) {
 	for i := range samples {
 		samples[i] = int16(i * 2)
 	}
-	payload, algo, err := EncodeInt16SamplesWithCodec(samples, codec.BlockCodecLZ4, 512)
+	payload, algo, err := EncodeInt16SamplesWithCodec(samples, BlockCodecLZ4, 512)
 	require.NoError(t, err)
 
 	got, err := DecodeInt16SamplesRange(payload, algo, len(samples), 100, 200)
@@ -105,7 +104,7 @@ func TestBestIncludesPredictiveRiceCandidate(t *testing.T) {
 	require.NoError(t, err)
 	assert.Less(t, len(ricePayload), len(deltaPayload))
 
-	payload, algo, err := EncodeInt16SamplesWithCodec(samples, codec.BlockCodecBest, 512)
+	payload, algo, err := EncodeInt16SamplesWithCodec(samples, BlockCodecBest, 512)
 	require.NoError(t, err)
 	assert.Contains(t, []uint8{uint8(wire.AlgoPredictiveRice), uint8(wire.AlgoLZ4), uint8(wire.AlgoZstd), uint8(wire.AlgoFLAC), uint8(wire.AlgoWavPack)}, algo)
 

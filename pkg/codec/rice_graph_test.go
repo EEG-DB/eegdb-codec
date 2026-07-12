@@ -1,4 +1,4 @@
-package compress
+﻿package codec
 
 import (
 	"testing"
@@ -123,8 +123,8 @@ func TestGraphRiceInt24LargeMontageBounded(t *testing.T) {
 	blob, err := EncodeGraphRiceInt24(channels, ids, 1000)
 	elapsed := time.Since(start)
 	require.NoError(t, err)
-	require.Less(t, elapsed, timeout, "67ch GraphRice encode should stay O(n·K), got %v", elapsed)
-	t.Logf("67ch×%d GraphRice encode: %v (%d bytes)", n, elapsed, len(blob))
+	require.Less(t, elapsed, timeout, "67ch GraphRice encode should stay O(n路K), got %v", elapsed)
+	t.Logf("67ch脳%d GraphRice encode: %v (%d bytes)", n, elapsed, len(blob))
 
 	hdr, err := ParseGraphRice(blob)
 	require.NoError(t, err)

@@ -1,4 +1,4 @@
-package compress
+﻿package codec
 
 import (
 	"encoding/binary"
@@ -7,7 +7,6 @@ import (
 	"strings"
 
 	"github.com/eegdb/eegdb-codec/internal/codec/signal/framebp"
-	"github.com/eegdb/eegdb-codec/pkg/codec"
 	"github.com/eegdb/eegdb-codec/pkg/wire"
 )
 
@@ -82,7 +81,7 @@ func QuantizeFloat32ToInt(samples []float32, stepPhys float64) (bits int, i16 []
 }
 
 // EncodeFloat32Quantized lossily compresses float32 by fixed-step quantize to int16/int24 PCM codecs.
-func EncodeFloat32Quantized(samples []float32, stepPhys float64, blockCodec codec.BlockCodec, sampleRate float64) ([]byte, uint8, error) {
+func EncodeFloat32Quantized(samples []float32, stepPhys float64, blockCodec BlockCodec, sampleRate float64) ([]byte, uint8, error) {
 	if len(samples) == 0 {
 		return nil, 0, fmt.Errorf("uvq: empty samples")
 	}

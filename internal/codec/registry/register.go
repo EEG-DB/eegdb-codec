@@ -1,0 +1,130 @@
+package registry
+
+import (
+	"github.com/eegdb/eegdb-codec/internal/codec/block"
+	"github.com/eegdb/eegdb-codec/internal/codec/format/flac"
+	"github.com/eegdb/eegdb-codec/internal/codec/format/wavpack"
+	sigevents "github.com/eegdb/eegdb-codec/internal/codec/signal/events"
+	"github.com/eegdb/eegdb-codec/internal/codec/signal/deltabp"
+	"github.com/eegdb/eegdb-codec/internal/codec/signal/framebp"
+	"github.com/eegdb/eegdb-codec/internal/codec/signal/gorilla"
+	"github.com/eegdb/eegdb-codec/internal/codec/signal/rice"
+	"github.com/eegdb/eegdb-codec/internal/codec/signal/simple8b"
+	"github.com/eegdb/eegdb-codec/pkg/wire"
+)
+
+func init() {
+	int16Decoders = make(map[wire.Algo]Int16RangeDecoder)
+	int32Decoders = make(map[wire.Algo]Int32RangeDecoder)
+	float32Decoders = make(map[wire.Algo]Float32Decoder)
+	float64Decoders = make(map[wire.Algo]Float64Decoder)
+	int64Decoders = make(map[wire.Algo]Int64Decoder)
+	eventsDecoders = make(map[wire.Algo]EventsDecoder)
+
+	registerInt16(wire.AlgoDeltaBitPack, deltabp.DecodeSegmentedInt16Range)
+	registerInt16(wire.AlgoPredictiveRice, rice.DecodePredictiveRiceInt16Range)
+	registerInt16(wire.AlgoLZ4, func(payload []byte, numSamples, start, end int) ([]int16, error) {
+		inner, err := block.Unwrap(payload, wire.AlgoLZ4, block.DecodeLimit(numSamples, 4))
+		if err != nil {
+			return nil, err
+		}
+		return deltabp.DecodeSegmentedInt16Range(inner, numSamples, start, end)
+	})
+	registerInt16(wire.AlgoZstd, func(payload []byte, numSamples, start, end int) ([]int16, error) {
+		inner, err := block.Unwrap(payload, wire.AlgoZstd, block.DecodeLimit(numSamples, 4))
+		if err != nil {
+			return nil, err
+		}
+		return deltabp.DecodeSegmentedInt16Range(inner, numSamples, start, end)
+	})
+	registerInt16(wire.AlgoFLAC, flac.DecodeInt16Range)
+	registerInt16(wire.AlgoWavPack, wavpack.DecodeInt16Range)
+
+	registerInt32(wire.AlgoDeltaBitPack, deltabp.DecodeSegmentedInt32Range)
+	registerInt32(wire.AlgoPredictiveRice, rice.DecodePredictiveRiceInt32Range)
+	registerInt32(wire.AlgoFrameBitPack, framebp.FrameBitPackDecompressInt32Range)
+	registerInt32(wire.AlgoLZ4, func(payload []byte, numSamples, start, end int) ([]int32, error) {
+		inner, err := block.Unwrap(payload, wire.AlgoLZ4, block.DecodeLimit(numSamples, 8))
+		if err != nil {
+			return nil, err
+		}
+		return deltabp.DecodeSegmentedInt32Range(inner, numSamples, start, end)
+	})
+	registerInt32(wire.AlgoZstd, func(payload []byte, numSamples, start, end int) ([]int32, error) {
+		inner, err := block.Unwrap(payload, wire.AlgoZstd, block.DecodeLimit(numSamples, 8))
+		if err != nil {
+			return nil, err
+		}
+		return deltabp.DecodeSegmentedInt32Range(inner, numSamples, start, end)
+	})
+	registerInt32(wire.AlgoFLAC, flac.DecodeInt24Range)
+	registerInt32(wire.AlgoWavPack, func(payload []byte, numSamples, start, end int) ([]int32, error) {
+		raw, _, _, err := wavpack.DecodeRange(payload, numSamples, start, end)
+		return raw, err
+	})
+
+	registerFloat32(wire.AlgoGorillaXOR, gorilla.DecompressFloat32)
+	registerFloat32(wire.AlgoLZ4, func(payload []byte, numSamples int) ([]float32, error) {
+		inner, err := block.Unwrap(payload, wire.AlgoLZ4, block.DecodeLimit(numSamples, 8))
+		if err != nil {
+			return nil, err
+		}
+		return gorilla.DecompressFloat32(inner, numSamples)
+	})
+	registerFloat32(wire.AlgoZstd, func(payload []byte, numSamples int) ([]float32, error) {
+		inner, err := block.Unwrap(payload, wire.AlgoZstd, block.DecodeLimit(numSamples, 8))
+		if err != nil {
+			return nil, err
+		}
+		return gorilla.DecompressFloat32(inner, numSamples)
+	})
+
+	registerFloat64(wire.AlgoGorillaXOR, gorilla.DecompressFloat64)
+	registerFloat64(wire.AlgoLZ4, func(payload []byte, numSamples int) ([]float64, error) {
+		inner, err := block.Unwrap(payload, wire.AlgoLZ4, block.DecodeLimit(numSamples, 16))
+		if err != nil {
+			return nil, err
+		}
+		return gorilla.DecompressFloat64(inner, numSamples)
+	})
+	registerFloat64(wire.AlgoZstd, func(payload []byte, numSamples int) ([]float64, error) {
+		inner, err := block.Unwrap(payload, wire.AlgoZstd, block.DecodeLimit(numSamples, 16))
+		if err != nil {
+			return nil, err
+		}
+		return gorilla.DecompressFloat64(inner, numSamples)
+	})
+
+	registerInt64(wire.AlgoDeltaOfDeltaS8b, simple8b.Decompress)
+	registerInt64(wire.AlgoLZ4, func(payload []byte, numSamples int) ([]int64, error) {
+		inner, err := block.Unwrap(payload, wire.AlgoLZ4, block.DecodeLimit(numSamples, 12))
+		if err != nil {
+			return nil, err
+		}
+		return simple8b.Decompress(inner, numSamples)
+	})
+	registerInt64(wire.AlgoZstd, func(payload []byte, numSamples int) ([]int64, error) {
+		inner, err := block.Unwrap(payload, wire.AlgoZstd, block.DecodeLimit(numSamples, 12))
+		if err != nil {
+			return nil, err
+		}
+		return simple8b.Decompress(inner, numSamples)
+	})
+
+	registerEvents(wire.AlgoRLE, sigevents.DecodeDict)
+	registerEvents(wire.AlgoLZ4, func(payload []byte, numEvents int) ([]wire.Event, error) {
+		inner, err := block.Unwrap(payload, wire.AlgoLZ4, block.MaxInnerSize)
+		if err != nil {
+			return nil, err
+		}
+		return sigevents.DecodeDict(inner, numEvents)
+	})
+	registerEvents(wire.AlgoZstd, func(payload []byte, numEvents int) ([]wire.Event, error) {
+		inner, err := block.Unwrap(payload, wire.AlgoZstd, block.MaxInnerSize)
+		if err != nil {
+			return nil, err
+		}
+		return sigevents.DecodeDict(inner, numEvents)
+	})
+	registerEvents(wire.AlgoNone, sigevents.DecodeRaw)
+}

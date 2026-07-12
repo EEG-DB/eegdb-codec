@@ -5,7 +5,6 @@ import (
 	"fmt"
 	"sync"
 
-	"github.com/eegdb/eegdb-codec/pkg/codec"
 	"github.com/eegdb/eegdb-codec/pkg/wire"
 	"github.com/klauspost/compress/zstd"
 	"github.com/pierrec/lz4/v4"
@@ -32,13 +31,13 @@ func initZstd() {
 }
 
 // Wrap applies the configured secondary compressor over a signal-level payload.
-func Wrap(inner []byte, signalAlgo wire.Algo, blockCodec codec.BlockCodec) ([]byte, wire.Algo, error) {
+func Wrap(inner []byte, signalAlgo wire.Algo, blockCodec BlockCodec) ([]byte, wire.Algo, error) {
 	switch blockCodec {
-	case codec.BlockCodecLZ4:
+	case BlockCodecLZ4:
 		return wrapLZ4(inner, signalAlgo)
-	case codec.BlockCodecZstd:
+	case BlockCodecZstd:
 		return wrapZstd(inner, signalAlgo)
-	case codec.BlockCodecBest:
+	case BlockCodecBest:
 		bestPayload := inner
 		bestAlgo := signalAlgo
 

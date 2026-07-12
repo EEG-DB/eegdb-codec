@@ -1,6 +1,6 @@
 # EEGDB Codec Benchmark 详解
 
-本文档解释 `pkg/compress/eeg_benchmark_test.go` 中的 benchmark：它测试了
+本文档解释 `pkg/codec/eeg_benchmark_test.go` 中的 benchmark：它测试了
 什么、如何运行、每个输入参数及输出指标分别代表什么，以及如何正确比较结果。
 
 ## 测试对象
@@ -73,7 +73,7 @@ Gorilla 和 DWT/DCT 当前没有真正的局部范围解码，因此其范围测
 
 ```bash
 GOCACHE=/tmp/eegdb-codec-gocache \
-go test ./pkg/compress \
+go test ./pkg/codec \
   -run '^$' \
   -bench BenchmarkEEGCodecs \
   -benchmem \
@@ -105,7 +105,7 @@ EEGDB_BENCH_INT16=/data/recording.raw \
 EEGDB_BENCH_CHANNELS=19 \
 EEGDB_BENCH_RATE=256 \
 GOCACHE=/tmp/eegdb-codec-gocache \
-go test ./pkg/compress \
+go test ./pkg/codec \
   -run '^$' \
   -bench BenchmarkEEGCodecs \
   -benchmem \
@@ -135,7 +135,7 @@ go test ./pkg/compress \
 
 | 参数 | 含义 |
 | --- | --- |
-| `./pkg/compress` | 只构建并测试压缩包 |
+| `./pkg/codec` | 只构建并测试压缩包 |
 | `-run '^$'` | 不匹配任何普通单元测试，只运行 benchmark |
 | `-bench BenchmarkEEGCodecs` | 运行 EEG codec benchmark 及其全部子测试 |
 | `-benchmem` | 输出每次操作的内存分配字节数和分配次数 |
@@ -145,7 +145,7 @@ go test ./pkg/compress \
 只想快速确认 benchmark 能否运行时，可以让每个操作只执行一次：
 
 ```bash
-go test ./pkg/compress -run '^$' -bench BenchmarkEEGCodecs -benchtime=1x
+go test ./pkg/codec -run '^$' -bench BenchmarkEEGCodecs -benchtime=1x
 ```
 
 `1x` 不适合得出稳定的性能结论，因为启动噪声、CPU 频率和系统调度会对单次
@@ -155,11 +155,11 @@ go test ./pkg/compress -run '^$' -bench BenchmarkEEGCodecs -benchtime=1x
 
 ```bash
 # 只测试 Adaptive Rice
-go test ./pkg/compress -run '^$' \
+go test ./pkg/codec -run '^$' \
   -bench 'BenchmarkEEGCodecs/adaptive-rice/' -benchmem
 
 # 只测试 Graph Rice 的范围读取
-go test ./pkg/compress -run '^$' \
+go test ./pkg/codec -run '^$' \
   -bench 'BenchmarkEEGCodecs/graph-rice/decode-range-1s-one-channel$' -benchmem
 ```
 

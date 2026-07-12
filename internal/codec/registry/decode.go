@@ -1,0 +1,97 @@
+package registry
+
+import (
+	"fmt"
+
+	"github.com/eegdb/eegdb-codec/pkg/wire"
+)
+
+type (
+	Int16RangeDecoder  func(payload []byte, numSamples, start, end int) ([]int16, error)
+	Int32RangeDecoder  func(payload []byte, numSamples, start, end int) ([]int32, error)
+	Float32Decoder     func(payload []byte, numSamples int) ([]float32, error)
+	Float64Decoder     func(payload []byte, numSamples int) ([]float64, error)
+	Int64Decoder       func(payload []byte, numSamples int) ([]int64, error)
+	EventsDecoder      func(payload []byte, numEvents int) ([]wire.Event, error)
+)
+
+var (
+	int16Decoders  map[wire.Algo]Int16RangeDecoder
+	int32Decoders  map[wire.Algo]Int32RangeDecoder
+	float32Decoders map[wire.Algo]Float32Decoder
+	float64Decoders map[wire.Algo]Float64Decoder
+	int64Decoders  map[wire.Algo]Int64Decoder
+	eventsDecoders map[wire.Algo]EventsDecoder
+)
+
+func registerInt16(algo wire.Algo, fn Int16RangeDecoder) {
+	int16Decoders[algo] = fn
+}
+
+func registerInt32(algo wire.Algo, fn Int32RangeDecoder) {
+	int32Decoders[algo] = fn
+}
+
+func registerFloat32(algo wire.Algo, fn Float32Decoder) {
+	float32Decoders[algo] = fn
+}
+
+func registerFloat64(algo wire.Algo, fn Float64Decoder) {
+	float64Decoders[algo] = fn
+}
+
+func registerInt64(algo wire.Algo, fn Int64Decoder) {
+	int64Decoders[algo] = fn
+}
+
+func registerEvents(algo wire.Algo, fn EventsDecoder) {
+	eventsDecoders[algo] = fn
+}
+
+func DecodeInt16Range(algo wire.Algo, payload []byte, numSamples, start, end int) ([]int16, error) {
+	fn, ok := int16Decoders[algo]
+	if !ok {
+		return nil, fmt.Errorf("unsupported int16 compression algo: %d", algo)
+	}
+	return fn(payload, numSamples, start, end)
+}
+
+func DecodeInt32Range(algo wire.Algo, payload []byte, numSamples, start, end int) ([]int32, error) {
+	fn, ok := int32Decoders[algo]
+	if !ok {
+		return nil, fmt.Errorf("unsupported int32 compression algo: %d", algo)
+	}
+	return fn(payload, numSamples, start, end)
+}
+
+func DecodeFloat32(algo wire.Algo, payload []byte, numSamples int) ([]float32, error) {
+	fn, ok := float32Decoders[algo]
+	if !ok {
+		return nil, fmt.Errorf("unsupported float32 compression algo: %d", algo)
+	}
+	return fn(payload, numSamples)
+}
+
+func DecodeFloat64(algo wire.Algo, payload []byte, numSamples int) ([]float64, error) {
+	fn, ok := float64Decoders[algo]
+	if !ok {
+		return nil, fmt.Errorf("unsupported float64 compression algo: %d", algo)
+	}
+	return fn(payload, numSamples)
+}
+
+func DecodeInt64(algo wire.Algo, payload []byte, numSamples int) ([]int64, error) {
+	fn, ok := int64Decoders[algo]
+	if !ok {
+		return nil, fmt.Errorf("unsupported int64 compression algo: %d", algo)
+	}
+	return fn(payload, numSamples)
+}
+
+func DecodeEvents(algo wire.Algo, payload []byte, numEvents int) ([]wire.Event, error) {
+	fn, ok := eventsDecoders[algo]
+	if !ok {
+		return nil, fmt.Errorf("unsupported event compression algo: %d", algo)
+	}
+	return fn(payload, numEvents)
+}

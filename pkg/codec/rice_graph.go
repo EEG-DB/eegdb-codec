@@ -1,4 +1,4 @@
-package compress
+﻿package codec
 
 import (
 	"encoding/binary"
@@ -20,7 +20,7 @@ const (
 	graphCoeffLimit     = int32(8 << graphCoeffShift)
 
 	// graphRiceParentWindow bounds parent search to the previous K channels
-	// (plus channel 0 as a global reference). Full search is O(n²); this is O(n·K).
+	// (plus channel 0 as a global reference). Full search is O(n虏); this is O(n路K).
 	graphRiceParentWindow = 8
 )
 

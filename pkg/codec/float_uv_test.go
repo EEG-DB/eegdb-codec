@@ -1,10 +1,8 @@
-package compress
+﻿package codec
 
 import (
 	"math"
 	"testing"
-
-	"github.com/eegdb/eegdb-codec/pkg/codec"
 	"github.com/eegdb/eegdb-codec/pkg/wire"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -42,7 +40,7 @@ func TestEncodeFloat32QuantizedRoundTrip(t *testing.T) {
 	for i := range samples {
 		samples[i] = float32((float64(i%100) - 50) * step * 3)
 	}
-	payload, algo, err := EncodeFloat32Quantized(samples, step, codec.BlockCodecBest, 1000)
+	payload, algo, err := EncodeFloat32Quantized(samples, step, BlockCodecBest, 1000)
 	require.NoError(t, err)
 	assert.Equal(t, uint8(wire.AlgoUVQuantize), algo)
 
@@ -63,7 +61,7 @@ func TestEncodeLossyFloat32UV(t *testing.T) {
 	payload, algo, err := EncodeLossyFloat32(
 		samples, LossyCodecUV, 256,
 		LossyParams{UVPrecision: 0.1},
-		"V", codec.BlockCodecBest,
+		"V", BlockCodecBest,
 	)
 	require.NoError(t, err)
 	assert.Equal(t, uint8(wire.AlgoUVQuantize), algo)
@@ -88,9 +86,9 @@ func TestEncodeFloat32QuantizedSmallerThanGorilla(t *testing.T) {
 	for i := range samples {
 		samples[i] = float32(50e-6 * math.Sin(2*math.Pi*float64(i)/256))
 	}
-	uv, _, err := EncodeFloat32Quantized(samples, 0.1*1e-6, codec.BlockCodecBest, 1000)
+	uv, _, err := EncodeFloat32Quantized(samples, 0.1*1e-6, BlockCodecBest, 1000)
 	require.NoError(t, err)
-	gorilla, _, err := EncodeFloat32SamplesWithCodec(samples, codec.BlockCodecBest)
+	gorilla, _, err := EncodeFloat32SamplesWithCodec(samples, BlockCodecBest)
 	require.NoError(t, err)
 	assert.Less(t, len(uv), len(gorilla), "uv quantize should beat gorilla on smooth EEG")
 }

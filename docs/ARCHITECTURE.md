@@ -36,11 +36,19 @@ Do not edit generated files by hand.
 | 1 wire + block + segment | Done |
 | 2 signal layer | Done |
 | 3 format + wavpack | Done |
-| 4 registry + facade | Pending |
+| 4 registry + facade | Done |
 | 5 C ABI + Python | Pending |
 | 6 benchmark + docs | Pending |
 
-Legacy code under `pkg/common` is removed. `pkg/compress` still provides transitional facades over `internal/codec/*` until Phase 4 completes.
+`pkg/codec` is the public encode/decode API. Implementations live under `internal/codec/*`.
+
+### Registry (`internal/codec/registry/`)
+
+Decode routing is registry-driven: each `wire.Algo` registers a decoder at init time instead of growing `switch` statements.
+
+### Strategy (`internal/codec/strategy/`)
+
+Encode candidate selection (e.g. BlockCodecBest) lives in the strategy layer.
 
 ### Signal layer (`internal/codec/signal/`)
 
