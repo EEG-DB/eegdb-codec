@@ -1,6 +1,6 @@
 """Python wrapper for the EEGDB native read codec."""
 
-from ._native import (
+from ._constants import (
     ALGO_DCT_LOSSY,
     ALGO_DELTA_BITPACK,
     ALGO_DELTA_OF_DELTA_S8B,
@@ -13,11 +13,20 @@ from ._native import (
     ALGO_PREDICTIVE_RICE,
     ALGO_WAVPACK,
     ALGO_ZSTD,
+    CABI_ERR_DECODE,
+    CABI_ERR_INVALID_ARGUMENT,
+    CABI_ERR_OUTPUT_TOO_SMALL,
+    CABI_ERR_UNSUPPORTED,
+    CABI_OK,
+    CABI_VERSION,
     DT_FLOAT32,
     DT_FLOAT64,
     DT_INT16,
     DT_INT24,
     DT_INT64,
+    DT_EVENT,
+)
+from ._native import (
     EEGDBCodec,
     CodecError,
     find_codec_library,
@@ -37,6 +46,13 @@ __all__ = [
     "ALGO_PREDICTIVE_RICE",
     "ALGO_WAVPACK",
     "ALGO_ZSTD",
+    "CABI_ERR_DECODE",
+    "CABI_ERR_INVALID_ARGUMENT",
+    "CABI_ERR_OUTPUT_TOO_SMALL",
+    "CABI_ERR_UNSUPPORTED",
+    "CABI_OK",
+    "CABI_VERSION",
+    "DT_EVENT",
     "DT_FLOAT32",
     "DT_FLOAT64",
     "DT_INT16",

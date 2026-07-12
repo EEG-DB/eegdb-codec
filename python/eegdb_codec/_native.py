@@ -10,24 +10,31 @@ from typing import Optional
 
 import numpy as np
 
-DT_INT16 = 0x01
-DT_INT24 = 0x02
-DT_FLOAT32 = 0x03
-DT_FLOAT64 = 0x04
-DT_INT64 = 0x05
-
-ALGO_NONE = 0x00
-ALGO_DELTA_BITPACK = 0x01
-ALGO_DELTA_OF_DELTA_S8B = 0x02
-ALGO_GORILLA_XOR = 0x03
-ALGO_FRAME_BITPACK = 0x05
-ALGO_LZ4 = 0x10
-ALGO_ZSTD = 0x11
-ALGO_FLAC = 0x12
-ALGO_WAVPACK = 0x13
-ALGO_DWT_LOSSY = 0x15
-ALGO_DCT_LOSSY = 0x16
-ALGO_PREDICTIVE_RICE = 0x17
+from ._constants import (
+    ALGO_DCT_LOSSY,
+    ALGO_DELTA_BITPACK,
+    ALGO_DELTA_OF_DELTA_S8B,
+    ALGO_DWT_LOSSY,
+    ALGO_FLAC,
+    ALGO_FRAME_BITPACK,
+    ALGO_GORILLA_XOR,
+    ALGO_LZ4,
+    ALGO_NONE,
+    ALGO_PREDICTIVE_RICE,
+    ALGO_WAVPACK,
+    ALGO_ZSTD,
+    CABI_ERR_DECODE,
+    CABI_ERR_INVALID_ARGUMENT,
+    CABI_ERR_OUTPUT_TOO_SMALL,
+    CABI_ERR_UNSUPPORTED,
+    CABI_OK,
+    CABI_VERSION,
+    DT_FLOAT32,
+    DT_FLOAT64,
+    DT_INT16,
+    DT_INT24,
+    DT_INT64,
+)
 
 
 class CodecError(RuntimeError):
@@ -88,7 +95,7 @@ class EEGDBCodec:
             ctypes.c_int(out_cap),
             ctypes.byref(out_len),
         )
-        if code != 0:
+        if code != CABI_OK:
             raise CodecError(f"EEGDB codec decode failed with code {code}")
         raw = out_buf.raw[: out_len.value]
         return np.frombuffer(raw, dtype=dtype, count=sample_count).copy()

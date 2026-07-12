@@ -3,6 +3,7 @@ package main
 import (
 	"testing"
 
+	"github.com/eegdb/eegdb-codec/pkg/codec"
 	"github.com/eegdb/eegdb-codec/pkg/wire"
 )
 
@@ -24,8 +25,9 @@ func TestCodecAlgoSupported(t *testing.T) {
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			if got := codecAlgoSupported(tt.dataType, tt.algo); got != tt.want {
-				t.Fatalf("codecAlgoSupported(%#x, %#x) = %v, want %v", tt.dataType, tt.algo, got, tt.want)
+			got := codec.CABISupported(wire.DataType(tt.dataType), wire.Algo(tt.algo))
+			if got != tt.want {
+				t.Fatalf("CABISupported(%#x, %#x) = %v, want %v", tt.dataType, tt.algo, got, tt.want)
 			}
 		})
 	}

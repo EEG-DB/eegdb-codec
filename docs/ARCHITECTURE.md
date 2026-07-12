@@ -25,8 +25,15 @@ Run `make gen` to regenerate:
 
 - `python/eegdb_codec/_constants.py`
 - `api/generated_wire.h`
+- `api/eegdb_codec.h`
 
 Do not edit generated files by hand.
+
+### C ABI (`api/` + `cmd/eegdb-codec/`)
+
+- `pkg/codec/cabi.go` implements decode logic (`DecodeRaw`, `CABISupported`)
+- `cmd/eegdb-codec/export.go` is a thin `//export` bridge only
+- Python `eegdb_codec` imports wire/CABI constants from generated `_constants.py`
 
 ## Migration status
 
@@ -37,7 +44,7 @@ Do not edit generated files by hand.
 | 2 signal layer | Done |
 | 3 format + wavpack | Done |
 | 4 registry + facade | Done |
-| 5 C ABI + Python | Pending |
+| 5 C ABI + Python | Done |
 | 6 benchmark + docs | Pending |
 
 `pkg/codec` is the public encode/decode API. Implementations live under `internal/codec/*`.
