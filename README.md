@@ -1,16 +1,18 @@
 # eegdb-codec
 
-Native compression and read-decompression codecs for EEGDB.
+EEGDB 的原生压缩与只读解压编解码库。
 
-This repository contains:
+本仓库包含：
 
-- Go codec implementations under `pkg/codec`
-- stable EEGDB wire constants and event types under `pkg/wire`
-- a C ABI read codec in `cmd/eegdb-codec`
-- a Python wrapper and wheel build under `python/eegdb_codec`
+- Go 编解码实现：`pkg/codec`（门面）+ `internal/codec/*`（算法）
+- 稳定线协议常量与事件类型：`pkg/wire`
+- C ABI 只读解码库：`cmd/eegdb-codec`
+- Python ctypes 封装与 wheel：`python/eegdb_codec`
 
-Python clients only use the native read codec. Database writes still happen by
-uploading EDF/CDT data to EEGDB over TCP.
+Python 客户端只使用原生**读**编解码。数据库写入仍通过 TCP 向 EEGDB 上传 EDF/CDT。
+
+架构与模块职责见 [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md)。  
+`signal` / `format` / `block` / `segment` 四层详解见 [docs/LAYERS.md](docs/LAYERS.md)。
 
 ## Build
 

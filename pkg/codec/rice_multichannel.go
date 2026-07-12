@@ -35,8 +35,8 @@ func mcrbHeaderSize(numChannels int) int {
 	return mcrbHeaderFixedSize + numChannels*mcrbEntrySize + 4 // + header CRC
 }
 
-// EncodeMCRiceInt16 encodes aligned multi-channel int16 data. Channel 0 is stored
-// directly; later channels store reversible residuals from channel 0.
+// EncodeMCRiceInt16 编码对齐的多通道 int16。
+// 通道 0 直接存；后续通道存相对通道 0 的可逆残差，再各自 Predictive Rice。
 func EncodeMCRiceInt16(channels [][]int16, channelIDs []uint16, sampleRate float64) ([]byte, error) {
 	if len(channels) != len(channelIDs) {
 		return nil, fmt.Errorf("mcrb: channel data/id count mismatch")

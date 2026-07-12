@@ -1,4 +1,11 @@
-// Command constants generates Python and C wire constants from pkg/wire.
+// Command constants 从 pkg/wire 生成 Python 与 C 侧常量头文件。
+//
+// 输出：
+//   - python/eegdb_codec/_constants.py
+//   - api/generated_wire.h
+//   - api/eegdb_codec.h
+//
+// 请勿手改生成文件；改 wire 后执行 make gen。
 package main
 
 import (

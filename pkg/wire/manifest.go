@@ -1,12 +1,13 @@
 package wire
 
-// NamedConstant pairs a generated export name with a wire value.
+// NamedConstant 将生成到 Python/C 的导出名与线协议数值配对。
+// gen/constants 读取这些列表写出 _constants.py 与头文件。
 type NamedConstant struct {
 	Name  string
 	Value uint8
 }
 
-// DataTypeConstants returns data types for code generation.
+// DataTypeConstants 返回需同步到绑定层的数据类型常量。
 func DataTypeConstants() []NamedConstant {
 	return []NamedConstant{
 		{"DT_INT16", uint8(DataTypeADC_RAW_INT16)},
@@ -18,7 +19,7 @@ func DataTypeConstants() []NamedConstant {
 	}
 }
 
-// AlgoConstants returns algorithms exposed to Python/C for read codec bindings.
+// AlgoConstants 返回暴露给 Python/C 只读绑定的算法常量。
 func AlgoConstants() []NamedConstant {
 	return []NamedConstant{
 		{"ALGO_NONE", uint8(AlgoNone)},

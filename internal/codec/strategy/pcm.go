@@ -12,6 +12,7 @@ import (
 	"github.com/eegdb/eegdb-codec/pkg/wire"
 )
 
+// pcmCandidate 是一次编码尝试的结果，供 Best 模式比大小。
 type pcmCandidate struct {
 	payload []byte
 	algo    wire.Algo
@@ -30,7 +31,7 @@ func pickSmallestCandidate(candidates []pcmCandidate) ([]byte, wire.Algo, error)
 	return best.payload, best.algo, nil
 }
 
-// EncodeInt16 selects the smallest payload among enabled int16 PCM codecs.
+// EncodeInt16 在启用的 int16 PCM 候选中选最短 payload。
 func EncodeInt16(samples []int16, blockCodec block.BlockCodec, sampleRate float64) ([]byte, wire.Algo, error) {
 	var candidates []pcmCandidate
 
@@ -67,7 +68,7 @@ func EncodeInt16(samples []int16, blockCodec block.BlockCodec, sampleRate float6
 	return pickSmallestCandidate(candidates)
 }
 
-// EncodeInt32 selects the smallest payload among enabled int32 PCM codecs.
+// EncodeInt32 在启用的 int32（INT24）PCM 候选中选最短 payload。
 func EncodeInt32(samples []int32, blockCodec block.BlockCodec, sampleRate float64) ([]byte, wire.Algo, error) {
 	var candidates []pcmCandidate
 

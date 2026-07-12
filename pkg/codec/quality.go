@@ -2,8 +2,8 @@
 
 import "math"
 
-// SignalQuality summarizes distortion between an original and reconstructed signal.
-// PRD and relative band-power errors are percentages; SNR is in dB.
+// SignalQuality 汇总原始信号与重建信号的失真指标。
+// PRD 与频带相对功率误差为百分比；SNR 为 dB。
 type SignalQuality struct {
 	Samples      int
 	RMSE         float64
@@ -14,7 +14,7 @@ type SignalQuality struct {
 	BandPowerPRD map[string]float64
 }
 
-// EEGQuality computes waveform and canonical EEG-band power distortion.
+// EEGQuality 计算波形失真与经典 EEG 频带（δ/θ/α/β/γ）功率误差。
 func EEGQuality(original, reconstructed []float64, sampleRate float64) SignalQuality {
 	n := len(original)
 	if len(reconstructed) < n {

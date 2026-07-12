@@ -19,8 +19,7 @@ const (
 	graphCoeffOne       = int32(1 << graphCoeffShift)
 	graphCoeffLimit     = int32(8 << graphCoeffShift)
 
-	// graphRiceParentWindow bounds parent search to the previous K channels
-	// (plus channel 0 as a global reference). Full search is O(n虏); this is O(n路K).
+	// graphRiceParentWindow：父通道只在前 K 路（外加通道 0）中搜索，复杂度 O(n·K)。
 	graphRiceParentWindow = 8
 )
 

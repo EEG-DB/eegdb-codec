@@ -6,13 +6,14 @@ import (
 	"github.com/eegdb/eegdb-codec/pkg/wire"
 )
 
+// 各类型解码函数签名。Range 版支持只解 [start,end)，用于按时间窗读。
 type (
-	Int16RangeDecoder  func(payload []byte, numSamples, start, end int) ([]int16, error)
-	Int32RangeDecoder  func(payload []byte, numSamples, start, end int) ([]int32, error)
-	Float32Decoder     func(payload []byte, numSamples int) ([]float32, error)
-	Float64Decoder     func(payload []byte, numSamples int) ([]float64, error)
-	Int64Decoder       func(payload []byte, numSamples int) ([]int64, error)
-	EventsDecoder      func(payload []byte, numEvents int) ([]wire.Event, error)
+	Int16RangeDecoder func(payload []byte, numSamples, start, end int) ([]int16, error)
+	Int32RangeDecoder func(payload []byte, numSamples, start, end int) ([]int32, error)
+	Float32Decoder    func(payload []byte, numSamples int) ([]float32, error)
+	Float64Decoder    func(payload []byte, numSamples int) ([]float64, error)
+	Int64Decoder      func(payload []byte, numSamples int) ([]int64, error)
+	EventsDecoder     func(payload []byte, numEvents int) ([]wire.Event, error)
 )
 
 var (

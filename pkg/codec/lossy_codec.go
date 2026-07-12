@@ -4,7 +4,7 @@ import (
 	"fmt"
 	"github.com/eegdb/eegdb-codec/pkg/wire"
 )
-// EncodeLossyInt16 applies transform-based lossy encoding (DWT or DCT).
+// EncodeLossyInt16 做变换域有损编码（DWT 或 DCT）。
 func EncodeLossyInt16(samples []int16, lossy LossyCodec, sampleRate float64, params LossyParams) ([]byte, uint8, error) {
 	if len(samples) == 0 {
 		return nil, 0, fmt.Errorf("lossy: empty int16 samples")
@@ -24,7 +24,7 @@ func EncodeLossyInt16(samples []int16, lossy LossyCodec, sampleRate float64, par
 	}
 }
 
-// EncodeLossyInt32 applies transform-based lossy encoding for INT24 wire samples.
+// EncodeLossyInt32 对 INT24 线协议的 int32 采样做变换域有损编码。
 func EncodeLossyInt32(samples []int32, lossy LossyCodec, sampleRate float64, params LossyParams) ([]byte, uint8, error) {
 	if len(samples) == 0 {
 		return nil, 0, fmt.Errorf("lossy: empty int32 samples")

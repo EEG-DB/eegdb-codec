@@ -13,6 +13,8 @@ import (
 	"github.com/eegdb/eegdb-codec/pkg/wire"
 )
 
+// init 填充解码路由表：algo → 具体 Decode 函数。
+// 新增算法时在此 register*，并同步 pkg/wire 与 CABISupported。
 func init() {
 	int16Decoders = make(map[wire.Algo]Int16RangeDecoder)
 	int32Decoders = make(map[wire.Algo]Int32RangeDecoder)

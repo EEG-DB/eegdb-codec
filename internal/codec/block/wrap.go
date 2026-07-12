@@ -30,7 +30,8 @@ func initZstd() {
 	})
 }
 
-// Wrap applies the configured secondary compressor over a signal-level payload.
+// Wrap 对信号层 payload 施加二级块压缩。
+// 返回的 algo 可能仍是原 signalAlgo（压缩无收益），或变为 LZ4/Zstd。
 func Wrap(inner []byte, signalAlgo wire.Algo, blockCodec BlockCodec) ([]byte, wire.Algo, error) {
 	switch blockCodec {
 	case BlockCodecLZ4:
@@ -80,7 +81,8 @@ func wrapZstd(inner []byte, signalAlgo wire.Algo) ([]byte, wire.Algo, error) {
 	return inner, signalAlgo, nil
 }
 
-// Unwrap removes LZ4 or Zstd block compression.
+// Unwrap 去掉 LZ4/Zstd 块层，还原信号层 payload。
+// maxInnerLen 限制解压后大小，防止恶意压缩炸弹。
 func Unwrap(payload []byte, algo wire.Algo, maxInnerLen int) ([]byte, error) {
 	if maxInnerLen <= 0 || maxInnerLen > MaxInnerSize {
 		maxInnerLen = MaxInnerSize

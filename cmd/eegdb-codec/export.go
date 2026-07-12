@@ -1,3 +1,12 @@
+// eegdb-codec 只读 C ABI 共享库入口。
+//
+// 本包几乎不含业务逻辑：把 C 参数转成 Go slice，调用 pkg/codec，再写回输出缓冲。
+// 构建：make codec-shared → bin/libeegdbcodec.so（或 .dylib/.dll）
+//
+// 导出符号：
+//   - EEGDBCodecVersion
+//   - EEGDBCodecAlgoSupported
+//   - EEGDBCodecDecode
 package main
 
 /*
@@ -26,6 +35,8 @@ func EEGDBCodecAlgoSupported(dataType C.uint8_t, algo C.uint8_t) C.int {
 }
 
 //export EEGDBCodecDecode
+// 将 payload 解压到 output；成功返回 CABI_OK，*outputLen 为写出字节数。
+// 缓冲不够时返回 CABIErrOutputTooSmall，仍写入所需长度到 *outputLen。
 func EEGDBCodecDecode(dataType C.uint8_t, algo C.uint8_t, numSamples C.int, input unsafe.Pointer, inputLen C.int, output unsafe.Pointer, outputCap C.int, outputLen *C.int) C.int {
 	if numSamples < 0 || inputLen < 0 || outputCap < 0 || outputLen == nil {
 		return C.int(pkgcodec.CABIErrInvalidArgument)

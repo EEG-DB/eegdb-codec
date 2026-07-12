@@ -1,41 +1,217 @@
-# EEGDB Codec Architecture
+# EEGDB Codec 架构说明
 
-## Layout
+本仓库实现 EEGDB 的**压缩编码 / 解压缩**（读路径为主）。数据写入仍由 EEGDB 服务端通过 TCP 上传 EDF/CDT 完成；Python 客户端只调用本仓库的**只读解码** ABI。
+
+## 一句话心智模型
 
 ```
-pkg/wire/          Wire constants and Event types (single source of truth)
-pkg/codec/         Public encode/decode API
-internal/codec/    Algorithm implementations (not importable externally)
-cmd/eegdb-codec/   C ABI read codec shared library
-python/eegdb_codec Python ctypes wrapper
-gen/constants/     Generates Python + C constants from pkg/wire
-test/bench/        EEG codec benchmarks
-test/integration/  Integration tests
-test/security/     Security tests
+原始采样 → [信号层算法] → 可选 [块压缩 LZ4/Zstd] → 落盘 payload + algo 字节
+读回时：payload + algo + 数据类型 → registry 路由 → 还原采样
 ```
 
-## Dependency flow
+编码时 `pkg/codec` 选算法并产出 `(payload, algo)`；解码时只看 `algo`，由 `internal/codec/registry` 派发到具体实现。
 
-1. `pkg/wire` has zero dependencies.
-2. `internal/codec/*` implements signal, block, format, multichannel, and lossy codecs.
-3. `pkg/codec` exposes stable entry points and routes through a registry.
-4. `cmd/eegdb-codec` is a thin C bridge over `pkg/codec`.
+## 目录总览
 
-## Code generation
+```
+pkg/wire/              线协议常量与 Event 类型（唯一真源，零依赖）
+pkg/codec/             对外公开的 encode/decode API（稳定门面）
+internal/codec/        算法实现（外部不可 import）
+  block/               二级块压缩：LZ4 / Zstd 包裹
+  segment/             分段窗口（EDBS）与段长计算
+  signal/              信号级算法（delta、rice、gorilla…）
+  format/              容器级算法（FLAC、WavPack）
+  strategy/            编码时候选算法择优（Best）
+  registry/            解码路由表（按 algo 注册）
+  lossy/               有损相关（占位/文档；实现多在 pkg/codec）
+  multichannel/        多通道相关（占位/文档；实现多在 format/flac 与 pkg/codec）
+cmd/eegdb-codec/       C ABI 共享库（c-shared，只读解码）
+api/                   生成的 C 头文件
+python/eegdb_codec/    ctypes Python 封装
+gen/constants/         从 pkg/wire 生成 Python/C 常量
+test/bench|integration|security/
+```
 
-Run `make gen` to regenerate:
+## 依赖方向（只能向下）
+
+```
+Python / C 调用方
+       ↓
+cmd/eegdb-codec (export.go)     ← 极薄的 //export 桥
+       ↓
+pkg/codec                       ← 公共 API + CABI 逻辑
+       ↓
+internal/codec/{strategy,registry,block,segment,signal,format}
+       ↓
+pkg/wire                        ← 常量真源（无向上依赖）
+```
+
+规则：
+
+1. `pkg/wire` 零依赖，Go / Python / C 常量都从这里生成。
+2. 算法实现只放 `internal/codec/*`。
+3. `pkg/codec` 只做门面：转发 encode 到 strategy/各实现，decode 到 registry。
+4. `cmd/eegdb-codec` 不写业务逻辑，只把 C 参数转成 Go 再调 `pkg/codec`。
+
+## 数据流
+
+### 编码（写路径，Go 侧）
+
+以 int16 PCM 为例（`EncodeInt16SamplesWithCodec`）：
+
+1. `pkg/codec` → `strategy.EncodeInt16`
+2. strategy 按 `BlockCodec` 生成若干候选：
+   - Delta+BitPack（可再包 LZ4/Zstd）
+   - Predictive Rice（Best 时）
+   - FLAC / WavPack（指定或 Best 时）
+3. 选**体积最小**的候选，返回 `(payload, algo)`
+4. 上层把 `algo` 与 chunk 元数据一起写入 EEGDB
+
+浮点则是 Gorilla XOR → 可选 LZ4/Zstd；事件则是 dict/RLE → 可选块压缩。
+
+### 解码（读路径）
+
+1. 调用方提供：`dataType`、`algo`、`numSamples`、`payload`
+2. Go：`registry.DecodeXxx(algo, …)` 查表调用已注册解码器
+3. 若 `algo` 是 LZ4/Zstd：先 `block.Unwrap`，再解内层信号算法
+4. C/Python：经 C ABI `EEGDBCodecDecode` → `pkg/codec.DecodeRaw` → 同上
+
+### 两层压缩长什么样
+
+很多 PCM 路径是**两层**：
+
+| 层 | 作用 | 典型 algo |
+|----|------|-----------|
+| 信号层 | 利用时间相关性（差分、预测、XOR） | `0x01` DeltaBitPack、`0x03` Gorilla、`0x17` Rice… |
+| 块层 | 对信号层输出再做通用压缩 | `0x10` LZ4、`0x11` Zstd |
+
+块层 wire 形态大致为：`u32 内层长度 | 压缩字节`。解压时先按 algo 拆块，再解信号层。
+
+FLAC / WavPack 是**自包含格式**，一般不再套 LZ4/Zstd。
+
+## 各包职责对照
+
+### `pkg/wire` — 线协议真源
+
+| 文件 | 作用 |
+|------|------|
+| `algo.go` | 压缩算法 ID（`0x01`…`0x1A`） |
+| `datatype.go` | 数据类型（int16/int24/float…/event） |
+| `event.go` | 事件结构体 |
+| `config.go` | 默认分段时长（秒） |
+| `manifest.go` | 供代码生成的常量列表 |
+
+改常量后必须 `make gen`，同步 Python/C。
+
+### `pkg/codec` — 对外 API
+
+| 文件 | 作用 |
+|------|------|
+| `pcm.go` | int16/int32 有损/无损 PCM 编解码入口 |
+| `gorilla.go` | float32/float64 |
+| `simple8b.go` | int64（delta-of-delta + simple8b） |
+| `framebp.go` | int32 Frame BitPack |
+| `events.go` | 事件编解码 |
+| `config.go` | 导出 `BlockCodec*` 选项 |
+| `segment.go` | 分段时长配置转发 |
+| `bundle.go` | 多通道 FLAC bundle（MCFB）转发 |
+| `rice_multichannel.go` / `rice_graph.go` | 多通道 / 图结构 Rice |
+| `lossy_*.go` / `dwt_lossy.go` / `dct_lossy.go` | DWT/DCT 有损 |
+| `float_uv.go` | µV 量化到 PCM |
+| `quality.go` | 重建质量指标（RMSE/SNR/频带误差） |
+| `cabi.go` | C ABI 状态码与 `DecodeRaw` |
+
+### `internal/codec/signal/*` — 信号算法
+
+| 包 | 算法 | 说明 |
+|----|------|------|
+| `deltabp` | Delta + BitPack | 差分后按位宽打包；长序列用 `EDBS` 分段 |
+| `rice` | Predictive Rice | 预测残差 + Rice 编码 |
+| `framebp` | Frame BitPack | 按帧位打包 int32 |
+| `gorilla` | Gorilla XOR | 浮点时间序列经典 XOR 压缩 |
+| `simple8b` | Simple8b | int64 整数打包 |
+| `events` | Event dict | 事件字典/原始编码 |
+
+### `internal/codec/format/*` — 格式容器
+
+| 包 | 说明 |
+|----|------|
+| `flac` | 单通道 FLAC PCM；多通道 `MCFB` bundle |
+| `wavpack` | 纯 Go 编码（`wvencode`）+ CGO 解码（`native`） |
+
+### `internal/codec/block` — 二级块压缩
+
+`Wrap`：信号 payload → 尝试 LZ4/Zstd（Best 时比大小）。  
+`Unwrap`：按 algo 解出内层信号 payload。
+
+### `internal/codec/segment` — 分段
+
+按采样率 × 默认秒数算段长；`EDBS` magic 标识分段 Delta 载荷，避免整段一个大 delta 把位宽撑爆。
+
+### `internal/codec/strategy` — 编码择优
+
+`EncodeInt16` / `EncodeInt32`：按 `BlockCodec` 跑候选，取最短 payload。
+
+### `internal/codec/registry` — 解码路由
+
+`init()` 里 `registerInt16(algo, fn)` 等；解码只查 map，避免巨型 `switch` 膨胀。
+
+### C ABI / Python
+
+```
+make codec-shared  →  bin/libeegdbcodec.so（或 .dylib / .dll）
+make codec-wheel   →  把 so + Python 打成 wheel
+```
+
+- `cmd/eegdb-codec/export.go`：`EEGDBCodecVersion` / `AlgoSupported` / `Decode`
+- `python/eegdb_codec/_native.py`：ctypes 加载 so，返回 numpy
+- `_constants.py`：**生成文件**，勿手改
+
+## 常用算法 ID 速查
+
+| Hex | 名称 | 典型用途 |
+|-----|------|----------|
+| `0x00` | None | 未压缩 / 透传 |
+| `0x01` | DeltaBitPack | int16/int24 PCM 主路径 |
+| `0x02` | DeltaOfDeltaS8b | int64 |
+| `0x03` | GorillaXOR | float32/64 |
+| `0x04` | RLE | 事件 |
+| `0x05` | FrameBitPack | int32 |
+| `0x10`/`0x11` | LZ4/Zstd | 包在信号层外 |
+| `0x12`/`0x13` | FLAC/WavPack | 音频式无损 PCM |
+| `0x14` | MultiChannelFLAC | 多通道 FLAC bundle |
+| `0x15`/`0x16` | DWT/DCT Lossy | 变换有损 |
+| `0x17`–`0x19` | Rice 系列 | 预测 / 多通道 / 图 |
+| `0x1A` | UVQuantize | 浮点 µV → 整数 PCM |
+
+## 代码生成
+
+```bash
+make gen
+```
+
+会重写：
 
 - `python/eegdb_codec/_constants.py`
 - `api/generated_wire.h`
 - `api/eegdb_codec.h`
 
-Do not edit generated files by hand.
+源在 `pkg/wire` + `gen/constants`；生成文件不要手改。
 
-### C ABI (`api/` + `cmd/eegdb-codec/`)
+## 核心四层详解
 
-- `pkg/codec/cabi.go` implements decode logic (`DecodeRaw`, `CABISupported`)
-- `cmd/eegdb-codec/export.go` is a thin `//export` bridge only
-- Python `eegdb_codec` imports wire/CABI constants from generated `_constants.py`
+`signal` / `format` / `block` / `segment` 的叠加关系、线格式与端到端示例，见：
+
+→ **[LAYERS.md](./LAYERS.md)**
+
+## 建议阅读顺序
+
+1. `pkg/wire/algo.go`、`datatype.go` — 知道线上有哪些码
+2. `pkg/codec/pcm.go` — 看公开 API 如何进出
+3. [LAYERS.md](./LAYERS.md) — 四层含义与数据流
+4. `internal/codec/strategy/pcm.go` — 编码如何选算法
+5. `internal/codec/registry/register.go` — 解码如何路由
+6. `pkg/codec/cabi.go` + `cmd/eegdb-codec/export.go` — 跨语言读路径
 
 ## Migration status
 
@@ -48,33 +224,3 @@ Do not edit generated files by hand.
 | 4 registry + facade | Done |
 | 5 C ABI + Python | Done |
 | 6 benchmark + docs | Done |
-
-`pkg/codec` is the public encode/decode API. Implementations live under `internal/codec/*`.
-
-### Registry (`internal/codec/registry/`)
-
-Decode routing is registry-driven: each `wire.Algo` registers a decoder at init time instead of growing `switch` statements.
-
-### Strategy (`internal/codec/strategy/`)
-
-Encode candidate selection (e.g. BlockCodecBest) lives in the strategy layer.
-
-### Signal layer (`internal/codec/signal/`)
-
-| Package | Algorithms |
-|---------|------------|
-| `deltabp` | Delta+BitPack int16/int32, segmented EDBS |
-| `rice` | Predictive Rice int16/int32 |
-| `framebp` | Frame BitPack int32 |
-| `gorilla` | Gorilla XOR float32/float64 |
-| `simple8b` | Simple8b int64 |
-| `events` | Event dict encoding |
-
-### Format layer (`internal/codec/format/`)
-
-| Package | Algorithms |
-|---------|------------|
-| `flac` | Mono FLAC PCM + MCFB multi-channel bundles |
-| `wavpack` | Mono WavPack PCM (`wvencode` encoder + `native` CGO decoder) |
-
-WavPack `native/vendor/` duplicate C sources were removed; only root-level C files are compiled via CGO.

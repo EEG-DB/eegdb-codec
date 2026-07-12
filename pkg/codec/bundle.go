@@ -2,6 +2,8 @@ package codec
 
 import "github.com/eegdb/eegdb-codec/internal/codec/format/flac"
 
+// 多通道 FLAC bundle（MCFB，algo 0x14）的类型与函数转发。
+// 实现位于 internal/codec/format/flac。
 type BundleChannelDesc = flac.BundleChannelDesc
 type MCFBHeader = flac.MCFBHeader
 

@@ -7,10 +7,11 @@ import (
 	"github.com/eegdb/eegdb-codec/internal/codec/segment"
 )
 
-// Segmented delta+bitpack wire (algo 0x01 when sample count exceeds segment size):
-//   magic "EDBS" | u32 segment_count | repeat: u32 num_samples | deltabp_blob
-// Short windows prevent one large delta from widening bit-width across an entire block.
-
+// Segmented delta+bitpack 线格式（algo 0x01，采样数超过段长时）：
+//
+//	magic "EDBS" | u32 segment_count | 重复: u32 num_samples | deltabp_blob
+//
+// 短窗避免单个大跳变把整块的 bit-width 撑宽。
 func EncodeSegmentedInt16(samples []int16, segmentSize int) ([]byte, error) {
 	if segmentSize <= 1 {
 		segmentSize = segment.FallbackSamples

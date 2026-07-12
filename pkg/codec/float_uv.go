@@ -17,8 +17,8 @@ const (
 	uvqBitsInt24  = 2
 )
 
-// StepPhysFromUVPrecision converts a microvolt precision into a step in the sample's physical unit.
-// unit ""/"uV" uses precisionUV directly; "V" uses precisionUV * 1e-6.
+// StepPhysFromUVPrecision 把「微伏精度」换算成采样物理单位下的量化步长。
+// unit 为 ""/"uV" 时直接用 precisionUV；"V" 时乘 1e-6。
 func StepPhysFromUVPrecision(precisionUV float64, unit string) (float64, error) {
 	if precisionUV <= 0 || math.IsNaN(precisionUV) || math.IsInf(precisionUV, 0) {
 		return 0, fmt.Errorf("uvq: invalid precision_uv %v", precisionUV)
@@ -35,7 +35,7 @@ func StepPhysFromUVPrecision(precisionUV float64, unit string) (float64, error) 
 	}
 }
 
-// QuantizeFloat32ToInt applies fixed-step quantization and picks INT16 or INT24.
+// QuantizeFloat32ToInt 按固定步长量化，并自动选 INT16 或 INT24 宿主表示。
 func QuantizeFloat32ToInt(samples []float32, stepPhys float64) (bits int, i16 []int16, i32 []int32, err error) {
 	if stepPhys <= 0 || math.IsNaN(stepPhys) || math.IsInf(stepPhys, 0) {
 		return 0, nil, nil, fmt.Errorf("uvq: invalid step %v", stepPhys)

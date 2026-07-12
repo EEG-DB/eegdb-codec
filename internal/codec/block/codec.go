@@ -2,8 +2,8 @@ package block
 
 import "fmt"
 
-// BlockCodec selects the optional secondary block compressor applied after
-// signal-level encoding (Delta+BitPack, Gorilla, etc.).
+// BlockCodec 选择信号层之后的二级策略 / 格式路径。
+// LZ4/Zstd：包裹已有信号 payload；FLAC/WavPack：改走格式层编码；Best：多候选比大小。
 type BlockCodec int
 
 const (

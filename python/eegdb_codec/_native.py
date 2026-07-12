@@ -1,4 +1,8 @@
-"""ctypes bindings for the EEGDB native read codec."""
+"""ctypes 绑定 EEGDB 原生只读解码库（libeegdbcodec）。
+
+加载共享库后暴露 EEGDBCodec.decode → numpy 数组。
+常量与 C ABI 错误码见 _constants（由 pkg/wire 生成）。
+"""
 
 from __future__ import annotations
 

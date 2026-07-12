@@ -8,19 +8,19 @@ import (
 	"github.com/eegdb/eegdb-codec/pkg/wire"
 )
 
-// C ABI status codes returned by EEGDBCodecDecode.
+// C ABI 状态码，由 EEGDBCodecDecode 返回给 C/Python。
 const (
-	CABI_OK                 = 0
-	CABIErrInvalidArgument  = 1
-	CABIErrDecode           = 2
-	CABIErrOutputTooSmall   = 3
-	CABIErrUnsupported      = 4
+	CABI_OK                = 0 // 成功
+	CABIErrInvalidArgument = 1 // 参数非法（负长度、空指针等）
+	CABIErrDecode          = 2 // 解压失败
+	CABIErrOutputTooSmall  = 3 // 输出缓冲不够（outputLen 仍会写需求长度）
+	CABIErrUnsupported     = 4 // 不支持的 dataType+algo 组合
 )
 
-// CABIVersion is the read-only C ABI version exported by EEGDBCodecVersion.
+// CABIVersion 只读 ABI 版本号，经 EEGDBCodecVersion 导出。
 const CABIVersion uint32 = 1
 
-// CABISupported reports whether the read codec supports a data type / algorithm pair.
+// CABISupported 判断只读解码是否支持该「数据类型 + 算法」组合。
 func CABISupported(dataType wire.DataType, algo wire.Algo) bool {
 	switch dataType {
 	case wire.DataTypeADC_RAW_INT16:
@@ -64,7 +64,8 @@ func CABISupported(dataType wire.DataType, algo wire.Algo) bool {
 	return false
 }
 
-// DecodeRaw decompresses a chunk payload into little-endian host raw bytes for the C ABI.
+// DecodeRaw 将 chunk payload 解压为宿主小端原始字节，供 C ABI 拷贝到调用方缓冲。
+// 返回值 code 为 CABI_* 状态码；成功时 raw 长度为 numSamples×元素字节数。
 func DecodeRaw(dataType wire.DataType, algo wire.Algo, numSamples int, payload []byte) ([]byte, int, error) {
 	if numSamples < 0 {
 		return nil, CABIErrInvalidArgument, fmt.Errorf("invalid sample count %d", numSamples)

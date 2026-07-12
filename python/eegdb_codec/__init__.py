@@ -1,4 +1,8 @@
-"""Python wrapper for the EEGDB native read codec."""
+"""Python 封装：通过 ctypes 调用 EEGDB 只读原生解码库。
+
+常量来自 _constants.py（make gen 生成）；原生库由 make codec-shared / codec-wheel 提供。
+Python 侧只做读路径；写入仍走 EEGDB TCP 上传。
+"""
 
 from ._constants import (
     ALGO_DCT_LOSSY,

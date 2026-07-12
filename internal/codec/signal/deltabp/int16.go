@@ -6,8 +6,8 @@ import (
 	"math/bits"
 )
 
-// DeltaBitPackCompress compresses int16 samples using delta + bit-packing.
-// Format: [FirstValue: 2 bytes][BitWidth: 1 byte][PackedBytes: N bytes]
+// DeltaBitPackCompress 对 int16 做差分后按统一 bit-width 打包。
+// 格式：[FirstValue:2B][BitWidth:1B][PackedBytes…]
 func DeltaBitPackCompress(samples []int16) ([]byte, error) {
 	if len(samples) == 0 {
 		return nil, fmt.Errorf("empty samples")
