@@ -1,4 +1,4 @@
-package compress
+package flac
 
 import (
 	"bytes"
@@ -19,15 +19,17 @@ const (
 	pcmHeaderSize       = 8
 )
 
-func encodeFLACInt16(samples []int16, sampleRate float64) ([]byte, error) {
-	return encodeFLAC(samplesToInt32(samples), 16, sampleRate, len(samples))
+// EncodeInt16 compresses mono int16 PCM into an EEGDB FLAC payload.
+func EncodeInt16(samples []int16, sampleRate float64) ([]byte, error) {
+	return encodePCM(samplesToInt32(samples), 16, sampleRate, len(samples))
 }
 
-func encodeFLACInt24(samples []int32, sampleRate float64) ([]byte, error) {
-	return encodeFLAC(samples, 24, sampleRate, len(samples))
+// EncodeInt24 compresses mono int24 PCM into an EEGDB FLAC payload.
+func EncodeInt24(samples []int32, sampleRate float64) ([]byte, error) {
+	return encodePCM(samples, 24, sampleRate, len(samples))
 }
 
-func encodeFLAC(samples []int32, bits uint8, sampleRate float64, numSamples int) ([]byte, error) {
+func encodePCM(samples []int32, bits uint8, sampleRate float64, numSamples int) ([]byte, error) {
 	if numSamples == 0 {
 		return nil, fmt.Errorf("flac: empty samples")
 	}
@@ -54,8 +56,6 @@ func encodeFLAC(samples []int32, bits uint8, sampleRate float64, numSamples int)
 	if err != nil {
 		return nil, fmt.Errorf("flac encoder: %w", err)
 	}
-	// WriteFrame analyzes subframes marked PredVerbatim when analysis is enabled
-	// and replaces them with a smaller constant or fixed-predictor subframe.
 	enc.EnablePredictionAnalysis(true)
 
 	for offset := 0; offset < numSamples; {
@@ -94,8 +94,9 @@ func encodeFLAC(samples []int32, bits uint8, sampleRate float64, numSamples int)
 	return out, nil
 }
 
-func decodeFLACInt16Range(wire []byte, numSamples, start, end int) ([]int16, error) {
-	raw, err := decodeFLACRange(wire, numSamples, start, end)
+// DecodeInt16Range decompresses samples[start:end) from a mono FLAC payload.
+func DecodeInt16Range(wire []byte, numSamples, start, end int) ([]int16, error) {
+	raw, err := decodeRange(wire, numSamples, start, end)
 	if err != nil {
 		return nil, err
 	}
@@ -106,11 +107,12 @@ func decodeFLACInt16Range(wire []byte, numSamples, start, end int) ([]int16, err
 	return out, nil
 }
 
-func decodeFLACInt24Range(wire []byte, numSamples, start, end int) ([]int32, error) {
-	return decodeFLACRange(wire, numSamples, start, end)
+// DecodeInt24Range decompresses samples[start:end) from a mono FLAC payload.
+func DecodeInt24Range(wire []byte, numSamples, start, end int) ([]int32, error) {
+	return decodeRange(wire, numSamples, start, end)
 }
 
-func decodeFLACRange(wire []byte, numSamples, start, end int) ([]int32, error) {
+func decodeRange(wire []byte, numSamples, start, end int) ([]int32, error) {
 	if len(wire) < pcmHeaderSize {
 		return nil, fmt.Errorf("flac payload too short: %d bytes", len(wire))
 	}
@@ -131,7 +133,7 @@ func decodeFLACRange(wire []byte, numSamples, start, end int) ([]int32, error) {
 		return []int32{}, nil
 	}
 	if start == 0 && end == numSamples {
-		return decodeFLACRangeFull(wire, numSamples)
+		return decodeRangeFull(wire, numSamples)
 	}
 
 	stream, err := flac.New(bytes.NewReader(wire[pcmHeaderSize:]))
@@ -179,7 +181,7 @@ func decodeFLACRange(wire []byte, numSamples, start, end int) ([]int32, error) {
 	return out, nil
 }
 
-func decodeFLACRangeFull(wire []byte, numSamples int) ([]int32, error) {
+func decodeRangeFull(wire []byte, numSamples int) ([]int32, error) {
 	stream, err := flac.New(bytes.NewReader(wire[pcmHeaderSize:]))
 	if err != nil {
 		return nil, fmt.Errorf("flac open: %w", err)

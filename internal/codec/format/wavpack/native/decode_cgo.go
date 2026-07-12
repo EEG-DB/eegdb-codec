@@ -1,6 +1,6 @@
 //go:build cgo
 
-package wavpacknative
+package native
 
 /*
 #cgo CFLAGS: -I${SRCDIR} -std=c99 -O2 -D_GNU_SOURCE

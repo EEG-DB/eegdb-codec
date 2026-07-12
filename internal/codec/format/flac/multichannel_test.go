@@ -1,4 +1,4 @@
-package compress
+package flac
 
 import (
 	"math"
@@ -7,6 +7,17 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
+
+func synthInt16(n int) []int16 {
+	out := make([]int16, n)
+	for i := range out {
+		tm := float64(i) / float64(n)
+		physical := 100.0 * math.Sin(2*math.Pi*10.0*tm)
+		d := (physical+500)/1000.0*65535 - 32768
+		out[i] = int16(math.Round(d))
+	}
+	return out
+}
 
 func TestMCFBInt16RoundTrip(t *testing.T) {
 	const n = 512

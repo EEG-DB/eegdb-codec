@@ -1,4 +1,4 @@
-package compress
+package wavpack
 
 import (
 	"bytes"
@@ -6,8 +6,8 @@ import (
 	"fmt"
 	"math"
 
-	"github.com/eegdb/eegdb-codec/pkg/compress/wavpacknative"
-	"github.com/eegdb/eegdb-codec/pkg/compress/wvencode"
+	"github.com/eegdb/eegdb-codec/internal/codec/format/wavpack/native"
+	"github.com/eegdb/eegdb-codec/internal/codec/format/wavpack/wvencode"
 )
 
 const (
@@ -20,15 +20,17 @@ const (
 
 const wvStreamVersion = 0x405 // wvencode.CUR_STREAM_VERS
 
-func encodeWavPackInt16(samples []int16, sampleRate float64) ([]byte, error) {
-	return encodeWavPackPCM(samplesToInt32(samples), 16, sampleRate)
+// EncodeInt16 compresses mono int16 PCM into an EEGDB WavPack payload.
+func EncodeInt16(samples []int16, sampleRate float64) ([]byte, error) {
+	return encodePCM(samplesToInt32(samples), 16, sampleRate)
 }
 
-func encodeWavPackInt24(samples []int32, sampleRate float64) ([]byte, error) {
-	return encodeWavPackPCM(samples, 24, sampleRate)
+// EncodeInt24 compresses mono int24 PCM into an EEGDB WavPack payload.
+func EncodeInt24(samples []int32, sampleRate float64) ([]byte, error) {
+	return encodePCM(samples, 24, sampleRate)
 }
 
-func encodeWavPackPCM(samples []int32, bits int, sampleRate float64) ([]byte, error) {
+func encodePCM(samples []int32, bits int, sampleRate float64) ([]byte, error) {
 	n := len(samples)
 	if n == 0 {
 		return nil, fmt.Errorf("wavpack: empty samples")
@@ -83,8 +85,9 @@ func encodeWavPackPCM(samples []int32, bits int, sampleRate float64) ([]byte, er
 	return out, nil
 }
 
-func decodeWavPackInt16Range(wire []byte, numSamples, start, end int) ([]int16, error) {
-	raw, bits, _, err := decodeWavPackRange(wire, numSamples, start, end)
+// DecodeInt16Range decompresses samples[start:end) from a mono WavPack payload.
+func DecodeInt16Range(wire []byte, numSamples, start, end int) ([]int16, error) {
+	raw, bits, _, err := DecodeRange(wire, numSamples, start, end)
 	if err != nil {
 		return nil, err
 	}
@@ -98,12 +101,14 @@ func decodeWavPackInt16Range(wire []byte, numSamples, start, end int) ([]int16, 
 	return out, nil
 }
 
-func decodeWavPackInt24Range(wire []byte, numSamples, start, end int) ([]int32, error) {
-	raw, _, _, err := decodeWavPackRange(wire, numSamples, start, end)
+// DecodeInt24Range decompresses samples[start:end) from a mono WavPack payload.
+func DecodeInt24Range(wire []byte, numSamples, start, end int) ([]int32, error) {
+	raw, _, _, err := DecodeRange(wire, numSamples, start, end)
 	return raw, err
 }
 
-func decodeWavPackRange(wire []byte, numSamples, start, end int) ([]int32, int, int16, error) {
+// DecodeRange decompresses samples[start:end) and returns bit depth and stream version.
+func DecodeRange(wire []byte, numSamples, start, end int) ([]int32, int, int16, error) {
 	if len(wire) < wvpHeaderSize {
 		return nil, 0, 0, fmt.Errorf("wavpack payload too short: %d bytes", len(wire))
 	}
@@ -115,11 +120,19 @@ func decodeWavPackRange(wire []byte, numSamples, start, end int) ([]int32, int, 
 	version := int16(binary.LittleEndian.Uint32(wire[wvpHeaderStreamVersion:]))
 	data := wire[wvpHeaderSize:]
 
-	all, err := wavpacknative.DecodeMonoPCMRange(data, version, numSamples, bits, start, end)
+	all, err := native.DecodeMonoPCMRange(data, version, numSamples, bits, start, end)
 	if err != nil {
 		return nil, 0, 0, err
 	}
 	return all, bits, version, nil
+}
+
+func samplesToInt32(in []int16) []int32 {
+	out := make([]int32, len(in))
+	for i, v := range in {
+		out[i] = int32(v)
+	}
+	return out
 }
 
 func int32ToWavPackBuffer(samples []int32, bytesPerSample int) []int {

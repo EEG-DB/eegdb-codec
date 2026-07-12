@@ -4,6 +4,8 @@ import (
 	"fmt"
 
 	"github.com/eegdb/eegdb-codec/internal/codec/block"
+	"github.com/eegdb/eegdb-codec/internal/codec/format/flac"
+	"github.com/eegdb/eegdb-codec/internal/codec/format/wavpack"
 	"github.com/eegdb/eegdb-codec/internal/codec/segment"
 	"github.com/eegdb/eegdb-codec/internal/codec/signal/deltabp"
 	"github.com/eegdb/eegdb-codec/internal/codec/signal/framebp"
@@ -60,12 +62,12 @@ func EncodeInt16SamplesWithCodec(samples []int16, blockCodec codec.BlockCodec, s
 	}
 
 	if blockCodec == codec.BlockCodecFLAC || blockCodec == codec.BlockCodecBest {
-		if p, err := encodeFLACInt16(samples, sampleRate); err == nil {
+		if p, err := flac.EncodeInt16(samples, sampleRate); err == nil {
 			candidates = append(candidates, pcmCandidate{p, uint8(wire.AlgoFLAC)})
 		}
 	}
 	if blockCodec == codec.BlockCodecWavPack || blockCodec == codec.BlockCodecBest {
-		if p, err := encodeWavPackInt16(samples, sampleRate); err == nil {
+		if p, err := wavpack.EncodeInt16(samples, sampleRate); err == nil {
 			candidates = append(candidates, pcmCandidate{p, uint8(wire.AlgoWavPack)})
 		}
 	}
@@ -92,9 +94,9 @@ func DecodeInt16SamplesRange(payload []byte, algo uint8, numSamples, start, end 
 		}
 		return deltabp.DecodeSegmentedInt16Range(inner, numSamples, start, end)
 	case wire.AlgoFLAC:
-		return decodeFLACInt16Range(payload, numSamples, start, end)
+		return flac.DecodeInt16Range(payload, numSamples, start, end)
 	case wire.AlgoWavPack:
-		return decodeWavPackInt16Range(payload, numSamples, start, end)
+		return wavpack.DecodeInt16Range(payload, numSamples, start, end)
 	default:
 		return nil, fmt.Errorf("unsupported int16 compression algo: %d", algo)
 	}
@@ -129,12 +131,12 @@ func EncodeInt32SamplesWithCodec(samples []int32, blockCodec codec.BlockCodec, s
 	}
 
 	if blockCodec == codec.BlockCodecFLAC || blockCodec == codec.BlockCodecBest {
-		if p, err := encodeFLACInt24(samples, sampleRate); err == nil {
+		if p, err := flac.EncodeInt24(samples, sampleRate); err == nil {
 			candidates = append(candidates, pcmCandidate{p, uint8(wire.AlgoFLAC)})
 		}
 	}
 	if blockCodec == codec.BlockCodecWavPack || blockCodec == codec.BlockCodecBest {
-		if p, err := encodeWavPackInt24(samples, sampleRate); err == nil {
+		if p, err := wavpack.EncodeInt24(samples, sampleRate); err == nil {
 			candidates = append(candidates, pcmCandidate{p, uint8(wire.AlgoWavPack)})
 		}
 	}
@@ -163,9 +165,9 @@ func DecodeInt32SamplesRange(payload []byte, algo uint8, numSamples, start, end 
 		}
 		return deltabp.DecodeSegmentedInt32Range(inner, numSamples, start, end)
 	case wire.AlgoFLAC:
-		return decodeFLACInt24Range(payload, numSamples, start, end)
+		return flac.DecodeInt24Range(payload, numSamples, start, end)
 	case wire.AlgoWavPack:
-		raw, _, _, err := decodeWavPackRange(payload, numSamples, start, end)
+		raw, _, _, err := wavpack.DecodeRange(payload, numSamples, start, end)
 		return raw, err
 	default:
 		return nil, fmt.Errorf("unsupported int32 compression algo: %d", algo)

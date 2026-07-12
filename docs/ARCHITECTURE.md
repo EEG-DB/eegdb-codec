@@ -35,12 +35,12 @@ Do not edit generated files by hand.
 | 0 Scaffolding | Done |
 | 1 wire + block + segment | Done |
 | 2 signal layer | Done |
-| 3 format + wavpack | Pending |
+| 3 format + wavpack | Done |
 | 4 registry + facade | Pending |
 | 5 C ABI + Python | Pending |
 | 6 benchmark + docs | Pending |
 
-Legacy code under `pkg/common` is removed. `pkg/compress` still provides transitional facades over `internal/codec/signal/*` until Phase 4 completes.
+Legacy code under `pkg/common` is removed. `pkg/compress` still provides transitional facades over `internal/codec/*` until Phase 4 completes.
 
 ### Signal layer (`internal/codec/signal/`)
 
@@ -52,3 +52,12 @@ Legacy code under `pkg/common` is removed. `pkg/compress` still provides transit
 | `gorilla` | Gorilla XOR float32/float64 |
 | `simple8b` | Simple8b int64 |
 | `events` | Event dict encoding |
+
+### Format layer (`internal/codec/format/`)
+
+| Package | Algorithms |
+|---------|------------|
+| `flac` | Mono FLAC PCM + MCFB multi-channel bundles |
+| `wavpack` | Mono WavPack PCM (`wvencode` encoder + `native` CGO decoder) |
+
+WavPack `native/vendor/` duplicate C sources were removed; only root-level C files are compiled via CGO.

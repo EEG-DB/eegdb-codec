@@ -4,6 +4,7 @@ import (
 	"math"
 	"testing"
 
+	"github.com/eegdb/eegdb-codec/internal/codec/format/flac"
 	"github.com/eegdb/eegdb-codec/internal/codec/segment"
 	"github.com/eegdb/eegdb-codec/internal/codec/signal/deltabp"
 	"github.com/eegdb/eegdb-codec/internal/codec/signal/framebp"
@@ -59,12 +60,12 @@ func benchmarkAdditionalEEGCodecs(b *testing.B, channels [][]int16, ids []uint16
 	// FLAC supports at most eight channels per stream. Use the first group and
 	// account only for those channels in its size and throughput metrics.
 	flacChannels := len(channels)
-	if flacChannels > maxMultiChannelFLAC {
-		flacChannels = maxMultiChannelFLAC
+	if flacChannels > flac.MaxMultiChannelFLAC {
+		flacChannels = flac.MaxMultiChannelFLAC
 	}
 	if flacChannels >= 2 {
 		benchmarkBundleCodec(b, "multi-channel-flac", channels[:flacChannels], ids[:flacChannels], rate, window,
-			EncodeMCFBInt16, DecodeMCFBInt16Channel)
+			flac.EncodeMCFBInt16, flac.DecodeMCFBInt16Channel)
 	}
 
 	benchmarkLossyInt16Codec(b, "dwt-lossy", channels, rate, window, LossyCodecDWT)

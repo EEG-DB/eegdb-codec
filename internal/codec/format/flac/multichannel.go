@@ -1,4 +1,4 @@
-package compress
+﻿package flac
 
 import (
 	"bytes"
@@ -23,6 +23,9 @@ const (
 
 	maxMultiChannelFLAC = 8
 )
+
+// MaxMultiChannelFLAC is the maximum channel count supported in an MCFB bundle.
+const MaxMultiChannelFLAC = maxMultiChannelFLAC
 
 // BundleChannelDesc is stored in a 0x14 chunk payload (8 bytes).
 type BundleChannelDesc struct {
@@ -389,3 +392,4 @@ func decodeMCFBChannelFull(stream *flac.Stream, channelIndex, n int) ([]int32, e
 	}
 	return all, nil
 }
+
