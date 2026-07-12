@@ -5,7 +5,7 @@ Native compression and read-decompression codecs for EEGDB.
 This repository contains:
 
 - Go codec implementations under `pkg/codec`
-- stable EEGDB wire constants and event types under `pkg/common`
+- stable EEGDB wire constants and event types under `pkg/wire`
 - a C ABI read codec in `cmd/eegdb-codec`
 - a Python wrapper and wheel build under `python/eegdb_codec`
 
@@ -28,7 +28,7 @@ parameter reference, output-field definitions, and interpretation guidance.
 The codec benchmark runs with a deterministic EEG-like fixture by default:
 
 ```bash
-go test ./pkg/codec -run '^$' -bench BenchmarkEEGCodecs -benchmem
+go test ./test/bench/... -run '^$' -bench BenchmarkEEGCodecs -benchmem
 ```
 
 To benchmark a real recording, provide headerless interleaved little-endian
@@ -38,7 +38,7 @@ INT16 samples plus its channel count and sample rate:
 EEGDB_BENCH_INT16=/data/recording.raw \
 EEGDB_BENCH_CHANNELS=19 \
 EEGDB_BENCH_RATE=256 \
-go test ./pkg/codec -run '^$' -bench BenchmarkEEGCodecs -benchmem
+go test ./test/bench/... -run '^$' -bench BenchmarkEEGCodecs -benchmem
 ```
 
 `EEGQuality` reports RMSE, PRD, SNR, correlation, maximum absolute error, and

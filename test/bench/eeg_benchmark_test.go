@@ -1,7 +1,8 @@
-﻿package codec
+package bench_test
 
 import (
 	"encoding/binary"
+	"github.com/eegdb/eegdb-codec/pkg/codec"
 	"math"
 	"os"
 	"strconv"
@@ -100,7 +101,7 @@ func BenchmarkEEGCodecs(b *testing.B) {
 		})
 	})
 	b.Run("graph-rice", func(b *testing.B) {
-		payload, err := EncodeGraphRiceInt16(channels, ids, rate)
+		payload, err := codec.EncodeGraphRiceInt16(channels, ids, rate)
 		if err != nil {
 			b.Fatal(err)
 		}
@@ -109,7 +110,7 @@ func BenchmarkEEGCodecs(b *testing.B) {
 			b.ReportAllocs()
 			b.ResetTimer()
 			for i := 0; i < b.N; i++ {
-				encoded, err := EncodeGraphRiceInt16(channels, ids, rate)
+				encoded, err := codec.EncodeGraphRiceInt16(channels, ids, rate)
 				if err != nil {
 					b.Fatal(err)
 				}
@@ -126,7 +127,7 @@ func BenchmarkEEGCodecs(b *testing.B) {
 			b.ResetTimer()
 			for i := 0; i < b.N; i++ {
 				for ch := range channels {
-					values, err := DecodeGraphRiceInt16Channel(payload, ch, 0, len(channels[ch]))
+					values, err := codec.DecodeGraphRiceInt16Channel(payload, ch, 0, len(channels[ch]))
 					if err != nil {
 						b.Fatal(err)
 					}
@@ -145,7 +146,7 @@ func BenchmarkEEGCodecs(b *testing.B) {
 			b.ResetTimer()
 			for i := 0; i < b.N; i++ {
 				start := (i * 997) % span
-				values, err := DecodeGraphRiceInt16Channel(payload, rangeChannel, start, start+window)
+				values, err := codec.DecodeGraphRiceInt16Channel(payload, rangeChannel, start, start+window)
 				if err != nil {
 					b.Fatal(err)
 				}
@@ -183,7 +184,7 @@ func decodeGraphChannels(b *testing.B, payload []byte, channelCount, start, end 
 	decoded := make([][]int16, channelCount)
 	for ch := range decoded {
 		var err error
-		decoded[ch], err = DecodeGraphRiceInt16Channel(payload, ch, start, end)
+		decoded[ch], err = codec.DecodeGraphRiceInt16Channel(payload, ch, start, end)
 		if err != nil {
 			b.Fatal(err)
 		}

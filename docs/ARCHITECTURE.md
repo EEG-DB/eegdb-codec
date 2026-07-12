@@ -9,7 +9,9 @@ internal/codec/    Algorithm implementations (not importable externally)
 cmd/eegdb-codec/   C ABI read codec shared library
 python/eegdb_codec Python ctypes wrapper
 gen/constants/     Generates Python + C constants from pkg/wire
-test/              Integration, benchmark, and security tests (later phases)
+test/bench/        EEG codec benchmarks
+test/integration/  Integration tests
+test/security/     Security tests
 ```
 
 ## Dependency flow
@@ -45,7 +47,7 @@ Do not edit generated files by hand.
 | 3 format + wavpack | Done |
 | 4 registry + facade | Done |
 | 5 C ABI + Python | Done |
-| 6 benchmark + docs | Pending |
+| 6 benchmark + docs | Done |
 
 `pkg/codec` is the public encode/decode API. Implementations live under `internal/codec/*`.
 

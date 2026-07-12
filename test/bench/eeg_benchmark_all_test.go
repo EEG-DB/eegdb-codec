@@ -1,6 +1,7 @@
-﻿package codec
+package bench_test
 
 import (
+	"github.com/eegdb/eegdb-codec/pkg/codec"
 	"math"
 	"testing"
 
@@ -27,34 +28,34 @@ func benchmarkAdditionalEEGCodecs(b *testing.B, channels [][]int16, ids []uint16
 				p, err := deltabp.EncodeSegmentedInt16(samples, segmentSize)
 				return p, uint8(wire.AlgoDeltaBitPack), err
 			},
-			decode: DecodeInt16SamplesRange,
+			decode: codec.DecodeInt16SamplesRange,
 		},
 	}
 	for _, cfg := range []struct {
 		name  string
-		codec BlockCodec
+		codec codec.BlockCodec
 	}{
-		{"delta-lz4", BlockCodecLZ4},
-		{"delta-zstd", BlockCodecZstd},
-		{"flac", BlockCodecFLAC},
-		{"wavpack", BlockCodecWavPack},
-		{"best", BlockCodecBest},
+		{"delta-lz4", codec.BlockCodecLZ4},
+		{"delta-zstd", codec.BlockCodecZstd},
+		{"flac", codec.BlockCodecFLAC},
+		{"wavpack", codec.BlockCodecWavPack},
+		{"best", codec.BlockCodecBest},
 	} {
 		cfg := cfg
 		int16Codecs = append(int16Codecs, int16BenchmarkCodec{
 			name: cfg.name,
 			encode: func(samples []int16) ([]byte, uint8, error) {
-				return EncodeInt16SamplesWithCodec(samples, cfg.codec, rate)
+				return codec.EncodeInt16SamplesWithCodec(samples, cfg.codec, rate)
 			},
-			decode: DecodeInt16SamplesRange,
+			decode: codec.DecodeInt16SamplesRange,
 		})
 	}
-	for _, codec := range int16Codecs {
-		benchmarkInt16PerChannelCodec(b, codec, channels, window)
+	for _, c := range int16Codecs {
+		benchmarkInt16PerChannelCodec(b, c, channels, window)
 	}
 
 	benchmarkBundleCodec(b, "multi-channel-rice", channels, ids, rate, window,
-		EncodeMCRiceInt16, DecodeMCRiceInt16Channel)
+		codec.EncodeMCRiceInt16, codec.DecodeMCRiceInt16Channel)
 
 	// FLAC supports at most eight channels per stream. Use the first group and
 	// account only for those channels in its size and throughput metrics.
@@ -67,25 +68,25 @@ func benchmarkAdditionalEEGCodecs(b *testing.B, channels [][]int16, ids []uint16
 			flac.EncodeMCFBInt16, flac.DecodeMCFBInt16Channel)
 	}
 
-	benchmarkLossyInt16Codec(b, "dwt-lossy", channels, rate, window, LossyCodecDWT)
-	benchmarkLossyInt16Codec(b, "dct-lossy", channels, rate, window, LossyCodecDCT)
+	benchmarkLossyInt16Codec(b, "dwt-lossy", channels, rate, window, codec.LossyCodecDWT)
+	benchmarkLossyInt16Codec(b, "dct-lossy", channels, rate, window, codec.LossyCodecDCT)
 	benchmarkFloat32Codecs(b, channels, rate, window)
 	benchmarkFrameBitPackInt24(b, channels, window)
 }
 
-func benchmarkInt16PerChannelCodec(b *testing.B, codec int16BenchmarkCodec, channels [][]int16, window int) {
-	b.Run("int16-lossless/"+codec.name, func(b *testing.B) {
+func benchmarkInt16PerChannelCodec(b *testing.B, c int16BenchmarkCodec, channels [][]int16, window int) {
+	b.Run("int16-lossless/"+c.name, func(b *testing.B) {
 		payloads := make([][]byte, len(channels))
 		algos := make([]uint8, len(channels))
 		compressed := 0
 		for ch := range channels {
 			var err error
-			payloads[ch], algos[ch], err = codec.encode(channels[ch])
+			payloads[ch], algos[ch], err = c.encode(channels[ch])
 			if err != nil {
 				b.Fatal(err)
 			}
 			compressed += len(payloads[ch])
-			decoded, decodeErr := codec.decode(payloads[ch], algos[ch], len(channels[ch]), 0, len(channels[ch]))
+			decoded, decodeErr := c.decode(payloads[ch], algos[ch], len(channels[ch]), 0, len(channels[ch]))
 			if decodeErr != nil {
 				b.Fatal(decodeErr)
 			}
@@ -100,7 +101,7 @@ func benchmarkInt16PerChannelCodec(b *testing.B, codec int16BenchmarkCodec, chan
 			b.ResetTimer()
 			for i := 0; i < b.N; i++ {
 				for _, samples := range channels {
-					p, _, err := codec.encode(samples)
+					p, _, err := c.encode(samples)
 					if err != nil {
 						b.Fatal(err)
 					}
@@ -116,7 +117,7 @@ func benchmarkInt16PerChannelCodec(b *testing.B, codec int16BenchmarkCodec, chan
 			b.ResetTimer()
 			for i := 0; i < b.N; i++ {
 				for ch := range channels {
-					v, err := codec.decode(payloads[ch], algos[ch], len(channels[ch]), 0, len(channels[ch]))
+					v, err := c.decode(payloads[ch], algos[ch], len(channels[ch]), 0, len(channels[ch]))
 					if err != nil {
 						b.Fatal(err)
 					}
@@ -133,7 +134,7 @@ func benchmarkInt16PerChannelCodec(b *testing.B, codec int16BenchmarkCodec, chan
 			b.ResetTimer()
 			for i := 0; i < b.N; i++ {
 				start := (i * 997) % span
-				v, err := codec.decode(payloads[last], algos[last], len(channels[last]), start, start+window)
+				v, err := c.decode(payloads[last], algos[last], len(channels[last]), start, start+window)
 				if err != nil {
 					b.Fatal(err)
 				}
@@ -214,15 +215,15 @@ func benchmarkBundleCodec(b *testing.B, name string, channels [][]int16, ids []u
 	})
 }
 
-func benchmarkLossyInt16Codec(b *testing.B, name string, channels [][]int16, rate float64, window int, lossy LossyCodec) {
+func benchmarkLossyInt16Codec(b *testing.B, name string, channels [][]int16, rate float64, window int, lossy codec.LossyCodec) {
 	b.Run("int16-lossy/"+name, func(b *testing.B) {
-		params := DefaultLossyParams()
+		params := codec.DefaultLossyParams()
 		payloads := make([][]byte, len(channels))
 		algos := make([]uint8, len(channels))
 		compressed := 0
 		for ch := range channels {
 			var err error
-			payloads[ch], algos[ch], err = EncodeLossyInt16(channels[ch], lossy, rate, params)
+			payloads[ch], algos[ch], err = codec.EncodeLossyInt16(channels[ch], lossy, rate, params)
 			if err != nil {
 				b.Fatal(err)
 			}
@@ -236,7 +237,7 @@ func benchmarkLossyInt16Codec(b *testing.B, name string, channels [][]int16, rat
 			b.ResetTimer()
 			for i := 0; i < b.N; i++ {
 				for _, samples := range channels {
-					p, _, err := EncodeLossyInt16(samples, lossy, rate, params)
+					p, _, err := codec.EncodeLossyInt16(samples, lossy, rate, params)
 					if err != nil {
 						b.Fatal(err)
 					}
@@ -250,7 +251,7 @@ func benchmarkLossyInt16Codec(b *testing.B, name string, channels [][]int16, rat
 			decoded := make([][]int16, len(channels))
 			for ch := range channels {
 				var err error
-				decoded[ch], err = DecodeLossyInt16Range(payloads[ch], algos[ch], len(channels[ch]), 0, len(channels[ch]))
+				decoded[ch], err = codec.DecodeLossyInt16Range(payloads[ch], algos[ch], len(channels[ch]), 0, len(channels[ch]))
 				if err != nil {
 					b.Fatal(err)
 				}
@@ -260,7 +261,7 @@ func benchmarkLossyInt16Codec(b *testing.B, name string, channels [][]int16, rat
 			b.ResetTimer()
 			for i := 0; i < b.N; i++ {
 				for ch := range channels {
-					v, err := DecodeLossyInt16Range(payloads[ch], algos[ch], len(channels[ch]), 0, len(channels[ch]))
+					v, err := codec.DecodeLossyInt16Range(payloads[ch], algos[ch], len(channels[ch]), 0, len(channels[ch]))
 					if err != nil {
 						b.Fatal(err)
 					}
@@ -278,7 +279,7 @@ func benchmarkLossyInt16Codec(b *testing.B, name string, channels [][]int16, rat
 			b.ResetTimer()
 			for i := 0; i < b.N; i++ {
 				start := (i * 997) % span
-				v, err := DecodeLossyInt16Range(payloads[last], algos[last], len(channels[last]), start, start+window)
+				v, err := codec.DecodeLossyInt16Range(payloads[last], algos[last], len(channels[last]), start, start+window)
 				if err != nil {
 					b.Fatal(err)
 				}
@@ -321,9 +322,9 @@ func benchmarkFloat32Codecs(b *testing.B, channels [][]int16, rate float64, wind
 	}
 	for _, cfg := range []struct {
 		name  string
-		codec BlockCodec
+		codec codec.BlockCodec
 		raw   bool
-	}{{"gorilla-raw", 0, true}, {"gorilla-lz4", BlockCodecLZ4, false}, {"gorilla-zstd", BlockCodecZstd, false}, {"gorilla-best", BlockCodecBest, false}} {
+	}{{"gorilla-raw", 0, true}, {"gorilla-lz4", codec.BlockCodecLZ4, false}, {"gorilla-zstd", codec.BlockCodecZstd, false}, {"gorilla-best", codec.BlockCodecBest, false}} {
 		cfg := cfg
 		b.Run("float32-lossless/"+cfg.name, func(b *testing.B) {
 			payloads := make([][]byte, len(floats))
@@ -335,13 +336,13 @@ func benchmarkFloat32Codecs(b *testing.B, channels [][]int16, rate float64, wind
 					payloads[ch], err = gorilla.CompressFloat32(floats[ch])
 					algos[ch] = uint8(wire.AlgoGorillaXOR)
 				} else {
-					payloads[ch], algos[ch], err = EncodeFloat32SamplesWithCodec(floats[ch], cfg.codec)
+					payloads[ch], algos[ch], err = codec.EncodeFloat32SamplesWithCodec(floats[ch], cfg.codec)
 				}
 				if err != nil {
 					b.Fatal(err)
 				}
 				compressed += len(payloads[ch])
-				decoded, e := DecodeFloat32Samples(payloads[ch], algos[ch], len(floats[ch]))
+				decoded, e := codec.DecodeFloat32Samples(payloads[ch], algos[ch], len(floats[ch]))
 				if e != nil {
 					b.Fatal(e)
 				}
@@ -363,7 +364,7 @@ func benchmarkFloat32Codecs(b *testing.B, channels [][]int16, rate float64, wind
 						if cfg.raw {
 							p, e = gorilla.CompressFloat32(v)
 						} else {
-							p, _, e = EncodeFloat32SamplesWithCodec(v, cfg.codec)
+							p, _, e = codec.EncodeFloat32SamplesWithCodec(v, cfg.codec)
 						}
 						if e != nil {
 							b.Fatal(e)
@@ -380,7 +381,7 @@ func benchmarkFloat32Codecs(b *testing.B, channels [][]int16, rate float64, wind
 				b.ResetTimer()
 				for i := 0; i < b.N; i++ {
 					for ch, p := range payloads {
-						v, e := DecodeFloat32Samples(p, algos[ch], len(floats[ch]))
+						v, e := codec.DecodeFloat32Samples(p, algos[ch], len(floats[ch]))
 						if e != nil {
 							b.Fatal(e)
 						}
@@ -398,7 +399,7 @@ func benchmarkFloat32Codecs(b *testing.B, channels [][]int16, rate float64, wind
 				b.ResetTimer()
 				for i := 0; i < b.N; i++ {
 					start := (i * 997) % span
-					all, e := DecodeFloat32Samples(payloads[last], algos[last], len(floats[last]))
+					all, e := codec.DecodeFloat32Samples(payloads[last], algos[last], len(floats[last]))
 					if e != nil {
 						b.Fatal(e)
 					}
@@ -415,7 +416,7 @@ func benchmarkFloat32Codecs(b *testing.B, channels [][]int16, rate float64, wind
 		compressed := 0
 		for ch := range floats {
 			var e error
-			payloads[ch], _, e = EncodeFloat32Quantized(floats[ch], .1, BlockCodecBest, rate)
+			payloads[ch], _, e = codec.EncodeFloat32Quantized(floats[ch], .1, codec.BlockCodecBest, rate)
 			if e != nil {
 				b.Fatal(e)
 			}
@@ -428,7 +429,7 @@ func benchmarkFloat32Codecs(b *testing.B, channels [][]int16, rate float64, wind
 			b.ResetTimer()
 			for i := 0; i < b.N; i++ {
 				for _, v := range floats {
-					p, _, e := EncodeFloat32Quantized(v, .1, BlockCodecBest, rate)
+					p, _, e := codec.EncodeFloat32Quantized(v, .1, codec.BlockCodecBest, rate)
 					if e != nil {
 						b.Fatal(e)
 					}
@@ -442,7 +443,7 @@ func benchmarkFloat32Codecs(b *testing.B, channels [][]int16, rate float64, wind
 			decoded := make([][]float32, len(floats))
 			for ch, p := range payloads {
 				var e error
-				decoded[ch], e = DecodeFloat32Quantized(p, len(floats[ch]))
+				decoded[ch], e = codec.DecodeFloat32Quantized(p, len(floats[ch]))
 				if e != nil {
 					b.Fatal(e)
 				}
@@ -452,7 +453,7 @@ func benchmarkFloat32Codecs(b *testing.B, channels [][]int16, rate float64, wind
 			b.ResetTimer()
 			for i := 0; i < b.N; i++ {
 				for ch, p := range payloads {
-					v, e := DecodeFloat32Quantized(p, len(floats[ch]))
+					v, e := codec.DecodeFloat32Quantized(p, len(floats[ch]))
 					if e != nil {
 						b.Fatal(e)
 					}
@@ -471,7 +472,7 @@ func benchmarkFloat32Codecs(b *testing.B, channels [][]int16, rate float64, wind
 			b.ResetTimer()
 			for i := 0; i < b.N; i++ {
 				start := (i * 997) % span
-				v, e := DecodeFloat32QuantizedRange(payloads[last], len(floats[last]), start, start+window)
+				v, e := codec.DecodeFloat32QuantizedRange(payloads[last], len(floats[last]), start, start+window)
 				if e != nil {
 					b.Fatal(e)
 				}
