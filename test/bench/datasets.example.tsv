@@ -1,0 +1,26 @@
+# EEG codec multi-dataset bench list (TSV).
+# Columns (tab-separated):
+#   name	path	channels	rate_hz	notes
+#
+# Rules:
+#   - Lines starting with # and blank lines are ignored.
+#   - path "-" or empty → use built-in synthetic fixture (channels/rate ignored by loader;
+#     keep them for documentation).
+#   - path must be headerless interleaved little-endian INT16.
+#   - Prefer fixed short clips (30–60 s) for reproducible release tables.
+#   - Do not commit private patient recordings; keep real paths local-only.
+#
+# Recommended diversity (fill in local paths):
+#   resting     high-density resting / eyes-closed
+#   artifact    spike / EMG / eye-blink heavy
+#   dense_mc    many channels, strong spatial correlation
+#   high_rate   ≥512 Hz or clinical high-rate clip
+#   paradigm2   different task (ERP / sleep / etc.)
+
+name	path	channels	rate_hz	notes
+synthetic	-	19	256	built-in EEG-like fixture for CI / regression
+# resting	/data/eeg/resting_19ch_256hz_60s.raw	19	256	eyes-closed resting
+# artifact	/data/eeg/artifact_heavy_19ch_256hz_60s.raw	19	256	blinks + EMG
+# dense_mc	/data/eeg/dense_64ch_500hz_30s.raw	64	500	spatial correlation stress
+# high_rate	/data/eeg/clinical_19ch_1000hz_30s.raw	19	1000	segment/window sensitivity
+# paradigm2	/data/eeg/erp_19ch_256hz_60s.raw	19	256	task/ERP spectrum

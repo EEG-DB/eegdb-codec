@@ -131,6 +131,47 @@ go test ./test/bench/... \
 其中 `2` 是每个 INT16 采样值占用的字节数。输入应由完整的多通道采样帧组成；
 无法组成完整帧的尾部字节不会进入 benchmark。
 
+### 多数据集一键跑表（推荐发版前）
+
+用清单列出若干「实验切片」，脚本逐个设置环境变量跑同一套
+`BenchmarkEEGCodecs`，并汇总 encode 的 `ratio` / `bits/sample`。
+
+1. 复制示例清单并填本地真实路径（勿提交隐私数据）：
+
+```bash
+cp test/bench/datasets.example.tsv test/bench/datasets.tsv
+# 编辑 datasets.tsv：resting / artifact / dense_mc / high_rate / paradigm2 …
+```
+
+2. 冒烟（合成 + 已填路径的数据集，`1x`）：
+
+```bash
+make bench-datasets
+# 或
+./scripts/bench-datasets.sh test/bench/datasets.tsv
+```
+
+3. 发版对比（更稳）：
+
+```bash
+BENCH_TIME=2s BENCH_COUNT=5 \
+BENCH_MANIFEST=test/bench/datasets.tsv \
+make bench-datasets
+```
+
+输出默认在 `/tmp/eegdb-codec-bench-runs/<timestamp>/`：
+
+| 文件 | 内容 |
+| --- | --- |
+| `summary.md` | encode 压缩率对照表 |
+| `summary.tsv` | 全量子测试指标（可再透视） |
+| `<name>.log` | 每个数据集的完整 `go test` 输出 |
+
+清单缺文件的行会 `SKIP` 并继续，方便先只填一部分真实数据。
+
+建议多样性见 `datasets.example.tsv` 注释；跨数据集优先比较 `ratio` /
+`bits/sample` / 质量指标，少直接比绝对 `ns/op`。
+
 ## Go benchmark 命令参数
 
 | 参数 | 含义 |
