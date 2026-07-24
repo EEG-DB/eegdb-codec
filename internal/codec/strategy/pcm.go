@@ -12,7 +12,8 @@ import (
 	"github.com/eegdb/eegdb-codec/pkg/wire"
 )
 
-// pcmCandidate 是一次编码尝试的结果，供 Best 模式比大小。
+// pcmCandidate 是一次编码尝试的结果。
+// BlockCodecBest 会收集多个 candidate，并用 payload 长度选择最小结果。
 type pcmCandidate struct {
 	payload []byte
 	algo    wire.Algo
@@ -31,7 +32,14 @@ func pickSmallestCandidate(candidates []pcmCandidate) ([]byte, wire.Algo, error)
 	return best.payload, best.algo, nil
 }
 
-// EncodeInt16 在启用的 int16 PCM 候选中选最短 payload。
+// EncodeInt16 在启用的 int16 PCM 候选中选择 payload 最短的一种。
+//
+// 调用链：
+// - BlockCodecLZ4/Zstd: Delta+BitPack 分段编码，再包一层块压缩
+// - BlockCodecBest: 额外尝试 Predictive Rice、FLAC、WavPack
+// - BlockCodecFLAC/WavPack: 直接走对应格式编码
+//
+// 返回的 wire.Algo 是最终解码路由号，调用方必须和 payload 一起保存。
 func EncodeInt16(samples []int16, blockCodec block.BlockCodec, sampleRate float64) ([]byte, wire.Algo, error) {
 	var candidates []pcmCandidate
 
@@ -68,7 +76,8 @@ func EncodeInt16(samples []int16, blockCodec block.BlockCodec, sampleRate float6
 	return pickSmallestCandidate(candidates)
 }
 
-// EncodeInt32 在启用的 int32（INT24）PCM 候选中选最短 payload。
+// EncodeInt32 在启用的 int32 候选中选择 payload 最短的一种。
+// EEGDB 的 INT24 在线协议和 SSTable 中用 int32 承载，编码策略与 int16 类似。
 func EncodeInt32(samples []int32, blockCodec block.BlockCodec, sampleRate float64) ([]byte, wire.Algo, error) {
 	var candidates []pcmCandidate
 

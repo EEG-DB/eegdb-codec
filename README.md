@@ -4,15 +4,19 @@ EEGDB 的原生压缩与只读解压编解码库。
 
 本仓库包含：
 
-- Go 编解码实现：`pkg/codec`（门面）+ `internal/codec/*`（算法）
+- Go 编解码门面：`pkg/codec`
+- 具体算法实现：`internal/codec/*`
 - 稳定线协议常量与事件类型：`pkg/wire`
 - C ABI 只读解码库：`cmd/eegdb-codec`
-- Python ctypes 封装与 wheel：`python/eegdb_codec`
+- Python ctypes 封装 wheel：`python/eegdb_codec`
 
-Python 客户端只使用原生**读**编解码。数据库写入仍通过 TCP 向 EEGDB 上传 EDF/CDT。
+代码阅读入口：
 
-架构与模块职责见 [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md)。  
-`signal` / `format` / `block` / `segment` 四层详解见 [docs/LAYERS.md](docs/LAYERS.md)。
+- [代码调用链导读](docs/CODE_CALL_CHAIN.zh-CN.md)
+- [架构说明](docs/ARCHITECTURE.md)
+- [分层说明](docs/LAYERS.md)
+
+Python 客户端只使用原生只读解码能力。数据库写入仍通过 TCP 上传到 EEGDB 主服务。
 
 ## Build
 

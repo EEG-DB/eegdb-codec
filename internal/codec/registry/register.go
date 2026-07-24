@@ -4,8 +4,8 @@ import (
 	"github.com/eegdb/eegdb-codec/internal/codec/block"
 	"github.com/eegdb/eegdb-codec/internal/codec/format/flac"
 	"github.com/eegdb/eegdb-codec/internal/codec/format/wavpack"
-	sigevents "github.com/eegdb/eegdb-codec/internal/codec/signal/events"
 	"github.com/eegdb/eegdb-codec/internal/codec/signal/deltabp"
+	sigevents "github.com/eegdb/eegdb-codec/internal/codec/signal/events"
 	"github.com/eegdb/eegdb-codec/internal/codec/signal/framebp"
 	"github.com/eegdb/eegdb-codec/internal/codec/signal/gorilla"
 	"github.com/eegdb/eegdb-codec/internal/codec/signal/rice"
@@ -16,6 +16,9 @@ import (
 // init 填充解码路由表：algo → 具体 Decode 函数。
 // 新增算法时在此 register*，并同步 pkg/wire 与 CABISupported。
 func init() {
+	// 解码入口的调用链是：
+	// pkg/codec.Decode* -> registry.Decode* -> 这里注册的具体 decoder。
+	// 新增算法时，需要把 wire.Algo 和实现函数登记在对应类型的 map 里。
 	int16Decoders = make(map[wire.Algo]Int16RangeDecoder)
 	int32Decoders = make(map[wire.Algo]Int32RangeDecoder)
 	float32Decoders = make(map[wire.Algo]Float32Decoder)
