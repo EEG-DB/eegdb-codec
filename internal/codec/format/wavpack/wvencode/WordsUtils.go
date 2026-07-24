@@ -156,7 +156,6 @@ func count_bits(av uint) int {
 			}
 		}
 	}
-	return 0 // not reached, but keeps compiler happy
 }
 
 func init_words(wps *WavpackStream) {
@@ -658,7 +657,6 @@ func send_word(wps *WavpackStream, value int, channel int) int {
 	} else {
 		return (int)(mid)
 	}
-	return 0 // cannot get here, but keeps compiler happy
 }
 
 // This function is an optimized version of send_word() that only handles
@@ -1036,7 +1034,6 @@ func mylog2(avalue int) int {
 
 		return (dbits << 8) + log2_table[(avalue>>uint(dbits-9))&0xff]
 	}
-	return 0 // cannot actually reach this line, but keeps the compiler happy :)
 }
 
 // This function returns the log2 for the specified 32-bit signed value.
@@ -1048,7 +1045,6 @@ func log2s(value int) int {
 	} else {
 		return mylog2(value)
 	}
-	return 0 // cannot actually reach this line, but keeps the compiler happy :)
 }
 
 // This function returns the original integer represented by the supplied
@@ -1070,8 +1066,6 @@ func exp2s(log int) int {
 	} else {
 		return int((value << uint(log-9)))
 	}
-
-	return 0 // again, cannot actually reach this line, but keeps the compiler happy :)
 }
 
 // These two functions convert internal weights (which are normally +/-1024)

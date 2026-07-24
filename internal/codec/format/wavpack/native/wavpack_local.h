@@ -625,6 +625,8 @@ uint32_t bs_close_read (Bitstream *bs);
 
 #ifdef HAVE___BUILTIN_CLZ
 #define count_bits(av) ((av) ? 32 - __builtin_clz (av) : 0)
+#elif defined (__GNUC__) || defined (__clang__)
+#define count_bits(av) ((av) ? 32 - __builtin_clz (av) : 0)
 #elif defined (__WATCOMC__) && defined(__386__)
 extern __inline int _bsr_watcom(uint32_t);
 #pragma aux _bsr_watcom = \
@@ -633,10 +635,8 @@ extern __inline int _bsr_watcom(uint32_t);
   value [eax] \
   modify exact [eax] nomemory;
 #define count_bits(av) ((av) ? _bsr_watcom((av)) + 1 : 0)
-#elif defined (_WIN64)
- #ifdef _MSC_VER
- #include <intrin.h>
- #endif
+#elif defined (_WIN64) && defined (_MSC_VER)
+#include <intrin.h>
 static __inline int count_bits (uint32_t av) { unsigned long res; return _BitScanReverse (&res, av) ? (int)(res + 1) : 0; }
 #else
 #define count_bits(av) ( \
