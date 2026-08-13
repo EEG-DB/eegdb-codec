@@ -19,8 +19,9 @@ const (
 	graphZstdChannelSize  = 8
 	graphZstdSegmentSize  = 12
 	graphZstdDictionaryID = 0x475a5242
-	graphZstdSegmentScale = 4
 )
+
+var graphZstdSegmentScales = [...]int{2, 4, 8}
 
 type graphZstdSegment struct {
 	count  uint32
@@ -74,29 +75,45 @@ func encodeGraphZstd(channels [][]int32, channelIDs []uint16, sampleBits uint8, 
 	for ch := range noParents {
 		noParents[ch] = grrbNoParent
 	}
-	graphBundle, err := encodeGraphZstdBundle(channels, channelIDs, sampleBits, sampleRate, graphParents, graphCoefficients)
-	if err != nil {
-		return nil, err
+	baseSegmentSamples := segment.SamplesForRate(sampleRate)
+	if baseSegmentSamples < 1 {
+		baseSegmentSamples = 1
 	}
-	temporalBundle, err := encodeGraphZstdBundle(channels, channelIDs, sampleBits, sampleRate, noParents, noCoefficients)
-	if err != nil {
-		return nil, err
+	var best []byte
+	previousSegmentSamples := 0
+	for _, scale := range graphZstdSegmentScales {
+		segmentSamples := baseSegmentSamples * scale
+		if segmentSamples < 2 {
+			segmentSamples = 2
+		}
+		if segmentSamples > n {
+			segmentSamples = n
+		}
+		if segmentSamples == previousSegmentSamples {
+			continue
+		}
+		previousSegmentSamples = segmentSamples
+		for _, predictor := range []struct {
+			parents      []int16
+			coefficients []int32
+		}{
+			{graphParents, graphCoefficients},
+			{noParents, noCoefficients},
+		} {
+			bundle, err := encodeGraphZstdBundle(channels, channelIDs, sampleBits, sampleRate, segmentSamples, predictor.parents, predictor.coefficients)
+			if err != nil {
+				return nil, err
+			}
+			if best == nil || len(bundle) < len(best) {
+				best = bundle
+			}
+		}
 	}
-	if len(temporalBundle) < len(graphBundle) {
-		return temporalBundle, nil
-	}
-	return graphBundle, nil
+	return best, nil
 }
 
-func encodeGraphZstdBundle(channels [][]int32, channelIDs []uint16, sampleBits uint8, sampleRate float64, parents []int16, coefficients []int32) ([]byte, error) {
+func encodeGraphZstdBundle(channels [][]int32, channelIDs []uint16, sampleBits uint8, sampleRate float64, segmentSamples int, parents []int16, coefficients []int32) ([]byte, error) {
 	n, nCh := len(channels[0]), len(channels)
-	segmentSamples := segment.SamplesForRate(sampleRate) * graphZstdSegmentScale
-	if segmentSamples < 2 {
-		segmentSamples = 2
-	}
-	if segmentSamples > n {
-		segmentSamples = n
-	}
 	segmentCount := (n + segmentSamples - 1) / segmentSamples
 	headerSize := graphZstdFixedHeader + nCh*graphZstdChannelSize + segmentCount*graphZstdSegmentSize + 4
 	out := make([]byte, headerSize)
@@ -312,33 +329,89 @@ func ParseGraphZstd(data []byte) (GraphZstdHeader, error) {
 }
 
 func DecodeGraphZstdInt16Channel(bundle []byte, channelIndex, start, end int) ([]int16, error) {
-	values, err := decodeGraphZstdChannel(bundle, channelIndex, start, end, 16)
+	channels, err := decodeGraphZstdChannels(bundle, []int{channelIndex}, start, end, 16)
 	if err != nil {
 		return nil, err
 	}
-	out := make([]int16, len(values))
-	for i, v := range values {
+	out := make([]int16, len(channels[0]))
+	for i, v := range channels[0] {
 		out[i] = int16(v)
 	}
 	return out, nil
 }
 
-func DecodeGraphZstdInt24Channel(bundle []byte, channelIndex, start, end int) ([]int32, error) {
-	return decodeGraphZstdChannel(bundle, channelIndex, start, end, 24)
-}
-
-func decodeGraphZstdChannel(bundle []byte, channelIndex, start, end int, sampleBits uint8) ([]int32, error) {
+// DecodeGraphZstdInt16AllChannels decodes a sample range for every channel
+// while decompressing each intersecting Zstd segment only once.
+func DecodeGraphZstdInt16AllChannels(bundle []byte, start, end int) ([][]int16, error) {
 	h, err := ParseGraphZstd(bundle)
 	if err != nil {
 		return nil, err
 	}
-	if h.BitsPerSample != sampleBits || channelIndex < 0 || channelIndex >= len(h.ChannelIDs) || start < 0 || end < start || end > int(h.NumSamples) {
+	indices := make([]int, len(h.ChannelIDs))
+	for ch := range indices {
+		indices[ch] = ch
+	}
+	values, err := decodeGraphZstdChannelsWithHeader(bundle, h, indices, start, end, 16)
+	if err != nil {
+		return nil, err
+	}
+	out := make([][]int16, len(values))
+	for ch := range values {
+		out[ch] = make([]int16, len(values[ch]))
+		for i, v := range values[ch] {
+			out[ch][i] = int16(v)
+		}
+	}
+	return out, nil
+}
+
+func DecodeGraphZstdInt24Channel(bundle []byte, channelIndex, start, end int) ([]int32, error) {
+	channels, err := decodeGraphZstdChannels(bundle, []int{channelIndex}, start, end, 24)
+	if err != nil {
+		return nil, err
+	}
+	return channels[0], nil
+}
+
+// DecodeGraphZstdInt24AllChannels decodes a sample range for every channel
+// while decompressing each intersecting Zstd segment only once.
+func DecodeGraphZstdInt24AllChannels(bundle []byte, start, end int) ([][]int32, error) {
+	h, err := ParseGraphZstd(bundle)
+	if err != nil {
+		return nil, err
+	}
+	indices := make([]int, len(h.ChannelIDs))
+	for ch := range indices {
+		indices[ch] = ch
+	}
+	return decodeGraphZstdChannelsWithHeader(bundle, h, indices, start, end, 24)
+}
+
+func decodeGraphZstdChannels(bundle []byte, channelIndices []int, start, end int, sampleBits uint8) ([][]int32, error) {
+	h, err := ParseGraphZstd(bundle)
+	if err != nil {
+		return nil, err
+	}
+	return decodeGraphZstdChannelsWithHeader(bundle, h, channelIndices, start, end, sampleBits)
+}
+
+func decodeGraphZstdChannelsWithHeader(bundle []byte, h GraphZstdHeader, channelIndices []int, start, end int, sampleBits uint8) ([][]int32, error) {
+	if h.BitsPerSample != sampleBits || len(channelIndices) == 0 || start < 0 || end < start || end > int(h.NumSamples) {
 		return nil, fmt.Errorf("gzrb: invalid decode request")
 	}
-	out := make([]int32, 0, end-start)
+	for _, channelIndex := range channelIndices {
+		if channelIndex < 0 || channelIndex >= len(h.ChannelIDs) {
+			return nil, fmt.Errorf("gzrb: invalid decode request")
+		}
+	}
+	out := make([][]int32, len(channelIndices))
+	for ch := range out {
+		out[ch] = make([]int32, 0, end-start)
+	}
 	position := 0
 	var dictionary []byte
 	var dictDecoder *zstd.Decoder
+	var err error
 	defer func() {
 		if dictDecoder != nil {
 			dictDecoder.Close()
@@ -366,28 +439,32 @@ func decodeGraphZstdChannel(bundle []byte, channelIndex, start, end int, sampleB
 			if err != nil {
 				return nil, fmt.Errorf("gzrb: zstd: %w", err)
 			}
-			values, err := decodeGraphZstdSegment(raw, h, int(s.count), channelIndex)
+			values, err := decodeGraphZstdSegment(raw, h, int(s.count), channelIndices)
 			if err != nil {
 				return nil, err
 			}
-			lo, hi := 0, len(values)
+			lo, hi := 0, int(s.count)
 			if start > position {
 				lo = start - position
 			}
 			if end < segEnd {
 				hi = end - position
 			}
-			out = append(out, values[lo:hi]...)
+			for ch := range out {
+				out[ch] = append(out[ch], values[ch][lo:hi]...)
+			}
 		}
 		position = segEnd
 	}
-	if len(out) != end-start {
-		return nil, fmt.Errorf("gzrb: decoded range mismatch")
+	for ch := range out {
+		if len(out[ch]) != end-start {
+			return nil, fmt.Errorf("gzrb: decoded range mismatch")
+		}
 	}
 	return out, nil
 }
 
-func decodeGraphZstdSegment(raw []byte, h GraphZstdHeader, count, target int) ([]int32, error) {
+func decodeGraphZstdSegment(raw []byte, h GraphZstdHeader, count int, targets []int) ([][]int32, error) {
 	nCh := len(h.ChannelIDs)
 	bytesPerSample := int(h.BitsPerSample+7) / 8
 	if count <= 0 || len(raw) != count*nCh*bytesPerSample {
@@ -423,7 +500,10 @@ func decodeGraphZstdSegment(raw []byte, h GraphZstdHeader, count, target int) ([
 		}
 	}
 	current := make([]uint32, nCh)
-	out := make([]int32, count)
+	out := make([][]int32, len(targets))
+	for ch := range out {
+		out[ch] = make([]int32, count)
+	}
 	for i := 0; i < count; i++ {
 		for ch := 0; ch < nCh; ch++ {
 			value := spatial[ch][i]
@@ -439,7 +519,9 @@ func decodeGraphZstdSegment(raw []byte, h GraphZstdHeader, count, target int) ([
 			}
 			current[ch] = value
 		}
-		out[i] = signSample(current[target], h.BitsPerSample)
+		for ch, target := range targets {
+			out[ch][i] = signSample(current[target], h.BitsPerSample)
+		}
 	}
 	return out, nil
 }
