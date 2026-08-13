@@ -4,9 +4,21 @@ import (
 	"math"
 	"testing"
 
+	"github.com/klauspost/compress/zstd"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
+
+func newGraphZstdTestEncoder(t *testing.T) *zstd.Encoder {
+	t.Helper()
+	encoder, err := zstd.NewWriter(nil,
+		zstd.WithEncoderLevel(zstd.SpeedBetterCompression),
+		zstd.WithEncoderConcurrency(1),
+		zstd.WithLowerEncoderMem(true))
+	require.NoError(t, err)
+	t.Cleanup(func() { encoder.Close() })
+	return encoder
+}
 
 func TestGraphZstdInt16RoundTripAndRange(t *testing.T) {
 	const n = 1537
@@ -56,13 +68,14 @@ func TestGraphZstdAdaptiveSegmentsNeverExceedFixedFourSecondBundle(t *testing.T)
 		}
 	}
 	parents, coefficients := chooseGraphZstdParents(channels, 16)
+	encoder := newGraphZstdTestEncoder(t)
 	noParents, noCoefficients := make([]int16, len(channels)), make([]int32, len(channels))
 	for ch := range noParents {
 		noParents[ch] = grrbNoParent
 	}
-	fixedGraph, err := encodeGraphZstdBundle(channels, ids, 16, sampleRate, 4*sampleRate, parents, coefficients)
+	fixedGraph, err := encodeGraphZstdBundle(channels, ids, 16, sampleRate, 4*sampleRate, parents, coefficients, encoder)
 	require.NoError(t, err)
-	fixedTemporal, err := encodeGraphZstdBundle(channels, ids, 16, sampleRate, 4*sampleRate, noParents, noCoefficients)
+	fixedTemporal, err := encodeGraphZstdBundle(channels, ids, 16, sampleRate, 4*sampleRate, noParents, noCoefficients, encoder)
 	require.NoError(t, err)
 	legacy, err := DecodeGraphZstdInt16Channel(fixedTemporal, 3, 137, 901)
 	require.NoError(t, err)
@@ -104,7 +117,7 @@ func TestGraphZstdV2SelectsPerSegmentModes(t *testing.T) {
 		}
 	}
 	parents, coefficients := chooseGraphZstdParents(channels, 16)
-	bundle, err := encodeAdaptiveGraphZstdBundle(channels, ids, 16, segmentSamples, segmentSamples, parents, coefficients)
+	bundle, err := encodeAdaptiveGraphZstdBundle(channels, ids, 16, segmentSamples, segmentSamples, parents, coefficients, newGraphZstdTestEncoder(t))
 	require.NoError(t, err)
 	h, err := ParseGraphZstd(bundle)
 	require.NoError(t, err)
@@ -128,6 +141,32 @@ func TestGraphZstdV2SelectsPerSegmentModes(t *testing.T) {
 	t.Logf("v2 modes=%v bytes=%d", h.Segments, len(bundle))
 }
 
+func TestGraphZstdEncoderReuseDoesNotLeakDictionary(t *testing.T) {
+	encoder := newGraphZstdTestEncoder(t)
+	ids := []uint16{1, 2}
+	for round := 0; round < 4; round++ {
+		channels := make([][]int32, 2)
+		for ch := range channels {
+			channels[ch] = make([]int32, 1024)
+			for i := range channels[ch] {
+				channels[ch][i] = int32((i*i*(round+1) + ch*17) & 0xffff)
+			}
+		}
+		parents, coefficients := chooseGraphZstdParents(channels, 16)
+		bundle, err := encodeAdaptiveGraphZstdBundle(channels, ids, 16, 256, 512, parents, coefficients, encoder)
+		require.NoError(t, err)
+		decoded, err := DecodeGraphZstdInt16AllChannels(bundle, 0, 1024)
+		require.NoError(t, err)
+		for ch := range channels {
+			expected := make([]int16, 1024)
+			for i, value := range channels[ch] {
+				expected[i] = int16(value)
+			}
+			assert.Equal(t, expected, decoded[ch])
+		}
+	}
+}
+
 func TestGraphZstdInt24RoundTripExtremes(t *testing.T) {
 	channels := [][]int32{
 		{-8388608, 8388607, -1, 0, 1, 7000000, -7000000},
@@ -145,7 +184,7 @@ func TestGraphZstdInt24RoundTripExtremes(t *testing.T) {
 		assert.Equal(t, channels[ch][1:len(channels[ch])-1], all[ch])
 	}
 	parents, coefficients := chooseGraphZstdParents(channels, 24)
-	v2Bundle, err := encodeAdaptiveGraphZstdBundle(channels, []uint16{1, 2, 3}, 24, 2, len(channels[0]), parents, coefficients)
+	v2Bundle, err := encodeAdaptiveGraphZstdBundle(channels, []uint16{1, 2, 3}, 24, 2, len(channels[0]), parents, coefficients, newGraphZstdTestEncoder(t))
 	require.NoError(t, err)
 	v2All, err := DecodeGraphZstdInt24AllChannels(v2Bundle, 0, len(channels[0]))
 	require.NoError(t, err)

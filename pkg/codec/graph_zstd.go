@@ -86,6 +86,14 @@ func encodeGraphZstd(channels [][]int32, channelIDs []uint16, sampleBits uint8, 
 		baseSegmentSamples = 1
 	}
 	var best []byte
+	dictEncoder, err := zstd.NewWriter(nil,
+		zstd.WithEncoderLevel(zstd.SpeedBetterCompression),
+		zstd.WithEncoderConcurrency(1),
+		zstd.WithLowerEncoderMem(true))
+	if err != nil {
+		return nil, fmt.Errorf("gzrb: dictionary encoder: %w", err)
+	}
+	defer dictEncoder.Close()
 	previousSegmentSamples := 0
 	for _, scale := range graphZstdSegmentScales {
 		segmentSamples := baseSegmentSamples * scale
@@ -106,7 +114,7 @@ func encodeGraphZstd(channels [][]int32, channelIDs []uint16, sampleBits uint8, 
 			{graphParents, graphCoefficients},
 			{noParents, noCoefficients},
 		} {
-			bundle, err := encodeGraphZstdBundle(channels, channelIDs, sampleBits, sampleRate, segmentSamples, predictor.parents, predictor.coefficients)
+			bundle, err := encodeGraphZstdBundle(channels, channelIDs, sampleBits, sampleRate, segmentSamples, predictor.parents, predictor.coefficients, dictEncoder)
 			if err != nil {
 				return nil, err
 			}
@@ -114,7 +122,7 @@ func encodeGraphZstd(channels [][]int32, channelIDs []uint16, sampleBits uint8, 
 				best = bundle
 			}
 		}
-		bundle, err := encodeAdaptiveGraphZstdBundle(channels, channelIDs, sampleBits, sampleRate, segmentSamples, graphParents, graphCoefficients)
+		bundle, err := encodeAdaptiveGraphZstdBundle(channels, channelIDs, sampleBits, sampleRate, segmentSamples, graphParents, graphCoefficients, dictEncoder)
 		if err != nil {
 			return nil, err
 		}
@@ -125,7 +133,7 @@ func encodeGraphZstd(channels [][]int32, channelIDs []uint16, sampleBits uint8, 
 	return best, nil
 }
 
-func encodeGraphZstdBundle(channels [][]int32, channelIDs []uint16, sampleBits uint8, sampleRate float64, segmentSamples int, parents []int16, coefficients []int32) ([]byte, error) {
+func encodeGraphZstdBundle(channels [][]int32, channelIDs []uint16, sampleBits uint8, sampleRate float64, segmentSamples int, parents []int16, coefficients []int32, dictEncoder *zstd.Encoder) ([]byte, error) {
 	n, nCh := len(channels[0]), len(channels)
 	segmentCount := (n + segmentSamples - 1) / segmentSamples
 	headerSize := graphZstdFixedHeader + nCh*graphZstdChannelSize + segmentCount*graphZstdSegmentSizeV1 + 4
@@ -149,12 +157,6 @@ func encodeGraphZstdBundle(channels [][]int32, channelIDs []uint16, sampleBits u
 	}
 	segmentTable := graphZstdFixedHeader + nCh*graphZstdChannelSize
 	var dictionary []byte
-	var dictEncoder *zstd.Encoder
-	defer func() {
-		if dictEncoder != nil {
-			dictEncoder.Close()
-		}
-	}()
 	for segIndex, start := 0, 0; start < n; segIndex, start = segIndex+1, start+segmentSamples {
 		end := start + segmentSamples
 		if end > n {
@@ -166,13 +168,7 @@ func encodeGraphZstdBundle(channels [][]int32, channelIDs []uint16, sampleBits u
 			dictionary = append([]byte(nil), raw...)
 			compressed = block.CompressZstdRaw(raw)
 			if segmentCount > 1 {
-				var err error
-				dictEncoder, err = zstd.NewWriter(nil,
-					zstd.WithEncoderLevel(zstd.SpeedBetterCompression),
-					zstd.WithEncoderConcurrency(1),
-					zstd.WithLowerEncoderMem(true),
-					zstd.WithEncoderDictRaw(graphZstdDictionaryID, dictionary))
-				if err != nil {
+				if err := dictEncoder.ResetWithOptions(nil, zstd.WithEncoderDictRaw(graphZstdDictionaryID, dictionary)); err != nil {
 					return nil, fmt.Errorf("gzrb: dictionary encoder: %w", err)
 				}
 			}
@@ -193,7 +189,7 @@ func encodeGraphZstdBundle(channels [][]int32, channelIDs []uint16, sampleBits u
 	return out, nil
 }
 
-func encodeAdaptiveGraphZstdBundle(channels [][]int32, channelIDs []uint16, sampleBits uint8, sampleRate float64, segmentSamples int, parents []int16, coefficients []int32) ([]byte, error) {
+func encodeAdaptiveGraphZstdBundle(channels [][]int32, channelIDs []uint16, sampleBits uint8, sampleRate float64, segmentSamples int, parents []int16, coefficients []int32, dictEncoder *zstd.Encoder) ([]byte, error) {
 	n, nCh := len(channels[0]), len(channels)
 	segmentCount := (n + segmentSamples - 1) / segmentSamples
 	headerSize := graphZstdFixedHeader + nCh*graphZstdChannelSize + segmentCount*graphZstdSegmentSize + 4
@@ -218,12 +214,6 @@ func encodeAdaptiveGraphZstdBundle(channels [][]int32, channelIDs []uint16, samp
 
 	segmentTable := graphZstdFixedHeader + nCh*graphZstdChannelSize
 	var dictionary []byte
-	var dictEncoder *zstd.Encoder
-	defer func() {
-		if dictEncoder != nil {
-			dictEncoder.Close()
-		}
-	}()
 	hasSpatial := false
 	for _, parent := range parents {
 		if parent != grrbNoParent {
@@ -245,7 +235,7 @@ func encodeAdaptiveGraphZstdBundle(channels [][]int32, channelIDs []uint16, samp
 			for order := uint8(0); order <= 2; order++ {
 				raw := encodeGraphZstdSegment(channels, parents, coefficients, sampleBits, start, end, spatial == 1, order)
 				var compressed []byte
-				if dictEncoder == nil {
+				if dictionary == nil {
 					compressed = block.CompressZstdRaw(raw)
 				} else {
 					compressed = dictEncoder.EncodeAll(raw, nil)
@@ -262,13 +252,7 @@ func encodeAdaptiveGraphZstdBundle(channels [][]int32, channelIDs []uint16, samp
 		if dictionary == nil {
 			dictionary = bestRaw
 			if segmentCount > 1 {
-				var err error
-				dictEncoder, err = zstd.NewWriter(nil,
-					zstd.WithEncoderLevel(zstd.SpeedBetterCompression),
-					zstd.WithEncoderConcurrency(1),
-					zstd.WithLowerEncoderMem(true),
-					zstd.WithEncoderDictRaw(graphZstdDictionaryID, dictionary))
-				if err != nil {
+				if err := dictEncoder.ResetWithOptions(nil, zstd.WithEncoderDictRaw(graphZstdDictionaryID, dictionary)); err != nil {
 					return nil, fmt.Errorf("gzrb: dictionary encoder: %w", err)
 				}
 			}
