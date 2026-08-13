@@ -77,6 +77,8 @@ func benchmarkAdditionalEEGCodecs(b *testing.B, channels [][]int16, ids []uint16
 
 	benchmarkBundleCodec(b, "multi-channel-rice", channels, ids, rate, window,
 		codec.EncodeMCRiceInt16, codec.DecodeMCRiceInt16Channel)
+	benchmarkBundleCodec(b, "graph-zstd", channels, ids, rate, window,
+		codec.EncodeGraphZstdInt16, codec.DecodeGraphZstdInt16Channel)
 
 	// FLAC supports at most eight channels per stream. Use the first group and
 	// account only for those channels in its size and throughput metrics.

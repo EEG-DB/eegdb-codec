@@ -20,6 +20,7 @@
 | INT16 策略 | `best` | 实际运行候选编码器并选择最小 payload |
 | INT16 多通道无损 | `multi-channel-rice` | 以通道 0 为公共参考的通道残差 Rice |
 | INT16 多通道无损 | `graph-rice` | 自适应父通道和 Q12 线性系数残差 Rice |
+| INT16 多通道无损 | `graph-zstd` | 分段空间图预测与二阶时间残差，按样本交错后 Zstd |
 | INT16 多通道无损 | `multi-channel-flac` | 多通道 FLAC，单 bundle 最多 8 通道 |
 | INT16 有损 | `dwt-lossy` | Haar DWT 阈值压缩，使用默认参数 |
 | INT16 有损 | `dct-lossy` | DCT 稀疏系数压缩，使用默认参数 |

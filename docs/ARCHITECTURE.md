@@ -185,6 +185,7 @@ make codec-wheel   →  把 so + Python 打成 wheel
 | `0x15`/`0x16` | DWT/DCT Lossy | 变换有损 |
 | `0x17`–`0x19` | Rice 系列 | 预测 / 多通道 / 图 |
 | `0x1A` | UVQuantize | 浮点 µV → 整数 PCM |
+| `0x1B` | GraphZstd | 多通道空间/时间残差 + 分段共享字典 Zstd |
 
 ## 代码生成
 

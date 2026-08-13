@@ -19,12 +19,15 @@ func TestAlgoValues(t *testing.T) {
 	if wire.AlgoUVQuantize != 0x1A {
 		t.Fatalf("uv quantize: got %#x", wire.AlgoUVQuantize)
 	}
+	if wire.AlgoGraphZstd != 0x1B {
+		t.Fatalf("graph zstd: got %#x", wire.AlgoGraphZstd)
+	}
 }
 
 func TestManifestMatchesLegacyPythonNames(t *testing.T) {
 	want := map[string]uint8{
-		"DT_INT16": 0x01,
-		"ALGO_NONE": 0x00,
+		"DT_INT16":             0x01,
+		"ALGO_NONE":            0x00,
 		"ALGO_PREDICTIVE_RICE": 0x17,
 	}
 	for _, c := range wire.DataTypeConstants() {
