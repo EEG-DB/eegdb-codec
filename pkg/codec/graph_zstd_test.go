@@ -64,6 +64,13 @@ func TestGraphZstdAdaptiveSegmentsNeverExceedFixedFourSecondBundle(t *testing.T)
 	require.NoError(t, err)
 	fixedTemporal, err := encodeGraphZstdBundle(channels, ids, 16, sampleRate, 4*sampleRate, noParents, noCoefficients)
 	require.NoError(t, err)
+	legacy, err := DecodeGraphZstdInt16Channel(fixedTemporal, 3, 137, 901)
+	require.NoError(t, err)
+	expectedLegacy := make([]int16, 901-137)
+	for i, value := range channels[3][137:901] {
+		expectedLegacy[i] = int16(value)
+	}
+	assert.Equal(t, expectedLegacy, legacy)
 	adaptive, err := encodeGraphZstd(channels, ids, 16, sampleRate)
 	require.NoError(t, err)
 	assert.LessOrEqual(t, len(adaptive), min(len(fixedGraph), len(fixedTemporal)))
@@ -72,6 +79,53 @@ func TestGraphZstdAdaptiveSegmentsNeverExceedFixedFourSecondBundle(t *testing.T)
 	require.NoError(t, err)
 	assert.Contains(t, []uint32{2 * sampleRate, 4 * sampleRate, 8 * sampleRate}, h.SegmentSamples)
 	t.Logf("fixed=%d adaptive=%d segment_samples=%d", min(len(fixedGraph), len(fixedTemporal)), len(adaptive), h.SegmentSamples)
+}
+
+func TestGraphZstdV2SelectsPerSegmentModes(t *testing.T) {
+	const segmentSamples = 256
+	channels := make([][]int32, 6)
+	ids := make([]uint16, len(channels))
+	states := make([]uint32, len(channels))
+	common := make([]int32, segmentSamples)
+	commonState := uint32(97)
+	for i := range common {
+		commonState = commonState*1664525 + 1013904223
+		common[i] = int32(int16(commonState >> 16))
+	}
+	for ch := range channels {
+		ids[ch] = uint16(ch + 1)
+		states[ch] = uint32(ch + 11)
+		channels[ch] = make([]int32, 3*segmentSamples)
+		for i := 0; i < segmentSamples; i++ {
+			channels[ch][i] = int32(i*i/16 + ch*3)
+			states[ch] = states[ch]*1664525 + 1013904223
+			channels[ch][segmentSamples+i] = int32(int16(states[ch] >> 16))
+			channels[ch][2*segmentSamples+i] = common[i] + int32(ch)
+		}
+	}
+	parents, coefficients := chooseGraphZstdParents(channels, 16)
+	bundle, err := encodeAdaptiveGraphZstdBundle(channels, ids, 16, segmentSamples, segmentSamples, parents, coefficients)
+	require.NoError(t, err)
+	h, err := ParseGraphZstd(bundle)
+	require.NoError(t, err)
+	require.Equal(t, uint8(graphZstdVersion), h.Version)
+	require.Len(t, h.Segments, 3)
+	modes := make(map[uint8]struct{})
+	for _, segment := range h.Segments {
+		modes[segment.mode] = struct{}{}
+	}
+	assert.Greater(t, len(modes), 1)
+
+	decoded, err := DecodeGraphZstdInt16AllChannels(bundle, 173, 701)
+	require.NoError(t, err)
+	for ch := range channels {
+		expected := make([]int16, 701-173)
+		for i, value := range channels[ch][173:701] {
+			expected[i] = int16(value)
+		}
+		assert.Equal(t, expected, decoded[ch])
+	}
+	t.Logf("v2 modes=%v bytes=%d", h.Segments, len(bundle))
 }
 
 func TestGraphZstdInt24RoundTripExtremes(t *testing.T) {
@@ -90,6 +144,12 @@ func TestGraphZstdInt24RoundTripExtremes(t *testing.T) {
 		assert.Equal(t, channels[ch], got)
 		assert.Equal(t, channels[ch][1:len(channels[ch])-1], all[ch])
 	}
+	parents, coefficients := chooseGraphZstdParents(channels, 24)
+	v2Bundle, err := encodeAdaptiveGraphZstdBundle(channels, []uint16{1, 2, 3}, 24, 2, len(channels[0]), parents, coefficients)
+	require.NoError(t, err)
+	v2All, err := DecodeGraphZstdInt24AllChannels(v2Bundle, 0, len(channels[0]))
+	require.NoError(t, err)
+	assert.Equal(t, channels, v2All)
 }
 
 func TestGraphZstdRejectsCorruption(t *testing.T) {

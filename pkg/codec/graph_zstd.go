@@ -13,12 +13,16 @@ import (
 )
 
 const (
-	graphZstdMagic        = "GZRB"
-	graphZstdVersion      = 1
-	graphZstdFixedHeader  = 24
-	graphZstdChannelSize  = 8
-	graphZstdSegmentSize  = 12
-	graphZstdDictionaryID = 0x475a5242
+	graphZstdMagic         = "GZRB"
+	graphZstdVersionV1     = 1
+	graphZstdVersion       = 2
+	graphZstdFixedHeader   = 24
+	graphZstdChannelSize   = 8
+	graphZstdSegmentSizeV1 = 12
+	graphZstdSegmentSize   = 16
+	graphZstdDictionaryID  = 0x475a5242
+	graphZstdModeOrderMask = 0x03
+	graphZstdModeSpatial   = 0x04
 )
 
 var graphZstdSegmentScales = [...]int{2, 4, 8}
@@ -27,10 +31,12 @@ type graphZstdSegment struct {
 	count  uint32
 	offset uint32
 	size   uint32
+	mode   uint8
 }
 
 // GraphZstdHeader describes a segmented graph-residual Zstd bundle.
 type GraphZstdHeader struct {
+	Version         uint8
 	BitsPerSample   uint8
 	ChannelIDs      []uint16
 	Parents         []int16
@@ -108,6 +114,13 @@ func encodeGraphZstd(channels [][]int32, channelIDs []uint16, sampleBits uint8, 
 				best = bundle
 			}
 		}
+		bundle, err := encodeAdaptiveGraphZstdBundle(channels, channelIDs, sampleBits, sampleRate, segmentSamples, graphParents, graphCoefficients)
+		if err != nil {
+			return nil, err
+		}
+		if len(bundle) < len(best) {
+			best = bundle
+		}
 	}
 	return best, nil
 }
@@ -115,10 +128,10 @@ func encodeGraphZstd(channels [][]int32, channelIDs []uint16, sampleBits uint8, 
 func encodeGraphZstdBundle(channels [][]int32, channelIDs []uint16, sampleBits uint8, sampleRate float64, segmentSamples int, parents []int16, coefficients []int32) ([]byte, error) {
 	n, nCh := len(channels[0]), len(channels)
 	segmentCount := (n + segmentSamples - 1) / segmentSamples
-	headerSize := graphZstdFixedHeader + nCh*graphZstdChannelSize + segmentCount*graphZstdSegmentSize + 4
+	headerSize := graphZstdFixedHeader + nCh*graphZstdChannelSize + segmentCount*graphZstdSegmentSizeV1 + 4
 	out := make([]byte, headerSize)
 	copy(out[:4], graphZstdMagic)
-	out[4], out[5] = graphZstdVersion, sampleBits
+	out[4], out[5] = graphZstdVersionV1, sampleBits
 	binary.LittleEndian.PutUint16(out[6:8], uint16(nCh))
 	rate := uint32(math.Round(sampleRate))
 	if rate == 0 {
@@ -147,7 +160,7 @@ func encodeGraphZstdBundle(channels [][]int32, channelIDs []uint16, sampleBits u
 		if end > n {
 			end = n
 		}
-		raw := encodeGraphZstdSegment(channels, parents, coefficients, sampleBits, start, end)
+		raw := encodeGraphZstdSegment(channels, parents, coefficients, sampleBits, start, end, true, 2)
 		var compressed []byte
 		if dictionary == nil {
 			dictionary = append([]byte(nil), raw...)
@@ -166,11 +179,106 @@ func encodeGraphZstdBundle(channels [][]int32, channelIDs []uint16, sampleBits u
 		} else {
 			compressed = dictEncoder.EncodeAll(raw, nil)
 		}
-		entry := segmentTable + segIndex*graphZstdSegmentSize
+		entry := segmentTable + segIndex*graphZstdSegmentSizeV1
 		binary.LittleEndian.PutUint32(out[entry:entry+4], uint32(end-start))
 		binary.LittleEndian.PutUint32(out[entry+4:entry+8], uint32(len(out)))
 		binary.LittleEndian.PutUint32(out[entry+8:entry+12], uint32(len(compressed)))
 		out = append(out, compressed...)
+	}
+	headerCRCOff := headerSize - 4
+	binary.LittleEndian.PutUint32(out[headerCRCOff:headerSize], crc32.ChecksumIEEE(out[:headerCRCOff]))
+	var bundleCRC [4]byte
+	binary.LittleEndian.PutUint32(bundleCRC[:], crc32.ChecksumIEEE(out))
+	out = append(out, bundleCRC[:]...)
+	return out, nil
+}
+
+func encodeAdaptiveGraphZstdBundle(channels [][]int32, channelIDs []uint16, sampleBits uint8, sampleRate float64, segmentSamples int, parents []int16, coefficients []int32) ([]byte, error) {
+	n, nCh := len(channels[0]), len(channels)
+	segmentCount := (n + segmentSamples - 1) / segmentSamples
+	headerSize := graphZstdFixedHeader + nCh*graphZstdChannelSize + segmentCount*graphZstdSegmentSize + 4
+	out := make([]byte, headerSize)
+	copy(out[:4], graphZstdMagic)
+	out[4], out[5] = graphZstdVersion, sampleBits
+	binary.LittleEndian.PutUint16(out[6:8], uint16(nCh))
+	rate := uint32(math.Round(sampleRate))
+	if rate == 0 {
+		rate = 256
+	}
+	binary.LittleEndian.PutUint32(out[8:12], rate)
+	binary.LittleEndian.PutUint32(out[12:16], uint32(n))
+	binary.LittleEndian.PutUint32(out[16:20], uint32(segmentSamples))
+	binary.LittleEndian.PutUint32(out[20:24], uint32(segmentCount))
+	for ch := 0; ch < nCh; ch++ {
+		off := graphZstdFixedHeader + ch*graphZstdChannelSize
+		binary.LittleEndian.PutUint16(out[off:off+2], channelIDs[ch])
+		binary.LittleEndian.PutUint16(out[off+2:off+4], uint16(parents[ch]))
+		binary.LittleEndian.PutUint32(out[off+4:off+8], uint32(coefficients[ch]))
+	}
+
+	segmentTable := graphZstdFixedHeader + nCh*graphZstdChannelSize
+	var dictionary []byte
+	var dictEncoder *zstd.Encoder
+	defer func() {
+		if dictEncoder != nil {
+			dictEncoder.Close()
+		}
+	}()
+	hasSpatial := false
+	for _, parent := range parents {
+		if parent != grrbNoParent {
+			hasSpatial = true
+			break
+		}
+	}
+	for segIndex, start := 0, 0; start < n; segIndex, start = segIndex+1, start+segmentSamples {
+		end := start + segmentSamples
+		if end > n {
+			end = n
+		}
+		var bestRaw, bestCompressed []byte
+		var bestMode uint8
+		for spatial := 0; spatial <= 1; spatial++ {
+			if spatial == 1 && !hasSpatial {
+				continue
+			}
+			for order := uint8(0); order <= 2; order++ {
+				raw := encodeGraphZstdSegment(channels, parents, coefficients, sampleBits, start, end, spatial == 1, order)
+				var compressed []byte
+				if dictEncoder == nil {
+					compressed = block.CompressZstdRaw(raw)
+				} else {
+					compressed = dictEncoder.EncodeAll(raw, nil)
+				}
+				if bestCompressed == nil || len(compressed) < len(bestCompressed) {
+					bestRaw, bestCompressed = raw, compressed
+					bestMode = order
+					if spatial == 1 {
+						bestMode |= graphZstdModeSpatial
+					}
+				}
+			}
+		}
+		if dictionary == nil {
+			dictionary = bestRaw
+			if segmentCount > 1 {
+				var err error
+				dictEncoder, err = zstd.NewWriter(nil,
+					zstd.WithEncoderLevel(zstd.SpeedBetterCompression),
+					zstd.WithEncoderConcurrency(1),
+					zstd.WithLowerEncoderMem(true),
+					zstd.WithEncoderDictRaw(graphZstdDictionaryID, dictionary))
+				if err != nil {
+					return nil, fmt.Errorf("gzrb: dictionary encoder: %w", err)
+				}
+			}
+		}
+		entry := segmentTable + segIndex*graphZstdSegmentSize
+		binary.LittleEndian.PutUint32(out[entry:entry+4], uint32(end-start))
+		binary.LittleEndian.PutUint32(out[entry+4:entry+8], uint32(len(out)))
+		binary.LittleEndian.PutUint32(out[entry+8:entry+12], uint32(len(bestCompressed)))
+		out[entry+12] = bestMode
+		out = append(out, bestCompressed...)
 	}
 	headerCRCOff := headerSize - 4
 	binary.LittleEndian.PutUint32(out[headerCRCOff:headerSize], crc32.ChecksumIEEE(out[:headerCRCOff]))
@@ -237,7 +345,7 @@ func graphTemporalScore(src, parent []int32, coeff int32, sampleBits uint8) uint
 	return score
 }
 
-func encodeGraphZstdSegment(channels [][]int32, parents []int16, coefficients []int32, sampleBits uint8, start, end int) []byte {
+func encodeGraphZstdSegment(channels [][]int32, parents []int16, coefficients []int32, sampleBits uint8, start, end int, spatialPredict bool, order uint8) []byte {
 	nCh := len(channels)
 	bytesPerSample := int(sampleBits+7) / 8
 	out := make([]byte, 0, (end-start)*nCh*bytesPerSample)
@@ -246,7 +354,7 @@ func encodeGraphZstdSegment(channels [][]int32, parents []int16, coefficients []
 		for i := start; i < end; i++ {
 			local := i - start
 			spatial := uint32(channels[ch][i])
-			if parents[ch] != grrbNoParent {
+			if spatialPredict && parents[ch] != grrbNoParent {
 				spatial -= uint32(graphScaleSample(channels[int(parents[ch])][i], coefficients[ch]))
 			}
 			if sampleBits == 16 {
@@ -255,7 +363,9 @@ func encodeGraphZstdSegment(channels [][]int32, parents []int16, coefficients []
 				spatial &= 0xffffff
 			}
 			residual := spatial
-			if local >= 2 {
+			if order == 1 && local >= 1 {
+				residual -= prev1
+			} else if order == 2 && local >= 2 {
 				residual -= 2*prev1 - prev2
 			}
 			if sampleBits == 16 {
@@ -270,9 +380,10 @@ func encodeGraphZstdSegment(channels [][]int32, parents []int16, coefficients []
 }
 
 func ParseGraphZstd(data []byte) (GraphZstdHeader, error) {
-	if len(data) < graphZstdFixedHeader+4+4 || string(data[:4]) != graphZstdMagic || data[4] != graphZstdVersion {
+	if len(data) < graphZstdFixedHeader+4+4 || string(data[:4]) != graphZstdMagic || data[4] != graphZstdVersionV1 && data[4] != graphZstdVersion {
 		return GraphZstdHeader{}, fmt.Errorf("gzrb: invalid header")
 	}
+	version := data[4]
 	sampleBits := data[5]
 	if sampleBits != 16 && sampleBits != 24 {
 		return GraphZstdHeader{}, fmt.Errorf("gzrb: invalid sample width %d", sampleBits)
@@ -284,7 +395,11 @@ func ParseGraphZstd(data []byte) (GraphZstdHeader, error) {
 	if nCh < 2 || nSamples == 0 || segmentSamples < 2 || nSegments <= 0 || nSegments > int(nSamples) {
 		return GraphZstdHeader{}, fmt.Errorf("gzrb: invalid dimensions")
 	}
-	headerSize := graphZstdFixedHeader + nCh*graphZstdChannelSize + nSegments*graphZstdSegmentSize + 4
+	segmentEntrySize := graphZstdSegmentSizeV1
+	if version == graphZstdVersion {
+		segmentEntrySize = graphZstdSegmentSize
+	}
+	headerSize := graphZstdFixedHeader + nCh*graphZstdChannelSize + nSegments*segmentEntrySize + 4
 	if headerSize > len(data)-4 {
 		return GraphZstdHeader{}, fmt.Errorf("gzrb: truncated header")
 	}
@@ -296,7 +411,7 @@ func ParseGraphZstd(data []byte) (GraphZstdHeader, error) {
 		return GraphZstdHeader{}, fmt.Errorf("gzrb: bundle CRC mismatch")
 	}
 	h := GraphZstdHeader{
-		BitsPerSample: sampleBits, SampleRate: binary.LittleEndian.Uint32(data[8:12]), NumSamples: nSamples,
+		Version: version, BitsPerSample: sampleBits, SampleRate: binary.LittleEndian.Uint32(data[8:12]), NumSamples: nSamples,
 		SegmentSamples: segmentSamples, ChannelIDs: make([]uint16, nCh), Parents: make([]int16, nCh),
 		CoefficientsQ12: make([]int32, nCh), Segments: make([]graphZstdSegment, nSegments), data: data,
 	}
@@ -313,8 +428,16 @@ func ParseGraphZstd(data []byte) (GraphZstdHeader, error) {
 	totalSamples := uint64(0)
 	expectedOffset := uint32(headerSize)
 	for i := 0; i < nSegments; i++ {
-		off := table + i*graphZstdSegmentSize
+		off := table + i*segmentEntrySize
 		s := graphZstdSegment{count: binary.LittleEndian.Uint32(data[off : off+4]), offset: binary.LittleEndian.Uint32(data[off+4 : off+8]), size: binary.LittleEndian.Uint32(data[off+8 : off+12])}
+		if version == graphZstdVersionV1 {
+			s.mode = graphZstdModeSpatial | 2
+		} else {
+			s.mode = data[off+12]
+			if s.mode&^uint8(graphZstdModeSpatial|graphZstdModeOrderMask) != 0 || s.mode&graphZstdModeOrderMask > 2 || data[off+13] != 0 || data[off+14] != 0 || data[off+15] != 0 {
+				return GraphZstdHeader{}, fmt.Errorf("gzrb: invalid segment mode %d", i)
+			}
+		}
 		if s.count == 0 || s.count > segmentSamples || s.size == 0 || s.offset != expectedOffset || uint64(s.offset)+uint64(s.size) > uint64(len(data)-4) {
 			return GraphZstdHeader{}, fmt.Errorf("gzrb: invalid segment %d", i)
 		}
@@ -439,7 +562,7 @@ func decodeGraphZstdChannelsWithHeader(bundle []byte, h GraphZstdHeader, channel
 			if err != nil {
 				return nil, fmt.Errorf("gzrb: zstd: %w", err)
 			}
-			values, err := decodeGraphZstdSegment(raw, h, int(s.count), channelIndices)
+			values, err := decodeGraphZstdSegment(raw, h, int(s.count), channelIndices, s.mode&graphZstdModeSpatial != 0, s.mode&graphZstdModeOrderMask)
 			if err != nil {
 				return nil, err
 			}
@@ -464,7 +587,7 @@ func decodeGraphZstdChannelsWithHeader(bundle []byte, h GraphZstdHeader, channel
 	return out, nil
 }
 
-func decodeGraphZstdSegment(raw []byte, h GraphZstdHeader, count int, targets []int) ([][]int32, error) {
+func decodeGraphZstdSegment(raw []byte, h GraphZstdHeader, count int, targets []int, spatialPredict bool, order uint8) ([][]int32, error) {
 	nCh := len(h.ChannelIDs)
 	bytesPerSample := int(h.BitsPerSample+7) / 8
 	if count <= 0 || len(raw) != count*nCh*bytesPerSample {
@@ -487,7 +610,9 @@ func decodeGraphZstdSegment(raw []byte, h GraphZstdHeader, count int, targets []
 				off += 3
 			}
 			value := residual
-			if i >= 2 {
+			if order == 1 && i >= 1 {
+				value += prev1
+			} else if order == 2 && i >= 2 {
 				value += 2*prev1 - prev2
 			}
 			if h.BitsPerSample == 16 {
@@ -507,7 +632,7 @@ func decodeGraphZstdSegment(raw []byte, h GraphZstdHeader, count int, targets []
 	for i := 0; i < count; i++ {
 		for ch := 0; ch < nCh; ch++ {
 			value := spatial[ch][i]
-			if h.Parents[ch] != grrbNoParent {
+			if spatialPredict && h.Parents[ch] != grrbNoParent {
 				parent := int(h.Parents[ch])
 				parentValue := signSample(current[parent], h.BitsPerSample)
 				value += uint32(graphScaleSample(parentValue, h.CoefficientsQ12[ch]))
