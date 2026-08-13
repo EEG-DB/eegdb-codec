@@ -24,7 +24,7 @@
 | FLOAT32 无损 | `gorilla-raw` | 原始 Gorilla XOR bitstream |
 | FLOAT32 无损 | `gorilla-lz4` | Gorilla 后使用 LZ4 |
 | FLOAT32 无损 | `gorilla-zstd` | Gorilla 后使用 Zstd |
-| FLOAT32 策略 | `gorilla-best` | 在 Gorilla 的块压缩候选中选择较小结果 |
+| FLOAT32 策略 | `gorilla-best` | 在 Gorilla 块压缩候选与原始浮点字节中选择较小结果 |
 | FLOAT32 有损 | `uv0.1-best` | 以 0.1 µV 步长量化，再选择内部 PCM codec |
 | INT24 无损 | `frame-bitpack` | 基值加定宽 offset bit packing |
 

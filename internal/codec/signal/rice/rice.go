@@ -39,6 +39,30 @@ func EncodePredictiveRiceInt32(samples []int32) ([]byte, error) {
 	return encodePredictiveRice(samples, 31)
 }
 
+// PredictiveRiceEncodedSizeInt32 returns the exact encoded payload size without
+// materializing the Rice bitstream. Multi-channel encoders use it to compare
+// parent-channel residuals cheaply before encoding only the winning candidate.
+func PredictiveRiceEncodedSizeInt32(samples []int32) (int, error) {
+	if len(samples) == 0 {
+		return 0, fmt.Errorf("empty predictive rice samples")
+	}
+	parts := (len(samples) + predictiveRicePartitionSize - 1) / predictiveRicePartitionSize
+	if parts > 0xffff {
+		return 0, fmt.Errorf("predictive rice input exceeds wire limits")
+	}
+	size := 16
+	for start := 0; start < len(samples); start += predictiveRicePartitionSize {
+		end := start + predictiveRicePartitionSize
+		if end > len(samples) {
+			end = len(samples)
+		}
+		_, residuals, k := chooseRicePredictor(samples[start:end], 31)
+		bits := riceEncodedBitCost(residuals, k)
+		size += 12 + int((bits+7)/8)
+	}
+	return size, nil
+}
+
 func DecodePredictiveRiceInt32Range(payload []byte, numSamples, start, end int) ([]int32, error) {
 	return decodePredictiveRice(payload, numSamples, start, end)
 }

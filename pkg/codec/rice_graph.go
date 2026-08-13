@@ -1,4 +1,4 @@
-﻿package codec
+package codec
 
 import (
 	"encoding/binary"
@@ -96,7 +96,7 @@ func encodeGraphRice(channels [][]int32, channelIDs []uint16, bits uint8, sample
 	}
 	residual := make([]int32, n)
 	for ch := 1; ch < nCh; ch++ {
-		bestPayload, err := rice.EncodePredictiveRiceInt32(channels[ch])
+		bestSize, err := rice.PredictiveRiceEncodedSizeInt32(channels[ch])
 		if err != nil {
 			return nil, err
 		}
@@ -108,12 +108,12 @@ func encodeGraphRice(channels [][]int32, channelIDs []uint16, bits uint8, sample
 			for i := 0; i < n; i++ {
 				residual[i] = src[i] - graphScaleSample(ref[i], coeff)
 			}
-			payload, err := rice.EncodePredictiveRiceInt32(residual)
+			size, err := rice.PredictiveRiceEncodedSizeInt32(residual)
 			if err != nil {
 				return err
 			}
-			if len(payload) < len(bestPayload) {
-				bestPayload = payload
+			if size < bestSize {
+				bestSize = size
 				bestParent = int16(parent)
 				bestCoeff = coeff
 			}
@@ -144,7 +144,21 @@ func encodeGraphRice(channels [][]int32, channelIDs []uint16, bits uint8, sample
 				return nil, err
 			}
 		}
-		payloads[ch] = bestPayload
+		toEncode := channels[ch]
+		if bestParent != grrbNoParent {
+			ref := channels[int(bestParent)]
+			for i := 0; i < n; i++ {
+				residual[i] = channels[ch][i] - graphScaleSample(ref[i], bestCoeff)
+			}
+			toEncode = residual
+		}
+		payloads[ch], err = rice.EncodePredictiveRiceInt32(toEncode)
+		if err != nil {
+			return nil, err
+		}
+		if len(payloads[ch]) != bestSize {
+			return nil, fmt.Errorf("grrb: estimated payload size %d != encoded size %d", bestSize, len(payloads[ch]))
+		}
 		parents[ch] = bestParent
 		coefficients[ch] = bestCoeff
 	}

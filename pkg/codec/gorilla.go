@@ -1,4 +1,4 @@
-﻿package codec
+package codec
 
 import (
 	"encoding/binary"
@@ -23,11 +23,23 @@ func EncodeFloat32SamplesWithCodec(samples []float32, blockCodec BlockCodec) (pa
 		return nil, 0, err
 	}
 	p, a, err := block.Wrap(inner, wire.AlgoGorillaXOR, blockCodec)
-	return p, uint8(a), err
+	if err != nil {
+		return nil, 0, err
+	}
+	if blockCodec == BlockCodecBest {
+		raw := encodeRawFloat32(samples)
+		if len(raw) < len(p) {
+			return raw, uint8(wire.AlgoNone), nil
+		}
+	}
+	return p, uint8(a), nil
 }
 
 // DecodeFloat32Samples 按 algo 解压 float32（含块层 unwrap）。
 func DecodeFloat32Samples(payload []byte, algo uint8, numSamples int) ([]float32, error) {
+	if wire.Algo(algo) == wire.AlgoNone {
+		return DecodeFloat32Raw(payload, numSamples)
+	}
 	return registry.DecodeFloat32(wire.Algo(algo), payload, numSamples)
 }
 
@@ -43,10 +55,22 @@ func EncodeFloat64SamplesWithCodec(samples []float64, blockCodec BlockCodec) (pa
 		return nil, 0, err
 	}
 	p, a, err := block.Wrap(inner, wire.AlgoGorillaXOR, blockCodec)
-	return p, uint8(a), err
+	if err != nil {
+		return nil, 0, err
+	}
+	if blockCodec == BlockCodecBest {
+		raw := encodeRawFloat64(samples)
+		if len(raw) < len(p) {
+			return raw, uint8(wire.AlgoNone), nil
+		}
+	}
+	return p, uint8(a), nil
 }
 
 func DecodeFloat64Samples(payload []byte, algo uint8, numSamples int) ([]float64, error) {
+	if wire.Algo(algo) == wire.AlgoNone {
+		return decodeRawFloat64(payload, numSamples)
+	}
 	return registry.DecodeFloat64(wire.Algo(algo), payload, numSamples)
 }
 

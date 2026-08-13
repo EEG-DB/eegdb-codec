@@ -67,7 +67,8 @@ pkg/wire                        ← 常量真源（无向上依赖）
 3. 选**体积最小**的候选，返回 `(payload, algo)`
 4. 上层把 `algo` 与 chunk 元数据一起写入 EEGDB
 
-浮点则是 Gorilla XOR → 可选 LZ4/Zstd；事件则是 dict/RLE → 可选块压缩。
+浮点则是 Gorilla XOR → 可选 LZ4/Zstd；`Best` 在结果大于原始浮点字节时退回
+`AlgoNone`，避免负压缩。事件则是 dict/RLE → 可选块压缩。
 
 ### 解码（读路径）
 

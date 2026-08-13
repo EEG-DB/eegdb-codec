@@ -67,6 +67,27 @@ func TestPredictiveRiceInt32RoundTrip(t *testing.T) {
 	assert.Equal(t, samples[200:260], part)
 }
 
+func TestPredictiveRiceEncodedSizeInt32IsExact(t *testing.T) {
+	cases := [][]int32{
+		{42},
+		make([]int32, 256),
+		make([]int32, 513),
+	}
+	for i := range cases[1] {
+		cases[1][i] = int32(i*7 + i%5)
+	}
+	for i := range cases[2] {
+		cases[2][i] = int32((i*7919)%100003 - 50001)
+	}
+	for _, samples := range cases {
+		want, err := PredictiveRiceEncodedSizeInt32(samples)
+		require.NoError(t, err)
+		payload, err := EncodePredictiveRiceInt32(samples)
+		require.NoError(t, err)
+		assert.Equal(t, len(payload), want)
+	}
+}
+
 func TestPredictiveRicePartitionedBeatsSingleK(t *testing.T) {
 	samples := make([]int32, 1024)
 	x := int32(1000)
