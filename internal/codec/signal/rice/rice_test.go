@@ -2,6 +2,7 @@ package rice
 
 import (
 	"encoding/binary"
+	"math/rand"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
@@ -85,6 +86,61 @@ func TestPredictiveRiceEncodedSizeInt32IsExact(t *testing.T) {
 		payload, err := EncodePredictiveRiceInt32(samples)
 		require.NoError(t, err)
 		assert.Equal(t, len(payload), want)
+	}
+}
+
+func TestChooseRiceKEarlyExitMatchesExhaustiveSearch(t *testing.T) {
+	rng := rand.New(rand.NewSource(1))
+	for trial := 0; trial < 2000; trial++ {
+		values := make([]uint64, rng.Intn(64))
+		for i := range values {
+			values[i] = uint64(rng.Uint32()) << uint(rng.Intn(17))
+		}
+		maxK := uint8(rng.Intn(32))
+		assert.Equal(t, chooseRiceKExhaustive(values, maxK), chooseRiceK(values, maxK),
+			"trial=%d maxK=%d", trial, maxK)
+	}
+}
+
+func chooseRiceKExhaustive(values []uint64, maxK uint8) uint8 {
+	bestK := uint8(0)
+	bestBits := ^uint64(0)
+	for k := uint8(0); k <= maxK; k++ {
+		bits := riceEncodedBitCost(values, k)
+		if bits < bestBits {
+			bestK, bestBits = k, bits
+		}
+	}
+	return bestK
+}
+
+func TestWriteRiceCodeMatchesBitByBitReference(t *testing.T) {
+	rng := rand.New(rand.NewSource(2))
+	for trial := 0; trial < 1000; trial++ {
+		fast := riceBitWriter{}
+		reference := riceBitWriter{}
+		count := 1 + rng.Intn(128)
+		for i := 0; i < count; i++ {
+			k := uint8(rng.Intn(24))
+			v := uint64(rng.Intn(512)) << k
+			if k > 0 {
+				v |= rng.Uint64() & ((uint64(1) << k) - 1)
+			}
+			writeRiceCode(&fast, v, k)
+			writeRiceCodeBitByBit(&reference, v, k)
+		}
+		assert.Equal(t, reference.bytes(), fast.bytes(), "trial=%d", trial)
+	}
+}
+
+func writeRiceCodeBitByBit(bw *riceBitWriter, v uint64, k uint8) {
+	q := v >> k
+	for i := uint64(0); i < q; i++ {
+		bw.writeBit(false)
+	}
+	bw.writeBit(true)
+	for i := uint8(0); i < k; i++ {
+		bw.writeBit(v&(uint64(1)<<i) != 0)
 	}
 }
 

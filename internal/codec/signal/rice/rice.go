@@ -267,6 +267,10 @@ func chooseRiceK(values []uint64, maxK uint8) uint8 {
 		if bits < bestBits {
 			bestBits = bits
 			bestK = k
+		} else {
+			// Rice cost C(k)=sum(v>>k)+n*(k+1) is discrete convex:
+			// once increasing, larger k values cannot become cheaper again.
+			break
 		}
 	}
 	return bestK
@@ -274,9 +278,7 @@ func chooseRiceK(values []uint64, maxK uint8) uint8 {
 
 func writeRiceCode(bw *riceBitWriter, v uint64, k uint8) {
 	q := v >> k
-	for i := uint64(0); i < q; i++ {
-		bw.writeBit(false)
-	}
+	bw.writeZeroBits(q)
 	bw.writeBit(true)
 	if k == 0 {
 		return
@@ -324,6 +326,28 @@ type riceBitWriter struct {
 	buf []byte
 	cur byte
 	n   uint8
+}
+
+func (w *riceBitWriter) writeZeroBits(count uint64) {
+	if count == 0 {
+		return
+	}
+	if w.n != 0 {
+		room := uint64(8 - w.n)
+		if count < room {
+			w.n += uint8(count)
+			return
+		}
+		w.buf = append(w.buf, w.cur)
+		w.cur = 0
+		w.n = 0
+		count -= room
+	}
+	for count >= 8 {
+		w.buf = append(w.buf, 0)
+		count -= 8
+	}
+	w.n = uint8(count)
 }
 
 func (w *riceBitWriter) writeBit(v bool) {
