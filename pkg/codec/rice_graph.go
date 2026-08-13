@@ -5,6 +5,8 @@ import (
 	"fmt"
 	"hash/crc32"
 	"math"
+	"runtime"
+	"sync"
 
 	"github.com/eegdb/eegdb-codec/internal/codec/signal/rice"
 )
@@ -21,6 +23,9 @@ const (
 
 	// graphRiceParentWindow：父通道只在前 K 路（外加通道 0）中搜索，复杂度 O(n·K)。
 	graphRiceParentWindow = 8
+	// Bound per-bundle parallelism so concurrent imports do not create a
+	// goroutine burst on high-core servers.
+	graphRiceMaxWorkers = 8
 )
 
 type graphRiceEntry struct {
@@ -94,73 +99,43 @@ func encodeGraphRice(channels [][]int32, channelIDs []uint16, bits uint8, sample
 	if err != nil {
 		return nil, err
 	}
-	residual := make([]int32, n)
+	errs := make([]error, nCh)
+	encodeChannel := func(ch int) {
+		payloads[ch], parents[ch], coefficients[ch], errs[ch] = encodeGraphRiceChannel(channels, ch)
+	}
+	workers := runtime.GOMAXPROCS(0)
+	if workers > graphRiceMaxWorkers {
+		workers = graphRiceMaxWorkers
+	}
+	if workers > nCh-1 {
+		workers = nCh - 1
+	}
+	if workers <= 1 || nCh < 4 {
+		for ch := 1; ch < nCh; ch++ {
+			encodeChannel(ch)
+		}
+	} else {
+		jobs := make(chan int)
+		var wg sync.WaitGroup
+		wg.Add(workers)
+		for i := 0; i < workers; i++ {
+			go func() {
+				defer wg.Done()
+				for ch := range jobs {
+					encodeChannel(ch)
+				}
+			}()
+		}
+		for ch := 1; ch < nCh; ch++ {
+			jobs <- ch
+		}
+		close(jobs)
+		wg.Wait()
+	}
 	for ch := 1; ch < nCh; ch++ {
-		bestSize, err := rice.PredictiveRiceEncodedSizeInt32(channels[ch])
-		if err != nil {
-			return nil, err
+		if errs[ch] != nil {
+			return nil, errs[ch]
 		}
-		bestParent := grrbNoParent
-		bestCoeff := int32(0)
-
-		tryParent := func(parent int, coeff int32) error {
-			src, ref := channels[ch], channels[parent]
-			for i := 0; i < n; i++ {
-				residual[i] = src[i] - graphScaleSample(ref[i], coeff)
-			}
-			size, err := rice.PredictiveRiceEncodedSizeInt32(residual)
-			if err != nil {
-				return err
-			}
-			if size < bestSize {
-				bestSize = size
-				bestParent = int16(parent)
-				bestCoeff = coeff
-			}
-			return nil
-		}
-
-		// Always try channel 0 as a global reference.
-		tryParentCoefficients := func(parent int) error {
-			coeff := graphFitCoefficient(channels[ch], channels[parent])
-			if err := tryParent(parent, coeff); err != nil {
-				return err
-			}
-			if coeff != graphCoeffOne {
-				return tryParent(parent, graphCoeffOne)
-			}
-			return nil
-		}
-		if err := tryParentCoefficients(0); err != nil {
-			return nil, err
-		}
-		// Bounded recent-window search (skip 0 if already tried).
-		start := ch - graphRiceParentWindow
-		if start < 1 {
-			start = 1
-		}
-		for parent := start; parent < ch; parent++ {
-			if err := tryParentCoefficients(parent); err != nil {
-				return nil, err
-			}
-		}
-		toEncode := channels[ch]
-		if bestParent != grrbNoParent {
-			ref := channels[int(bestParent)]
-			for i := 0; i < n; i++ {
-				residual[i] = channels[ch][i] - graphScaleSample(ref[i], bestCoeff)
-			}
-			toEncode = residual
-		}
-		payloads[ch], err = rice.EncodePredictiveRiceInt32(toEncode)
-		if err != nil {
-			return nil, err
-		}
-		if len(payloads[ch]) != bestSize {
-			return nil, fmt.Errorf("grrb: estimated payload size %d != encoded size %d", bestSize, len(payloads[ch]))
-		}
-		parents[ch] = bestParent
-		coefficients[ch] = bestCoeff
 	}
 
 	hdrSize := grrbHeaderSize(nCh)
@@ -196,6 +171,74 @@ func encodeGraphRice(channels [][]int32, channelIDs []uint16, bits uint8, sample
 	binary.LittleEndian.PutUint32(out[hdrCRCOff:hdrCRCOff+4], crc32.ChecksumIEEE(out[:hdrCRCOff]))
 	binary.LittleEndian.PutUint32(out[pos:pos+4], crc32.ChecksumIEEE(out[:pos]))
 	return out, nil
+}
+
+func encodeGraphRiceChannel(channels [][]int32, ch int) ([]byte, int16, int32, error) {
+	n := len(channels[ch])
+	residual := make([]int32, n)
+	bestSize, err := rice.PredictiveRiceEncodedSizeInt32(channels[ch])
+	if err != nil {
+		return nil, grrbNoParent, 0, err
+	}
+	bestParent := grrbNoParent
+	bestCoeff := int32(0)
+
+	tryParent := func(parent int, coeff int32) error {
+		src, ref := channels[ch], channels[parent]
+		for i := 0; i < n; i++ {
+			residual[i] = src[i] - graphScaleSample(ref[i], coeff)
+		}
+		size, err := rice.PredictiveRiceEncodedSizeInt32(residual)
+		if err != nil {
+			return err
+		}
+		if size < bestSize {
+			bestSize = size
+			bestParent = int16(parent)
+			bestCoeff = coeff
+		}
+		return nil
+	}
+
+	tryParentCoefficients := func(parent int) error {
+		coeff := graphFitCoefficient(channels[ch], channels[parent])
+		if err := tryParent(parent, coeff); err != nil {
+			return err
+		}
+		if coeff != graphCoeffOne {
+			return tryParent(parent, graphCoeffOne)
+		}
+		return nil
+	}
+	if err := tryParentCoefficients(0); err != nil {
+		return nil, grrbNoParent, 0, err
+	}
+	start := ch - graphRiceParentWindow
+	if start < 1 {
+		start = 1
+	}
+	for parent := start; parent < ch; parent++ {
+		if err := tryParentCoefficients(parent); err != nil {
+			return nil, grrbNoParent, 0, err
+		}
+	}
+
+	toEncode := channels[ch]
+	if bestParent != grrbNoParent {
+		ref := channels[int(bestParent)]
+		for i := 0; i < n; i++ {
+			residual[i] = channels[ch][i] - graphScaleSample(ref[i], bestCoeff)
+		}
+		toEncode = residual
+	}
+	payload, err := rice.EncodePredictiveRiceInt32(toEncode)
+	if err != nil {
+		return nil, grrbNoParent, 0, err
+	}
+	if len(payload) != bestSize {
+		return nil, grrbNoParent, 0, fmt.Errorf("grrb: estimated payload size %d != encoded size %d", bestSize, len(payload))
+	}
+	return payload, bestParent, bestCoeff, nil
 }
 
 // ParseGraphRice parses and validates a graph-residual Rice bundle.

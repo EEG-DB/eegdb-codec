@@ -254,26 +254,32 @@ func maxInt(a, b int) int {
 }
 
 func chooseRiceK(values []uint64, maxK uint8) uint8 {
-	var bestK uint8
-	bestBits := uint64(^uint64(0))
-	for k := uint8(0); k <= maxK; k++ {
-		bits := uint64(0)
-		for _, v := range values {
-			bits += (v >> k) + 1 + uint64(k)
-			if bits >= bestBits {
-				break
-			}
-		}
-		if bits < bestBits {
-			bestBits = bits
-			bestK = k
+	// C(k)=sum(v>>k)+n*(k+1) is discrete convex. Its forward
+	// difference becomes non-negative exactly when
+	// sum((v>>k)-(v>>(k+1))) <= n. That predicate is monotonic, so
+	// binary search finds the same lowest-cost k as exhaustive search.
+	lo, hi := uint8(0), maxK
+	for lo < hi {
+		mid := lo + (hi-lo)/2
+		if riceCostStopsDecreasing(values, mid) {
+			hi = mid
 		} else {
-			// Rice cost C(k)=sum(v>>k)+n*(k+1) is discrete convex:
-			// once increasing, larger k values cannot become cheaper again.
-			break
+			lo = mid + 1
 		}
 	}
-	return bestK
+	return lo
+}
+
+func riceCostStopsDecreasing(values []uint64, k uint8) bool {
+	limit := uint64(len(values))
+	var decrease uint64
+	for _, v := range values {
+		decrease += (v >> k) - (v >> (k + 1))
+		if decrease > limit {
+			return false
+		}
+	}
+	return true
 }
 
 func writeRiceCode(bw *riceBitWriter, v uint64, k uint8) {

@@ -1,6 +1,7 @@
-﻿package codec
+package codec
 
 import (
+	"runtime"
 	"testing"
 	"time"
 
@@ -47,6 +48,29 @@ func TestGraphRiceInt16RoundTripAndParentSelection(t *testing.T) {
 		require.NoError(t, err)
 		assert.Equal(t, channels[c][400:777], part)
 	}
+}
+
+func TestGraphRiceParallelEncodingIsDeterministic(t *testing.T) {
+	const n = 512
+	channels := make([][]int16, 8)
+	ids := make([]uint16, len(channels))
+	for ch := range channels {
+		ids[ch] = uint16(ch)
+		channels[ch] = make([]int16, n)
+		for i := range channels[ch] {
+			channels[ch][i] = int16((i*31)%2000-1000) + int16((i+ch)%7-3)
+		}
+	}
+
+	previous := runtime.GOMAXPROCS(1)
+	t.Cleanup(func() { runtime.GOMAXPROCS(previous) })
+	sequential, err := EncodeGraphRiceInt16(channels, ids, 256)
+	require.NoError(t, err)
+	runtime.GOMAXPROCS(previous)
+
+	parallel, err := EncodeGraphRiceInt16(channels, ids, 256)
+	require.NoError(t, err)
+	assert.Equal(t, sequential, parallel)
 }
 
 func TestGraphRiceInt24RoundTrip(t *testing.T) {
