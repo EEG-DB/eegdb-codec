@@ -51,13 +51,13 @@ func PredictiveRiceEncodedSizeInt32(samples []int32) (int, error) {
 		return 0, fmt.Errorf("predictive rice input exceeds wire limits")
 	}
 	size := 16
+	residualScratch := make([]uint64, predictiveRicePartitionSize-1)
 	for start := 0; start < len(samples); start += predictiveRicePartitionSize {
 		end := start + predictiveRicePartitionSize
 		if end > len(samples) {
 			end = len(samples)
 		}
-		_, residuals, k := chooseRicePredictor(samples[start:end], 31)
-		bits := riceEncodedBitCost(residuals, k)
+		_, _, bits := chooseRicePredictorParameters(samples[start:end], 31, residualScratch)
 		size += 12 + int((bits+7)/8)
 	}
 	return size, nil
@@ -93,14 +93,16 @@ func encodeAdaptivePredictiveRice(samples []int32, maxK uint8, partSize int) []b
 	out[4] = predictiveRiceVersion
 	binary.LittleEndian.PutUint16(out[12:14], uint16(partSize))
 	binary.LittleEndian.PutUint16(out[14:16], uint16(parts))
+	residualScratch := make([]uint64, partSize-1)
 	for start := 0; start < len(samples); start += partSize {
 		end := start + partSize
 		if end > len(samples) {
 			end = len(samples)
 		}
 		part := samples[start:end]
-		predictor, residuals, k := chooseRicePredictor(part, maxK)
-		bw := riceBitWriter{}
+		predictor, k, bitCost := chooseRicePredictorParameters(part, maxK, residualScratch)
+		residuals := riceResidualsForPredictorInto(part, predictor, residualScratch)
+		bw := riceBitWriter{buf: make([]byte, 0, (bitCost+7)/8)}
 		for _, v := range residuals {
 			writeRiceCode(&bw, v, k)
 		}
@@ -116,27 +118,34 @@ func encodeAdaptivePredictiveRice(samples []int32, maxK uint8, partSize int) []b
 	return out
 }
 
-func chooseRicePredictor(samples []int32, maxK uint8) (uint8, []uint64, uint8) {
+// chooseRicePredictorParameters evaluates predictor and Rice-k combinations
+// with one reusable residual buffer. It avoids allocating three residual slices
+// merely to discard two of them.
+func chooseRicePredictorParameters(samples []int32, maxK uint8, scratch []uint64) (uint8, uint8, uint64) {
 	bestPredictor := ricePredictPrevious
-	bestResiduals := riceResidualsForPredictor(samples, bestPredictor)
-	bestK := chooseRiceK(bestResiduals, maxK)
-	bestBits := riceEncodedBitCost(bestResiduals, bestK)
+	residuals := riceResidualsForPredictorInto(samples, bestPredictor, scratch)
+	bestK := chooseRiceK(residuals, maxK)
+	bestBits := riceEncodedBitCost(residuals, bestK)
 	for _, predictor := range []uint8{ricePredictLinear, ricePredictZero} {
-		residuals := riceResidualsForPredictor(samples, predictor)
+		residuals = riceResidualsForPredictorInto(samples, predictor, scratch)
 		k := chooseRiceK(residuals, maxK)
 		cost := riceEncodedBitCost(residuals, k)
 		if cost < bestBits {
-			bestPredictor, bestResiduals, bestK, bestBits = predictor, residuals, k, cost
+			bestPredictor, bestK, bestBits = predictor, k, cost
 		}
 	}
-	return bestPredictor, bestResiduals, bestK
+	return bestPredictor, bestK, bestBits
 }
 
-func riceResidualsForPredictor(samples []int32, predictor uint8) []uint64 {
-	out := make([]uint64, 0, len(samples)-1)
+func riceResidualsForPredictorInto(samples []int32, predictor uint8, scratch []uint64) []uint64 {
+	n := len(samples) - 1
+	if n < 0 {
+		n = 0
+	}
+	out := scratch[:n]
 	for i := 1; i < len(samples); i++ {
 		pred := ricePrediction(samples, i, predictor)
-		out = append(out, zigZagEncode64(int64(samples[i])-pred))
+		out[i-1] = zigZagEncode64(int64(samples[i]) - pred)
 	}
 	return out
 }
