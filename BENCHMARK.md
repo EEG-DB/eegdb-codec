@@ -12,6 +12,8 @@
 | INT16 单通道无损 | `delta-bitpack` | 分段 Delta + BitPack |
 | INT16 单通道无损 | `delta-lz4` | Delta + BitPack 后使用 LZ4 |
 | INT16 单通道无损 | `delta-zstd` | Delta + BitPack 后使用 Zstd |
+| INT16 单通道无损 | `predictive-bitpack` | 每段自适应选择一阶或二阶预测并 BitPack |
+| INT16 单通道无损 | `predictive-zstd` | 自适应预测 BitPack 后使用 Zstd |
 | INT16 单通道无损 | `adaptive-rice` | 分区自适应时间预测与 Rice 编码 |
 | INT16 单通道无损 | `flac` | 单通道 FLAC |
 | INT16 单通道无损 | `wavpack` | 单通道 WavPack |
@@ -32,6 +34,10 @@
 并允许通道选择之前的通道作为父通道。不同数据类型的原始字节数分别按 INT16 的
 2 字节、INT24 的 3 字节和 FLOAT32 的 4 字节计算，不能直接用绝对 payload 字节数
 跨类型比较。
+
+`delta-lz4`、`delta-zstd` 和 `best` 的策略入口还会比较固定宽一阶/二阶模残差。
+固定宽表示虽然不如 BitPack 紧凑，却为 Zstd 保留了重复高字节模式；只有最终
+payload 更小时才会被选择。
 
 EVENT 字典/RLE 和 INT64 Delta-of-Delta + Simple8b 用于事件与时间戳等辅助数据，
 不是 EEG 波形压缩，因此不放入本波形 benchmark。

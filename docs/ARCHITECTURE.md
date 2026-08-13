@@ -61,7 +61,8 @@ pkg/wire                        ← 常量真源（无向上依赖）
 
 1. `pkg/codec` → `strategy.EncodeInt16`
 2. strategy 按 `BlockCodec` 生成若干候选：
-   - Delta+BitPack（可再包 LZ4/Zstd）
+   - 分段一阶 Delta / 自适应一阶或二阶预测 BitPack（可再包 LZ4/Zstd）
+   - 固定宽一阶/二阶模残差 + Zstd（保留字节重复模式）
    - Predictive Rice（Best 时）
    - FLAC / WavPack（指定或 Best 时）
 3. 选**体积最小**的候选，返回 `(payload, algo)`

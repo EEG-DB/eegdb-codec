@@ -1,9 +1,10 @@
-﻿package codec
+package codec
 
 import (
 	"math"
 	"testing"
 
+	"github.com/eegdb/eegdb-codec/internal/codec/block"
 	"github.com/eegdb/eegdb-codec/internal/codec/segment"
 	"github.com/eegdb/eegdb-codec/internal/codec/signal/deltabp"
 	"github.com/eegdb/eegdb-codec/internal/codec/signal/rice"
@@ -11,6 +12,7 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
+
 func TestEncodeInt16SamplesLZ4RoundTrip(t *testing.T) {
 	samples := make([]int16, 512)
 	for i := range samples {
@@ -38,7 +40,7 @@ func TestEncodeInt16SamplesSmallDeltaUsesDeltaOnly(t *testing.T) {
 
 	payload, algo, err := EncodeInt16Samples(samples)
 	require.NoError(t, err)
-	assert.Contains(t, []uint8{uint8(wire.AlgoDeltaBitPack), uint8(wire.AlgoLZ4), uint8(wire.AlgoPredictiveRice)}, algo)
+	assert.Contains(t, []uint8{uint8(wire.AlgoDeltaBitPack), uint8(wire.AlgoLZ4), uint8(wire.AlgoZstd), uint8(wire.AlgoPredictiveRice)}, algo)
 	assert.Less(t, len(payload), len(samples)*2)
 
 	got, err := DecodeInt16Samples(payload, algo, len(samples))
@@ -90,6 +92,25 @@ func TestDecodeInt16SamplesRangeWrapped(t *testing.T) {
 	got, err := DecodeInt16SamplesRange(payload, algo, len(samples), 100, 200)
 	require.NoError(t, err)
 	assert.Equal(t, samples[100:200], got)
+}
+
+func TestSecondOrderResidualZstdImprovesSmoothEEG(t *testing.T) {
+	samples := make([]int16, 4096)
+	for i := range samples {
+		samples[i] = int16(math.Round(500*math.Sin(2*math.Pi*10*float64(i)/256) +
+			100*math.Sin(2*math.Pi*2*float64(i)/256)))
+	}
+	legacy, err := deltabp.EncodeSegmentedInt16(samples, segment.SamplesForRate(256))
+	require.NoError(t, err)
+	legacyZstd, _, err := block.Wrap(legacy, wire.AlgoDeltaBitPack, block.BlockCodecZstd)
+	require.NoError(t, err)
+	payload, algo, err := EncodeInt16SamplesWithCodec(samples, BlockCodecZstd, 256)
+	require.NoError(t, err)
+	assert.Equal(t, uint8(wire.AlgoZstd), algo)
+	assert.Less(t, len(payload), len(legacyZstd))
+	got, err := DecodeInt16Samples(payload, algo, len(samples))
+	require.NoError(t, err)
+	assert.Equal(t, samples, got)
 }
 
 func TestBestIncludesPredictiveRiceCandidate(t *testing.T) {

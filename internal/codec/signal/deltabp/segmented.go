@@ -67,6 +67,12 @@ func DecodeSegmentedInt16Range(data []byte, numSamples, start, end int) ([]int16
 	if start == end {
 		return nil, nil
 	}
+	if isResidualPayload(data) {
+		return decodeResidualInt16Range(data, numSamples, start, end)
+	}
+	if isPredictivePayload(data) {
+		return decodePredictiveInt16Range(data, numSamples, start, end)
+	}
 	if !segment.IsDeltaPayload(data) {
 		full, err := DeltaBitPackDecompress(data, numSamples)
 		if err != nil {
@@ -177,6 +183,12 @@ func DecodeSegmentedInt32Range(data []byte, numSamples, start, end int) ([]int32
 	}
 	if start == end {
 		return nil, nil
+	}
+	if isResidualPayload(data) {
+		return decodeResidualInt32Range(data, numSamples, start, end)
+	}
+	if isPredictivePayload(data) {
+		return decodePredictiveInt32Range(data, numSamples, start, end)
 	}
 	if !segment.IsDeltaPayload(data) {
 		full, err := DeltaBitPackDecompressInt32(data, numSamples)

@@ -5,6 +5,7 @@ import (
 	"math"
 	"testing"
 
+	"github.com/eegdb/eegdb-codec/internal/codec/block"
 	"github.com/eegdb/eegdb-codec/internal/codec/format/flac"
 	"github.com/eegdb/eegdb-codec/internal/codec/segment"
 	"github.com/eegdb/eegdb-codec/internal/codec/signal/deltabp"
@@ -27,6 +28,26 @@ func benchmarkAdditionalEEGCodecs(b *testing.B, channels [][]int16, ids []uint16
 			encode: func(samples []int16) ([]byte, uint8, error) {
 				p, err := deltabp.EncodeSegmentedInt16(samples, segmentSize)
 				return p, uint8(wire.AlgoDeltaBitPack), err
+			},
+			decode: codec.DecodeInt16SamplesRange,
+		},
+		{
+			name: "predictive-bitpack",
+			encode: func(samples []int16) ([]byte, uint8, error) {
+				p, err := deltabp.EncodePredictiveSegmentedInt16(samples, segmentSize)
+				return p, uint8(wire.AlgoDeltaBitPack), err
+			},
+			decode: codec.DecodeInt16SamplesRange,
+		},
+		{
+			name: "predictive-zstd",
+			encode: func(samples []int16) ([]byte, uint8, error) {
+				inner, err := deltabp.EncodePredictiveSegmentedInt16(samples, segmentSize)
+				if err != nil {
+					return nil, 0, err
+				}
+				p, algo, err := block.Wrap(inner, wire.AlgoDeltaBitPack, block.BlockCodecZstd)
+				return p, uint8(algo), err
 			},
 			decode: codec.DecodeInt16SamplesRange,
 		},

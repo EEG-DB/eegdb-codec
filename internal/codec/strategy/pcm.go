@@ -54,6 +54,26 @@ func EncodeInt16(samples []int16, blockCodec block.BlockCodec, sampleRate float6
 			return nil, 0, err
 		}
 		candidates = append(candidates, pcmCandidate{p, a})
+		predictive, err := deltabp.EncodePredictiveSegmentedInt16(samples, segmentSize)
+		if err != nil {
+			return nil, 0, err
+		}
+		p, a, err = block.Wrap(predictive, wire.AlgoDeltaBitPack, blockCodec)
+		if err != nil {
+			return nil, 0, err
+		}
+		candidates = append(candidates, pcmCandidate{p, a})
+		for _, predictor := range []uint8{deltabp.PredictPrevious, deltabp.PredictLinear} {
+			residual, residualErr := deltabp.EncodeResidualSegmentedInt16(samples, segmentSize, predictor)
+			if residualErr != nil {
+				return nil, 0, residualErr
+			}
+			p, a, residualErr = block.Wrap(residual, wire.AlgoDeltaBitPack, blockCodec)
+			if residualErr != nil {
+				return nil, 0, residualErr
+			}
+			candidates = append(candidates, pcmCandidate{p, a})
+		}
 	}
 
 	if blockCodec == block.BlockCodecBest {
@@ -92,6 +112,26 @@ func EncodeInt32(samples []int32, blockCodec block.BlockCodec, sampleRate float6
 			return nil, 0, err
 		}
 		candidates = append(candidates, pcmCandidate{p, a})
+		predictive, err := deltabp.EncodePredictiveSegmentedInt32(samples, segmentSize)
+		if err != nil {
+			return nil, 0, err
+		}
+		p, a, err = block.Wrap(predictive, wire.AlgoDeltaBitPack, blockCodec)
+		if err != nil {
+			return nil, 0, err
+		}
+		candidates = append(candidates, pcmCandidate{p, a})
+		for _, predictor := range []uint8{deltabp.PredictPrevious, deltabp.PredictLinear} {
+			residual, residualErr := deltabp.EncodeResidualSegmentedInt32(samples, segmentSize, predictor)
+			if residualErr != nil {
+				return nil, 0, residualErr
+			}
+			p, a, residualErr = block.Wrap(residual, wire.AlgoDeltaBitPack, blockCodec)
+			if residualErr != nil {
+				return nil, 0, residualErr
+			}
+			candidates = append(candidates, pcmCandidate{p, a})
+		}
 	}
 
 	if blockCodec == block.BlockCodecBest {
