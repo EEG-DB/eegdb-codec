@@ -88,3 +88,21 @@ func TestPredictiveRicePartitionedBeatsSingleK(t *testing.T) {
 	require.NoError(t, err)
 	assert.Equal(t, samples[123:789], got)
 }
+
+func TestChoosePredictiveRicePartitionSize(t *testing.T) {
+	stable := make([]int32, 8192)
+	for i := range stable {
+		stable[i] = int32(1000 + i/8 + i%5)
+	}
+	assert.Equal(t, predictiveRicePartitionStable, choosePredictiveRicePartitionSize(stable))
+
+	nonStationary := append([]int32(nil), stable...)
+	for i := 4096; i < len(nonStationary); i++ {
+		nonStationary[i] += int32((i * 7919) % 20000)
+	}
+	assert.Equal(t, predictiveRicePartitionMedium, choosePredictiveRicePartitionSize(nonStationary))
+
+	assert.Equal(t, predictiveRicePartitionSmall, choosePredictiveRicePartitionSize(stable[:200]))
+	assert.Equal(t, predictiveRicePartitionMedium, choosePredictiveRicePartitionSize(stable[:500]))
+	assert.Equal(t, predictiveRicePartitionLarge, choosePredictiveRicePartitionSize(stable[:900]))
+}

@@ -6,8 +6,14 @@ import (
 )
 
 const predictiveRiceMagic = "ERCE"
-const predictiveRicePartitionSize = 2048
 const predictiveRiceVersion = 1
+
+const (
+	predictiveRicePartitionSmall  = 256
+	predictiveRicePartitionMedium = 512
+	predictiveRicePartitionLarge  = 1024
+	predictiveRicePartitionStable = 2048
+)
 
 const (
 	ricePredictPrevious uint8 = iota
@@ -47,11 +53,93 @@ func encodePredictiveRice(samples []int32, maxK uint8) ([]byte, error) {
 	if len(samples) == 0 {
 		return nil, fmt.Errorf("empty predictive rice samples")
 	}
-	payload := encodeAdaptivePredictiveRice(samples, maxK, predictiveRicePartitionSize)
+	partSize := choosePredictiveRicePartitionSize(samples)
+	payload := encodeAdaptivePredictiveRice(samples, maxK, partSize)
+	if partSize != predictiveRicePartitionStable {
+		stablePayload := encodeAdaptivePredictiveRice(samples, maxK, predictiveRicePartitionStable)
+		if len(stablePayload) > 0 && (len(payload) == 0 || len(stablePayload) < len(payload)) {
+			payload = stablePayload
+		}
+	}
 	if len(payload) == 0 {
 		return nil, fmt.Errorf("predictive rice input exceeds wire limits")
 	}
 	return payload, nil
+}
+
+// choosePredictiveRicePartitionSize uses a bounded signal probe to balance
+// partition overhead against local non-stationarity. Stable signals use larger
+// partitions; abrupt or strongly changing signals retain local adaptation.
+func choosePredictiveRicePartitionSize(samples []int32) int {
+	n := len(samples)
+	switch {
+	case n <= predictiveRicePartitionSmall:
+		return predictiveRicePartitionSmall
+	case n <= predictiveRicePartitionMedium:
+		return predictiveRicePartitionMedium
+	case n <= predictiveRicePartitionLarge:
+		return predictiveRicePartitionLarge
+	}
+
+	const probeLimit = 4096
+	step := 1
+	if n > probeLimit {
+		step = n / probeLimit
+	}
+	const buckets = 8
+	var bucketSum [buckets]uint64
+	var bucketCount [buckets]uint64
+	var total uint64
+	var count uint64
+	var maxDelta uint64
+	prev := samples[0]
+	for i := step; i < n; i += step {
+		delta := int64(samples[i]) - int64(prev)
+		if delta < 0 {
+			delta = -delta
+		}
+		u := uint64(delta)
+		bucket := i * buckets / n
+		if bucket >= buckets {
+			bucket = buckets - 1
+		}
+		bucketSum[bucket] += u
+		bucketCount[bucket]++
+		total += u
+		count++
+		if u > maxDelta {
+			maxDelta = u
+		}
+		prev = samples[i]
+	}
+	if count == 0 || total == 0 {
+		return predictiveRicePartitionStable
+	}
+	mean := total / count
+	minBucket := ^uint64(0)
+	var maxBucket uint64
+	for i := 0; i < buckets; i++ {
+		if bucketCount[i] == 0 {
+			continue
+		}
+		avg := bucketSum[i] / bucketCount[i]
+		if avg < minBucket {
+			minBucket = avg
+		}
+		if avg > maxBucket {
+			maxBucket = avg
+		}
+	}
+	if minBucket == ^uint64(0) {
+		minBucket = 0
+	}
+	if maxDelta > 64*(mean+1) || maxBucket > 4*(minBucket+1) {
+		return predictiveRicePartitionMedium
+	}
+	if maxBucket > 2*(minBucket+1) {
+		return predictiveRicePartitionLarge
+	}
+	return predictiveRicePartitionStable
 }
 
 // encodeAdaptivePredictiveRice makes partitions independently decodable and chooses

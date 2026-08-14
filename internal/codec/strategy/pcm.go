@@ -19,6 +19,87 @@ type pcmCandidate struct {
 	algo    wire.Algo
 }
 
+type indexedPCMCandidate struct {
+	index     int
+	candidate pcmCandidate
+	err       error
+}
+
+func runBestCandidates(jobs []func() ([]byte, wire.Algo, error)) ([]byte, wire.Algo, error) {
+	results := make(chan indexedPCMCandidate, len(jobs))
+	for i, job := range jobs {
+		go func(index int, encode func() ([]byte, wire.Algo, error)) {
+			payload, algo, err := encode()
+			results <- indexedPCMCandidate{index: index, candidate: pcmCandidate{payload: payload, algo: algo}, err: err}
+		}(i, job)
+	}
+	ordered := make([]indexedPCMCandidate, len(jobs))
+	for range jobs {
+		result := <-results
+		ordered[result.index] = result
+	}
+	if ordered[0].err != nil {
+		return nil, 0, ordered[0].err
+	}
+	candidates := make([]pcmCandidate, 0, len(ordered))
+	for _, result := range ordered {
+		if result.err == nil {
+			candidates = append(candidates, result.candidate)
+		}
+	}
+	return pickSmallestCandidate(candidates)
+}
+
+func encodeInt16Best(samples []int16, sampleRate float64) ([]byte, wire.Algo, error) {
+	return runBestCandidates([]func() ([]byte, wire.Algo, error){
+		func() ([]byte, wire.Algo, error) {
+			segmentSize := segment.SamplesForRate(sampleRate)
+			delta, err := deltabp.EncodeSegmentedInt16(samples, segmentSize)
+			if err != nil {
+				return nil, 0, err
+			}
+			return block.Wrap(delta, wire.AlgoDeltaBitPack, block.BlockCodecBest)
+		},
+		func() ([]byte, wire.Algo, error) {
+			payload, err := rice.EncodePredictiveRiceInt16(samples)
+			return payload, wire.AlgoPredictiveRice, err
+		},
+		func() ([]byte, wire.Algo, error) {
+			payload, err := flac.EncodeInt16(samples, sampleRate)
+			return payload, wire.AlgoFLAC, err
+		},
+		func() ([]byte, wire.Algo, error) {
+			payload, err := wavpack.EncodeInt16(samples, sampleRate)
+			return payload, wire.AlgoWavPack, err
+		},
+	})
+}
+
+func encodeInt32Best(samples []int32, sampleRate float64) ([]byte, wire.Algo, error) {
+	return runBestCandidates([]func() ([]byte, wire.Algo, error){
+		func() ([]byte, wire.Algo, error) {
+			segmentSize := segment.SamplesForRate(sampleRate)
+			delta, err := deltabp.EncodeSegmentedInt32(samples, segmentSize)
+			if err != nil {
+				return nil, 0, err
+			}
+			return block.Wrap(delta, wire.AlgoDeltaBitPack, block.BlockCodecBest)
+		},
+		func() ([]byte, wire.Algo, error) {
+			payload, err := rice.EncodePredictiveRiceInt32(samples)
+			return payload, wire.AlgoPredictiveRice, err
+		},
+		func() ([]byte, wire.Algo, error) {
+			payload, err := flac.EncodeInt24(samples, sampleRate)
+			return payload, wire.AlgoFLAC, err
+		},
+		func() ([]byte, wire.Algo, error) {
+			payload, err := wavpack.EncodeInt24(samples, sampleRate)
+			return payload, wire.AlgoWavPack, err
+		},
+	})
+}
+
 func pickSmallestCandidate(candidates []pcmCandidate) ([]byte, wire.Algo, error) {
 	if len(candidates) == 0 {
 		return nil, 0, fmt.Errorf("no compression candidate produced a payload")
@@ -41,6 +122,9 @@ func pickSmallestCandidate(candidates []pcmCandidate) ([]byte, wire.Algo, error)
 //
 // 返回的 wire.Algo 是最终解码路由号，调用方必须和 payload 一起保存。
 func EncodeInt16(samples []int16, blockCodec block.BlockCodec, sampleRate float64) ([]byte, wire.Algo, error) {
+	if blockCodec == block.BlockCodecBest {
+		return encodeInt16Best(samples, sampleRate)
+	}
 	var candidates []pcmCandidate
 
 	if blockCodec != block.BlockCodecFLAC && blockCodec != block.BlockCodecWavPack {
@@ -79,6 +163,9 @@ func EncodeInt16(samples []int16, blockCodec block.BlockCodec, sampleRate float6
 // EncodeInt32 在启用的 int32 候选中选择 payload 最短的一种。
 // EEGDB 的 INT24 在线协议和 SSTable 中用 int32 承载，编码策略与 int16 类似。
 func EncodeInt32(samples []int32, blockCodec block.BlockCodec, sampleRate float64) ([]byte, wire.Algo, error) {
+	if blockCodec == block.BlockCodecBest {
+		return encodeInt32Best(samples, sampleRate)
+	}
 	var candidates []pcmCandidate
 
 	if blockCodec != block.BlockCodecFLAC && blockCodec != block.BlockCodecWavPack {
