@@ -13,19 +13,22 @@ import (
 )
 
 const (
-	graphZstdMagic         = "GZRB"
-	graphZstdVersionV1     = 1
-	graphZstdVersionV2     = 2
-	graphZstdVersion       = 3
-	graphZstdFixedHeader   = 24
-	graphZstdChannelSize   = 8
-	graphZstdSegmentSizeV1 = 12
-	graphZstdSegmentSizeV2 = 16
-	graphZstdSegmentSize   = 12
-	graphZstdDictionaryID  = 0x475a5242
-	graphZstdModeOrderMask = 0x03
-	graphZstdModeSpatial   = 0x04
-	graphZstdCountMask     = 1<<29 - 1
+	graphZstdMagic          = "GZRB"
+	graphZstdVersionV1      = 1
+	graphZstdVersionV2      = 2
+	graphZstdVersionV3      = 3
+	graphZstdVersion        = 4
+	graphZstdFixedHeader    = 24
+	graphZstdChannelSize    = 8
+	graphZstdSegmentSizeV1  = 12
+	graphZstdSegmentSizeV2  = 16
+	graphZstdSegmentSize    = 12
+	graphZstdDictionaryID   = 0x475a5242
+	graphZstdModeOrderMask  = 0x03
+	graphZstdModeSpatial    = 0x04
+	graphZstdModeExceptions = 0x08
+	graphZstdCountMaskV3    = 1<<29 - 1
+	graphZstdCountMask      = 1<<28 - 1
 )
 
 var graphZstdSegmentScales = [...]int{2, 4, 8}
@@ -40,6 +43,7 @@ type graphZstdSegment struct {
 type graphZstdFirstCandidate struct {
 	mode       uint8
 	raw        []byte
+	exceptions []byte
 	compressed []byte
 }
 
@@ -135,7 +139,7 @@ func encodeGraphZstd(channels [][]int32, channelIDs []uint16, sampleBits uint8, 
 					break
 				}
 			}
-			bundle, err := encodeAdaptiveGraphZstdBundleV3(channels, channelIDs, sampleBits, sampleRate, segmentSamples, graphParents, graphCoefficients, firstCandidate, seedMode == firstMode, dictEncoder)
+			bundle, err := encodeAdaptiveGraphZstdBundlePacked(channels, channelIDs, sampleBits, sampleRate, segmentSamples, graphParents, graphCoefficients, firstCandidate, seedMode == firstMode, graphZstdVersion, dictEncoder)
 			if err != nil {
 				return nil, err
 			}
@@ -317,18 +321,26 @@ func chooseGraphZstdFirstCandidates(channels [][]int32, parents []int16, coeffic
 				bestSize = len(compressed)
 				bestMode = mode
 			}
+			if exceptionRaw, exceptions := encodeGraphZstdExceptionRaw(raw, sampleBits); exceptionRaw != nil {
+				exceptionCompressed := packGraphZstdExceptionPayload(block.CompressZstdRaw(exceptionRaw), exceptions)
+				exceptionMode := mode | graphZstdModeExceptions
+				candidates = append(candidates, graphZstdFirstCandidate{mode: exceptionMode, raw: exceptionRaw, exceptions: exceptions, compressed: exceptionCompressed})
+				if len(exceptionCompressed) < bestSize {
+					bestSize, bestMode = len(exceptionCompressed), exceptionMode
+				}
+			}
 		}
 	}
 	return candidates, bestMode
 }
 
-func encodeAdaptiveGraphZstdBundleV3(channels [][]int32, channelIDs []uint16, sampleBits uint8, sampleRate float64, segmentSamples int, parents []int16, coefficients []int32, firstCandidate graphZstdFirstCandidate, adaptive bool, dictEncoder *zstd.Encoder) ([]byte, error) {
+func encodeAdaptiveGraphZstdBundlePacked(channels [][]int32, channelIDs []uint16, sampleBits uint8, sampleRate float64, segmentSamples int, parents []int16, coefficients []int32, firstCandidate graphZstdFirstCandidate, adaptive bool, version uint8, dictEncoder *zstd.Encoder) ([]byte, error) {
 	n, nCh := len(channels[0]), len(channels)
 	segmentCount := (n + segmentSamples - 1) / segmentSamples
 	headerSize := graphZstdFixedHeader + nCh*graphZstdChannelSize + segmentCount*graphZstdSegmentSize + 4
 	out := make([]byte, headerSize)
 	copy(out[:4], graphZstdMagic)
-	out[4], out[5] = graphZstdVersion, sampleBits
+	out[4], out[5] = version, sampleBits
 	binary.LittleEndian.PutUint16(out[6:8], uint16(nCh))
 	rate := uint32(math.Round(sampleRate))
 	if rate == 0 {
@@ -369,9 +381,23 @@ func encodeAdaptiveGraphZstdBundleV3(channels [][]int32, channelIDs []uint16, sa
 						continue
 					}
 					raw := encodeGraphZstdSegment(channels, parents, coefficients, sampleBits, start, end, spatial == 1, order)
-					compressed := dictEncoder.EncodeAll(raw, nil)
-					if bestCompressed == nil || len(compressed) < len(bestCompressed) {
-						bestRaw, bestCompressed, bestMode = raw, compressed, mode
+					candidates := []graphZstdFirstCandidate{{mode: mode, raw: raw}}
+					if version == graphZstdVersion {
+						if exceptionRaw, exceptions := encodeGraphZstdExceptionRaw(raw, sampleBits); exceptionRaw != nil {
+							candidates = append(candidates, graphZstdFirstCandidate{mode: mode | graphZstdModeExceptions, raw: exceptionRaw, exceptions: exceptions})
+						}
+					}
+					for _, candidate := range candidates {
+						if candidate.raw == nil || !adaptive && candidate.mode != firstCandidate.mode {
+							continue
+						}
+						compressed := dictEncoder.EncodeAll(candidate.raw, nil)
+						if candidate.mode&graphZstdModeExceptions != 0 {
+							compressed = packGraphZstdExceptionPayload(compressed, candidate.exceptions)
+						}
+						if bestCompressed == nil || len(compressed) < len(bestCompressed) {
+							bestRaw, bestCompressed, bestMode = candidate.raw, compressed, candidate.mode
+						}
 					}
 				}
 			}
@@ -385,7 +411,11 @@ func encodeAdaptiveGraphZstdBundleV3(channels [][]int32, channelIDs []uint16, sa
 			}
 		}
 		entry := segmentTable + segIndex*graphZstdSegmentSize
-		packedCount := uint32(end-start) | uint32(bestMode)<<29
+		modeShift := uint(29)
+		if version == graphZstdVersion {
+			modeShift = 28
+		}
+		packedCount := uint32(end-start) | uint32(bestMode)<<modeShift
 		binary.LittleEndian.PutUint32(out[entry:entry+4], packedCount)
 		binary.LittleEndian.PutUint32(out[entry+4:entry+8], uint32(len(out)))
 		binary.LittleEndian.PutUint32(out[entry+8:entry+12], uint32(len(bestCompressed)))
@@ -490,8 +520,185 @@ func encodeGraphZstdSegment(channels [][]int32, parents []int16, coefficients []
 	return out
 }
 
+func encodeGraphZstdExceptionRaw(raw []byte, sampleBits uint8) ([]byte, []byte) {
+	bytesPerSample := int(sampleBits+7) / 8
+	words := len(raw) / bytesPerSample
+	if words < 2 || words*bytesPerSample != len(raw) {
+		return nil, nil
+	}
+	var histogram [25]int
+	for i := 0; i < words; i++ {
+		off := i * bytesPerSample
+		var value uint32
+		if sampleBits == 16 {
+			value = uint32(binary.LittleEndian.Uint16(raw[off : off+2]))
+		} else {
+			value = uint32(raw[off]) | uint32(raw[off+1])<<8 | uint32(raw[off+2])<<16
+		}
+		signed := int64(signSample(value, sampleBits))
+		if signed < 0 {
+			signed = -signed
+		}
+		histogram[bits.Len64(uint64(signed))]++
+	}
+	maxExceptions := max(2, words/64)
+	selected, cutoffBits := 0, 0
+	for bit := int(sampleBits); bit >= 2; bit-- {
+		if selected+histogram[bit] > maxExceptions {
+			break
+		}
+		selected += histogram[bit]
+		if histogram[bit] != 0 {
+			cutoffBits = bit
+		}
+	}
+	if selected < 2 || cutoffBits == 0 {
+		return nil, nil
+	}
+	threshold := int64(1<<(cutoffBits-1)) - 1
+	mainValues := make([]uint32, words)
+	bitWidth := 1
+	exceptions := make([]byte, 1, 1+selected*(bytesPerSample+2)+binary.MaxVarintLen32)
+	exceptions = binary.AppendUvarint(exceptions, uint64(selected))
+	previous := 0
+	written := 0
+	for i := 0; i < words; i++ {
+		off := i * bytesPerSample
+		var value uint32
+		if sampleBits == 16 {
+			value = uint32(binary.LittleEndian.Uint16(raw[off : off+2]))
+		} else {
+			value = uint32(raw[off]) | uint32(raw[off+1])<<8 | uint32(raw[off+2])<<16
+		}
+		signed := int64(signSample(value, sampleBits))
+		magnitude := signed
+		if magnitude < 0 {
+			magnitude = -magnitude
+		}
+		if magnitude <= threshold {
+			zigzag := uint32(signed<<1) ^ uint32(signed>>63)
+			mainValues[i] = zigzag
+			bitWidth = max(bitWidth, bits.Len32(zigzag))
+			continue
+		}
+		delta := i
+		if written > 0 {
+			delta -= previous
+		}
+		exceptions = binary.AppendUvarint(exceptions, uint64(delta))
+		exceptions = append(exceptions, raw[off:off+bytesPerSample]...)
+		previous = i
+		written++
+	}
+	if written != selected {
+		return nil, nil
+	}
+	exceptions[0] = byte(bitWidth)
+	main := make([]byte, 0, (words*bitWidth+7)/8)
+	var accumulator uint64
+	var accumulatorBits uint
+	for _, value := range mainValues {
+		accumulator |= uint64(value) << accumulatorBits
+		accumulatorBits += uint(bitWidth)
+		for accumulatorBits >= 8 {
+			main = append(main, byte(accumulator))
+			accumulator >>= 8
+			accumulatorBits -= 8
+		}
+	}
+	if accumulatorBits != 0 {
+		main = append(main, byte(accumulator))
+	}
+	return main, exceptions
+}
+
+func packGraphZstdExceptionPayload(compressed, exceptions []byte) []byte {
+	out := make([]byte, 4, 4+len(compressed)+len(exceptions))
+	binary.LittleEndian.PutUint32(out, uint32(len(compressed)))
+	out = append(out, compressed...)
+	out = append(out, exceptions...)
+	return out
+}
+
+func splitGraphZstdExceptionPayload(payload []byte) ([]byte, []byte, error) {
+	if len(payload) < 5 {
+		return nil, nil, fmt.Errorf("gzrb: truncated exception payload")
+	}
+	compressedSize := int(binary.LittleEndian.Uint32(payload[:4]))
+	if compressedSize <= 0 || compressedSize > len(payload)-5 {
+		return nil, nil, fmt.Errorf("gzrb: invalid exception payload")
+	}
+	return payload[4 : 4+compressedSize], payload[4+compressedSize:], nil
+}
+
+func restoreGraphZstdExceptions(raw, exceptions []byte, expected int, sampleBits uint8) ([]byte, error) {
+	bytesPerSample := int(sampleBits+7) / 8
+	if expected <= 0 || expected%bytesPerSample != 0 || len(exceptions) < 2 {
+		return nil, fmt.Errorf("gzrb: invalid exception stream")
+	}
+	bitWidth := int(exceptions[0])
+	exceptions = exceptions[1:]
+	words := expected / bytesPerSample
+	if bitWidth <= 0 || bitWidth > int(sampleBits) || len(raw) != (words*bitWidth+7)/8 {
+		return nil, fmt.Errorf("gzrb: invalid exception bit width")
+	}
+	residuals := make([]byte, expected)
+	var accumulator uint64
+	var accumulatorBits uint
+	rawOffset := 0
+	mask := uint64(1<<bitWidth) - 1
+	for i := 0; i < words; i++ {
+		for accumulatorBits < uint(bitWidth) {
+			accumulator |= uint64(raw[rawOffset]) << accumulatorBits
+			rawOffset++
+			accumulatorBits += 8
+		}
+		zigzag := uint32(accumulator & mask)
+		accumulator >>= uint(bitWidth)
+		accumulatorBits -= uint(bitWidth)
+		value := uint32(int32(zigzag>>1) ^ -int32(zigzag&1))
+		off := i * bytesPerSample
+		if sampleBits == 16 {
+			binary.LittleEndian.PutUint16(residuals[off:off+2], uint16(value))
+		} else {
+			residuals[off], residuals[off+1], residuals[off+2] = byte(value), byte(value>>8), byte(value>>16)
+		}
+	}
+	count, n := binary.Uvarint(exceptions)
+	if n <= 0 || count == 0 || count > uint64(expected/bytesPerSample) {
+		return nil, fmt.Errorf("gzrb: invalid exception count")
+	}
+	exceptions = exceptions[n:]
+	position := 0
+	for i := uint64(0); i < count; i++ {
+		delta, used := binary.Uvarint(exceptions)
+		if used <= 0 || delta > uint64(words) {
+			return nil, fmt.Errorf("gzrb: invalid exception position")
+		}
+		exceptions = exceptions[used:]
+		if i == 0 {
+			position = int(delta)
+		} else {
+			if delta == 0 || int(delta) > words-position-1 {
+				return nil, fmt.Errorf("gzrb: duplicate exception position")
+			}
+			position += int(delta)
+		}
+		off := position * bytesPerSample
+		if position < 0 || off+bytesPerSample > expected || len(exceptions) < bytesPerSample {
+			return nil, fmt.Errorf("gzrb: exception position out of range")
+		}
+		copy(residuals[off:off+bytesPerSample], exceptions[:bytesPerSample])
+		exceptions = exceptions[bytesPerSample:]
+	}
+	if len(exceptions) != 0 {
+		return nil, fmt.Errorf("gzrb: trailing exception data")
+	}
+	return residuals, nil
+}
+
 func ParseGraphZstd(data []byte) (GraphZstdHeader, error) {
-	if len(data) < graphZstdFixedHeader+4+4 || string(data[:4]) != graphZstdMagic || data[4] != graphZstdVersionV1 && data[4] != graphZstdVersionV2 && data[4] != graphZstdVersion {
+	if len(data) < graphZstdFixedHeader+4+4 || string(data[:4]) != graphZstdMagic || data[4] != graphZstdVersionV1 && data[4] != graphZstdVersionV2 && data[4] != graphZstdVersionV3 && data[4] != graphZstdVersion {
 		return GraphZstdHeader{}, fmt.Errorf("gzrb: invalid header")
 	}
 	version := data[4]
@@ -549,9 +756,15 @@ func ParseGraphZstd(data []byte) (GraphZstdHeader, error) {
 			if s.mode&^uint8(graphZstdModeSpatial|graphZstdModeOrderMask) != 0 || s.mode&graphZstdModeOrderMask > 2 || data[off+13] != 0 || data[off+14] != 0 || data[off+15] != 0 {
 				return GraphZstdHeader{}, fmt.Errorf("gzrb: invalid segment mode %d", i)
 			}
+		} else if version == graphZstdVersionV3 {
+			s.count = packedCount & graphZstdCountMaskV3
+			s.mode = uint8(packedCount >> 29)
+			if s.mode&graphZstdModeOrderMask > 2 {
+				return GraphZstdHeader{}, fmt.Errorf("gzrb: invalid segment mode %d", i)
+			}
 		} else {
 			s.count = packedCount & graphZstdCountMask
-			s.mode = uint8(packedCount >> 29)
+			s.mode = uint8(packedCount >> 28)
 			if s.mode&graphZstdModeOrderMask > 2 {
 				return GraphZstdHeader{}, fmt.Errorf("gzrb: invalid segment mode %d", i)
 			}
@@ -662,13 +875,26 @@ func decodeGraphZstdChannelsWithHeader(bundle []byte, h GraphZstdHeader, channel
 		segEnd := position + int(s.count)
 		if segEnd > start && position < end {
 			compressed := bundle[int(s.offset) : int(s.offset)+int(s.size)]
+			var exceptions []byte
+			if s.mode&graphZstdModeExceptions != 0 {
+				compressed, exceptions, err = splitGraphZstdExceptionPayload(compressed)
+				if err != nil {
+					return nil, err
+				}
+			}
 			var raw []byte
 			if segIndex == 0 {
 				raw, err = block.DecompressZstdRaw(compressed)
 			} else {
 				if dictionary == nil {
 					first := h.Segments[0]
-					dictionary, err = block.DecompressZstdRaw(bundle[int(first.offset) : int(first.offset)+int(first.size)])
+					firstCompressed := bundle[int(first.offset) : int(first.offset)+int(first.size)]
+					if first.mode&graphZstdModeExceptions != 0 {
+						firstCompressed, _, err = splitGraphZstdExceptionPayload(firstCompressed)
+					}
+					if err == nil {
+						dictionary, err = block.DecompressZstdRaw(firstCompressed)
+					}
 					if err == nil {
 						dictDecoder, err = zstd.NewReader(nil, zstd.WithDecoderMaxMemory(block.MaxInnerSize), zstd.WithDecoderDictRaw(graphZstdDictionaryID, dictionary))
 					}
@@ -679,6 +905,13 @@ func decodeGraphZstdChannelsWithHeader(bundle []byte, h GraphZstdHeader, channel
 			}
 			if err != nil {
 				return nil, fmt.Errorf("gzrb: zstd: %w", err)
+			}
+			if s.mode&graphZstdModeExceptions != 0 {
+				expectedRaw := int(s.count) * len(h.ChannelIDs) * int((h.BitsPerSample+7)/8)
+				raw, err = restoreGraphZstdExceptions(raw, exceptions, expectedRaw, h.BitsPerSample)
+				if err != nil {
+					return nil, err
+				}
 			}
 			values, err := decodeGraphZstdSegment(raw, h, int(s.count), channelIndices, s.mode&graphZstdModeSpatial != 0, s.mode&graphZstdModeOrderMask)
 			if err != nil {

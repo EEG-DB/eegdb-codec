@@ -4,6 +4,7 @@ import (
 	"math"
 	"testing"
 
+	"github.com/eegdb/eegdb-codec/internal/codec/block"
 	"github.com/klauspost/compress/zstd"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -168,6 +169,93 @@ func TestGraphZstdEncoderReuseDoesNotLeakDictionary(t *testing.T) {
 	}
 }
 
+func TestGraphZstdExceptionSideStream(t *testing.T) {
+	const (
+		n          = 4096
+		sampleRate = 256
+	)
+	channels := make([][]int16, 8)
+	ids := make([]uint16, len(channels))
+	for ch := range channels {
+		ids[ch] = uint16(ch + 1)
+		channels[ch] = make([]int16, n)
+		for i := range channels[ch] {
+			base := 1200*math.Sin(2*math.Pi*8*float64(i)/sampleRate) + float64((i+ch)%5-2)
+			channels[ch][i] = int16(math.Round(base))
+		}
+		for i := 311 + ch*7; i < n; i += 997 {
+			channels[ch][i] = int16(28000 - ch*317)
+		}
+	}
+	bundle, err := EncodeGraphZstdInt16(channels, ids, sampleRate)
+	require.NoError(t, err)
+	values := make([][]int32, len(channels))
+	for ch := range channels {
+		values[ch] = make([]int32, n)
+		for i, value := range channels[ch] {
+			values[ch][i] = int32(value)
+		}
+	}
+	parents, coefficients := chooseGraphZstdParents(values, 16)
+	shortValues := make([][]int32, len(values))
+	for ch := range values {
+		shortValues[ch] = values[ch][:2048]
+	}
+	raw := encodeGraphZstdSegment(shortValues, parents, coefficients, 16, 0, 2048, true, 0)
+	main, side := encodeGraphZstdExceptionRaw(raw, 16)
+	require.NotNil(t, main)
+	exceptionCompressed := packGraphZstdExceptionPayload(block.CompressZstdRaw(main), side)
+	assert.Less(t, len(exceptionCompressed), len(block.CompressZstdRaw(raw)))
+	first := graphZstdFirstCandidate{mode: graphZstdModeSpatial | graphZstdModeExceptions, raw: main, exceptions: side, compressed: exceptionCompressed}
+	exceptionBundle, err := encodeAdaptiveGraphZstdBundlePacked(shortValues, ids, 16, sampleRate, 2048, parents, coefficients, first, false, graphZstdVersion, newGraphZstdTestEncoder(t))
+	require.NoError(t, err)
+	exceptionHeader, err := ParseGraphZstd(exceptionBundle)
+	require.NoError(t, err)
+	require.Len(t, exceptionHeader.Segments, 1)
+	assert.NotZero(t, exceptionHeader.Segments[0].mode&graphZstdModeExceptions)
+	exceptionDecoded, err := DecodeGraphZstdInt16AllChannels(exceptionBundle, 173, 1901)
+	require.NoError(t, err)
+	for ch := range channels {
+		assert.Equal(t, channels[ch][173:1901], exceptionDecoded[ch])
+	}
+	h, err := ParseGraphZstd(bundle)
+	require.NoError(t, err)
+	require.Equal(t, uint8(graphZstdVersion), h.Version)
+	decoded, err := DecodeGraphZstdInt16AllChannels(bundle, 173, 3501)
+	require.NoError(t, err)
+	for ch := range channels {
+		assert.Equal(t, channels[ch][173:3501], decoded[ch])
+	}
+}
+
+func TestGraphZstdV3BackwardCompatibility(t *testing.T) {
+	channels := [][]int32{
+		make([]int32, 1024),
+		make([]int32, 1024),
+	}
+	for i := range channels[0] {
+		channels[0][i] = int32(i*i - 300*i)
+		channels[1][i] = channels[0][i] + int32(i%7)
+	}
+	parents, coefficients := chooseGraphZstdParents(channels, 16)
+	firstRaw := encodeGraphZstdSegment(channels, parents, coefficients, 16, 0, 512, true, 2)
+	first := graphZstdFirstCandidate{mode: graphZstdModeSpatial | 2, raw: firstRaw, compressed: block.CompressZstdRaw(firstRaw)}
+	bundle, err := encodeAdaptiveGraphZstdBundlePacked(channels, []uint16{1, 2}, 16, 256, 512, parents, coefficients, first, false, graphZstdVersionV3, newGraphZstdTestEncoder(t))
+	require.NoError(t, err)
+	h, err := ParseGraphZstd(bundle)
+	require.NoError(t, err)
+	assert.Equal(t, uint8(graphZstdVersionV3), h.Version)
+	decoded, err := DecodeGraphZstdInt16AllChannels(bundle, 19, 811)
+	require.NoError(t, err)
+	for ch := range channels {
+		expected := make([]int16, 811-19)
+		for i, value := range channels[ch][19:811] {
+			expected[i] = int16(value)
+		}
+		assert.Equal(t, expected, decoded[ch])
+	}
+}
+
 func TestGraphZstdInt24RoundTripExtremes(t *testing.T) {
 	channels := [][]int32{
 		{-8388608, 8388607, -1, 0, 1, 7000000, -7000000},
@@ -190,6 +278,22 @@ func TestGraphZstdInt24RoundTripExtremes(t *testing.T) {
 	v2All, err := DecodeGraphZstdInt24AllChannels(v2Bundle, 0, len(channels[0]))
 	require.NoError(t, err)
 	assert.Equal(t, channels, v2All)
+
+	raw := make([]byte, 0, 256*3)
+	for i := 0; i < 256; i++ {
+		value := int32(i%9 - 4)
+		if i == 71 || i == 199 {
+			value = 8_000_000 - int32(i)
+		}
+		raw = append(raw, byte(value), byte(value>>8), byte(value>>16))
+	}
+	main, exceptions := encodeGraphZstdExceptionRaw(raw, 24)
+	require.NotNil(t, main)
+	restored, err := restoreGraphZstdExceptions(main, exceptions, len(raw), 24)
+	require.NoError(t, err)
+	assert.Equal(t, raw, restored)
+	_, err = restoreGraphZstdExceptions(main, exceptions[:len(exceptions)-1], len(raw), 24)
+	assert.Error(t, err)
 }
 
 func TestGraphZstdRejectsCorruption(t *testing.T) {
