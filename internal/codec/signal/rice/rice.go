@@ -6,7 +6,7 @@ import (
 )
 
 const predictiveRiceMagic = "ERCE"
-const predictiveRicePartitionSize = 256
+const predictiveRicePartitionSize = 2048
 const predictiveRiceVersion = 1
 
 const (

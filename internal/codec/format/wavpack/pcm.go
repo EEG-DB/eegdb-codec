@@ -48,7 +48,7 @@ func encodePCM(samples []int32, bits int, sampleRate float64) ([]byte, error) {
 		Bytes_per_sample: bytesPerSample,
 		Num_channels:     1,
 		Sample_rate:      rate,
-		Flags:            wvencode.CONFIG_HIGH_FLAG,
+		Flags:            wvencode.CONFIG_VERY_HIGH_FLAG,
 	}
 	if wvencode.WavpackSetConfiguration(wpc, cfg, uint(n)) == wvencode.FALSE {
 		return nil, fmt.Errorf("wavpack config: %s", wvencode.WavpackGetErrorMessage(wpc))
