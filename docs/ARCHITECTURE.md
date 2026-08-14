@@ -187,6 +187,8 @@ make codec-wheel   →  把 so + Python 打成 wheel
 | `0x1A` | UVQuantize | 浮点 µV → 整数 PCM |
 | `0x1B` | GraphZstd | 每段自适应空间预测与 0/1/2 阶时间残差 + 2/4/8 秒分段 + 共享字典 Zstd；支持单通道随机读取和全通道批量解码 |
 
+GraphZstd v3 将预测模式打包进 12 字节分段索引，并保留 v1/v2 解码兼容；编码时用自适应路径与固定图/时间二阶保证路径共同择优，避免压缩比回退。
+
 ## 代码生成
 
 ```bash

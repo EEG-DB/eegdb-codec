@@ -90,6 +90,7 @@ func TestGraphZstdAdaptiveSegmentsNeverExceedFixedFourSecondBundle(t *testing.T)
 
 	h, err := ParseGraphZstd(adaptive)
 	require.NoError(t, err)
+	assert.Equal(t, uint8(graphZstdVersion), h.Version)
 	assert.Contains(t, []uint32{2 * sampleRate, 4 * sampleRate, 8 * sampleRate}, h.SegmentSamples)
 	t.Logf("fixed=%d adaptive=%d segment_samples=%d", min(len(fixedGraph), len(fixedTemporal)), len(adaptive), h.SegmentSamples)
 }
@@ -117,11 +118,11 @@ func TestGraphZstdV2SelectsPerSegmentModes(t *testing.T) {
 		}
 	}
 	parents, coefficients := chooseGraphZstdParents(channels, 16)
-	bundle, err := encodeAdaptiveGraphZstdBundle(channels, ids, 16, segmentSamples, segmentSamples, parents, coefficients, newGraphZstdTestEncoder(t))
+	bundle, err := encodeAdaptiveGraphZstdBundleV2(channels, ids, 16, segmentSamples, segmentSamples, parents, coefficients, newGraphZstdTestEncoder(t))
 	require.NoError(t, err)
 	h, err := ParseGraphZstd(bundle)
 	require.NoError(t, err)
-	require.Equal(t, uint8(graphZstdVersion), h.Version)
+	require.Equal(t, uint8(graphZstdVersionV2), h.Version)
 	require.Len(t, h.Segments, 3)
 	modes := make(map[uint8]struct{})
 	for _, segment := range h.Segments {
@@ -153,7 +154,7 @@ func TestGraphZstdEncoderReuseDoesNotLeakDictionary(t *testing.T) {
 			}
 		}
 		parents, coefficients := chooseGraphZstdParents(channels, 16)
-		bundle, err := encodeAdaptiveGraphZstdBundle(channels, ids, 16, 256, 512, parents, coefficients, encoder)
+		bundle, err := encodeAdaptiveGraphZstdBundleV2(channels, ids, 16, 256, 512, parents, coefficients, encoder)
 		require.NoError(t, err)
 		decoded, err := DecodeGraphZstdInt16AllChannels(bundle, 0, 1024)
 		require.NoError(t, err)
@@ -184,7 +185,7 @@ func TestGraphZstdInt24RoundTripExtremes(t *testing.T) {
 		assert.Equal(t, channels[ch][1:len(channels[ch])-1], all[ch])
 	}
 	parents, coefficients := chooseGraphZstdParents(channels, 24)
-	v2Bundle, err := encodeAdaptiveGraphZstdBundle(channels, []uint16{1, 2, 3}, 24, 2, len(channels[0]), parents, coefficients, newGraphZstdTestEncoder(t))
+	v2Bundle, err := encodeAdaptiveGraphZstdBundleV2(channels, []uint16{1, 2, 3}, 24, 2, len(channels[0]), parents, coefficients, newGraphZstdTestEncoder(t))
 	require.NoError(t, err)
 	v2All, err := DecodeGraphZstdInt24AllChannels(v2Bundle, 0, len(channels[0]))
 	require.NoError(t, err)
