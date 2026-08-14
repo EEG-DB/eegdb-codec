@@ -1,6 +1,7 @@
 package codec
 
 import (
+	"bytes"
 	"encoding/binary"
 	"fmt"
 	"hash/crc32"
@@ -119,27 +120,28 @@ func encodeGraphZstd(channels [][]int32, channelIDs []uint16, sampleBits uint8, 
 			continue
 		}
 		previousSegmentSamples = segmentSamples
-		firstCandidates, firstMode := chooseGraphZstdFirstCandidates(channels, graphParents, graphCoefficients, sampleBits, segmentSamples)
-		seedModes := []uint8{firstMode, 2}
-		if hasGraphZstdParents(graphParents) {
-			seedModes = append(seedModes, graphZstdModeSpatial|2)
+		firstCandidates, bestFirst := chooseGraphZstdFirstCandidates(channels, graphParents, graphCoefficients, sampleBits, segmentSamples)
+		seedCandidates := []graphZstdFirstCandidate{bestFirst}
+		for _, fallbackMode := range []uint8{2, graphZstdModeSpatial | 2} {
+			if fallbackMode&graphZstdModeSpatial != 0 && !hasGraphZstdParents(graphParents) {
+				continue
+			}
+			for _, candidate := range firstCandidates {
+				if candidate.mode == fallbackMode {
+					seedCandidates = append(seedCandidates, candidate)
+					break
+				}
+			}
 		}
-		for i, seedMode := range seedModes {
+		for i, firstCandidate := range seedCandidates {
 			duplicate := false
-			for _, previous := range seedModes[:i] {
-				duplicate = duplicate || seedMode == previous
+			for _, previous := range seedCandidates[:i] {
+				duplicate = duplicate || firstCandidate.mode == previous.mode && bytes.Equal(firstCandidate.raw, previous.raw) && bytes.Equal(firstCandidate.exceptions, previous.exceptions)
 			}
 			if duplicate {
 				continue
 			}
-			var firstCandidate graphZstdFirstCandidate
-			for _, candidate := range firstCandidates {
-				if candidate.mode == seedMode {
-					firstCandidate = candidate
-					break
-				}
-			}
-			bundle, err := encodeAdaptiveGraphZstdBundlePacked(channels, channelIDs, sampleBits, sampleRate, segmentSamples, graphParents, graphCoefficients, firstCandidate, seedMode == firstMode, graphZstdVersion, dictEncoder)
+			bundle, err := encodeAdaptiveGraphZstdBundlePacked(channels, channelIDs, sampleBits, sampleRate, segmentSamples, graphParents, graphCoefficients, firstCandidate, i == 0, graphZstdVersion, dictEncoder)
 			if err != nil {
 				return nil, err
 			}
@@ -299,10 +301,10 @@ func hasGraphZstdParents(parents []int16) bool {
 	return false
 }
 
-func chooseGraphZstdFirstCandidates(channels [][]int32, parents []int16, coefficients []int32, sampleBits uint8, segmentSamples int) ([]graphZstdFirstCandidate, uint8) {
+func chooseGraphZstdFirstCandidates(channels [][]int32, parents []int16, coefficients []int32, sampleBits uint8, segmentSamples int) ([]graphZstdFirstCandidate, graphZstdFirstCandidate) {
 	end := min(segmentSamples, len(channels[0]))
 	bestSize := int(^uint(0) >> 1)
-	var bestMode uint8
+	var best graphZstdFirstCandidate
 	var candidates []graphZstdFirstCandidate
 	spatialVariants := 1
 	if hasGraphZstdParents(parents) {
@@ -316,22 +318,25 @@ func chooseGraphZstdFirstCandidates(channels [][]int32, parents []int16, coeffic
 			if spatial == 1 {
 				mode |= graphZstdModeSpatial
 			}
-			candidates = append(candidates, graphZstdFirstCandidate{mode: mode, raw: raw, compressed: compressed})
+			candidate := graphZstdFirstCandidate{mode: mode, raw: raw, compressed: compressed}
+			candidates = append(candidates, candidate)
 			if len(compressed) < bestSize {
 				bestSize = len(compressed)
-				bestMode = mode
+				best = candidate
 			}
-			if exceptionRaw, exceptions := encodeGraphZstdExceptionRaw(raw, sampleBits); exceptionRaw != nil {
+			for _, exceptionCandidate := range encodeGraphZstdExceptionCandidates(raw, sampleBits) {
+				exceptionRaw, exceptions := exceptionCandidate.raw, exceptionCandidate.exceptions
 				exceptionCompressed := packGraphZstdExceptionPayload(block.CompressZstdRaw(exceptionRaw), exceptions)
 				exceptionMode := mode | graphZstdModeExceptions
-				candidates = append(candidates, graphZstdFirstCandidate{mode: exceptionMode, raw: exceptionRaw, exceptions: exceptions, compressed: exceptionCompressed})
+				candidate := graphZstdFirstCandidate{mode: exceptionMode, raw: exceptionRaw, exceptions: exceptions, compressed: exceptionCompressed}
+				candidates = append(candidates, candidate)
 				if len(exceptionCompressed) < bestSize {
-					bestSize, bestMode = len(exceptionCompressed), exceptionMode
+					bestSize, best = len(exceptionCompressed), candidate
 				}
 			}
 		}
 	}
-	return candidates, bestMode
+	return candidates, best
 }
 
 func encodeAdaptiveGraphZstdBundlePacked(channels [][]int32, channelIDs []uint16, sampleBits uint8, sampleRate float64, segmentSamples int, parents []int16, coefficients []int32, firstCandidate graphZstdFirstCandidate, adaptive bool, version uint8, dictEncoder *zstd.Encoder) ([]byte, error) {
@@ -383,8 +388,8 @@ func encodeAdaptiveGraphZstdBundlePacked(channels [][]int32, channelIDs []uint16
 					raw := encodeGraphZstdSegment(channels, parents, coefficients, sampleBits, start, end, spatial == 1, order)
 					candidates := []graphZstdFirstCandidate{{mode: mode, raw: raw}}
 					if version == graphZstdVersion {
-						if exceptionRaw, exceptions := encodeGraphZstdExceptionRaw(raw, sampleBits); exceptionRaw != nil {
-							candidates = append(candidates, graphZstdFirstCandidate{mode: mode | graphZstdModeExceptions, raw: exceptionRaw, exceptions: exceptions})
+						for _, exceptionCandidate := range encodeGraphZstdExceptionCandidates(raw, sampleBits) {
+							candidates = append(candidates, graphZstdFirstCandidate{mode: mode | graphZstdModeExceptions, raw: exceptionCandidate.raw, exceptions: exceptionCandidate.exceptions})
 						}
 					}
 					for _, candidate := range candidates {
@@ -521,10 +526,36 @@ func encodeGraphZstdSegment(channels [][]int32, parents []int16, coefficients []
 }
 
 func encodeGraphZstdExceptionRaw(raw []byte, sampleBits uint8) ([]byte, []byte) {
+	candidate := encodeGraphZstdExceptionRawBudget(raw, sampleBits, 64)
+	return candidate.raw, candidate.exceptions
+}
+
+func encodeGraphZstdExceptionCandidates(raw []byte, sampleBits uint8) []graphZstdFirstCandidate {
+	var candidates []graphZstdFirstCandidate
+	for _, divisor := range [...]int{0, 256, 128, 64, 32} {
+		candidate := encodeGraphZstdExceptionRawBudget(raw, sampleBits, divisor)
+		if candidate.raw == nil {
+			continue
+		}
+		duplicate := false
+		for _, previous := range candidates {
+			if bytes.Equal(candidate.raw, previous.raw) && bytes.Equal(candidate.exceptions, previous.exceptions) {
+				duplicate = true
+				break
+			}
+		}
+		if !duplicate {
+			candidates = append(candidates, candidate)
+		}
+	}
+	return candidates
+}
+
+func encodeGraphZstdExceptionRawBudget(raw []byte, sampleBits uint8, divisor int) graphZstdFirstCandidate {
 	bytesPerSample := int(sampleBits+7) / 8
 	words := len(raw) / bytesPerSample
 	if words < 2 || words*bytesPerSample != len(raw) {
-		return nil, nil
+		return graphZstdFirstCandidate{}
 	}
 	var histogram [25]int
 	for i := 0; i < words; i++ {
@@ -541,19 +572,26 @@ func encodeGraphZstdExceptionRaw(raw []byte, sampleBits uint8) ([]byte, []byte) 
 		}
 		histogram[bits.Len64(uint64(signed))]++
 	}
-	maxExceptions := max(2, words/64)
+	maxExceptions := 0
+	if divisor > 0 {
+		maxExceptions = max(2, words/divisor)
+	}
 	selected, cutoffBits := 0, 0
-	for bit := int(sampleBits); bit >= 2; bit-- {
-		if selected+histogram[bit] > maxExceptions {
-			break
-		}
-		selected += histogram[bit]
-		if histogram[bit] != 0 {
-			cutoffBits = bit
+	if maxExceptions == 0 {
+		cutoffBits = int(sampleBits) + 1
+	} else {
+		for bit := int(sampleBits); bit >= 2; bit-- {
+			if selected+histogram[bit] > maxExceptions {
+				break
+			}
+			selected += histogram[bit]
+			if histogram[bit] != 0 {
+				cutoffBits = bit
+			}
 		}
 	}
-	if selected < 2 || cutoffBits == 0 {
-		return nil, nil
+	if maxExceptions > 0 && (selected < 2 || cutoffBits == 0) {
+		return graphZstdFirstCandidate{}
 	}
 	threshold := int64(1<<(cutoffBits-1)) - 1
 	mainValues := make([]uint32, words)
@@ -591,7 +629,7 @@ func encodeGraphZstdExceptionRaw(raw []byte, sampleBits uint8) ([]byte, []byte) 
 		written++
 	}
 	if written != selected {
-		return nil, nil
+		return graphZstdFirstCandidate{}
 	}
 	exceptions[0] = byte(bitWidth)
 	main := make([]byte, 0, (words*bitWidth+7)/8)
@@ -609,7 +647,7 @@ func encodeGraphZstdExceptionRaw(raw []byte, sampleBits uint8) ([]byte, []byte) 
 	if accumulatorBits != 0 {
 		main = append(main, byte(accumulator))
 	}
-	return main, exceptions
+	return graphZstdFirstCandidate{raw: main, exceptions: exceptions}
 }
 
 func packGraphZstdExceptionPayload(compressed, exceptions []byte) []byte {
@@ -665,7 +703,7 @@ func restoreGraphZstdExceptions(raw, exceptions []byte, expected int, sampleBits
 		}
 	}
 	count, n := binary.Uvarint(exceptions)
-	if n <= 0 || count == 0 || count > uint64(expected/bytesPerSample) {
+	if n <= 0 || count > uint64(expected/bytesPerSample) {
 		return nil, fmt.Errorf("gzrb: invalid exception count")
 	}
 	exceptions = exceptions[n:]

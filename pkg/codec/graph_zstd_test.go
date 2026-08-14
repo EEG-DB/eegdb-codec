@@ -1,6 +1,7 @@
 package codec
 
 import (
+	"encoding/binary"
 	"math"
 	"testing"
 
@@ -226,6 +227,35 @@ func TestGraphZstdExceptionSideStream(t *testing.T) {
 	for ch := range channels {
 		assert.Equal(t, channels[ch][173:3501], decoded[ch])
 	}
+}
+
+func TestGraphZstdExceptionBudgetsAdaptToArtifactDensity(t *testing.T) {
+	const words = 4096
+	raw := make([]byte, 0, words*2)
+	state := uint32(17)
+	for i := 0; i < words; i++ {
+		state = state*1664525 + 1013904223
+		value := int16(int(state>>24)%201 - 100)
+		if i%41 == 0 {
+			value = int16(3000 + i%997)
+		}
+		raw = binary.LittleEndian.AppendUint16(raw, uint16(value))
+	}
+	_, singleSide := encodeGraphZstdExceptionRaw(raw, 16)
+	assert.Nil(t, singleSide)
+	normalSize := len(block.CompressZstdRaw(raw))
+	bestSize := normalSize
+	bestCount := uint64(0)
+	for _, candidate := range encodeGraphZstdExceptionCandidates(raw, 16) {
+		payload := packGraphZstdExceptionPayload(block.CompressZstdRaw(candidate.raw), candidate.exceptions)
+		if len(payload) < bestSize {
+			bestSize = len(payload)
+			bestCount, _ = binary.Uvarint(candidate.exceptions[1:])
+		}
+	}
+	assert.Less(t, bestSize, normalSize)
+	assert.Greater(t, bestCount, uint64(words/64))
+	t.Logf("normal=%d adaptive=%d exceptions=%d", normalSize, bestSize, bestCount)
 }
 
 func TestGraphZstdV3BackwardCompatibility(t *testing.T) {
