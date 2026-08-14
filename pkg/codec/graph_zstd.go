@@ -37,6 +37,12 @@ type graphZstdSegment struct {
 	mode   uint8
 }
 
+type graphZstdFirstCandidate struct {
+	mode       uint8
+	raw        []byte
+	compressed []byte
+}
+
 // GraphZstdHeader describes a segmented graph-residual Zstd bundle.
 type GraphZstdHeader struct {
 	Version         uint8
@@ -109,7 +115,7 @@ func encodeGraphZstd(channels [][]int32, channelIDs []uint16, sampleBits uint8, 
 			continue
 		}
 		previousSegmentSamples = segmentSamples
-		firstMode := chooseGraphZstdFirstMode(channels, graphParents, graphCoefficients, sampleBits, segmentSamples)
+		firstCandidates, firstMode := chooseGraphZstdFirstCandidates(channels, graphParents, graphCoefficients, sampleBits, segmentSamples)
 		seedModes := []uint8{firstMode, 2}
 		if hasGraphZstdParents(graphParents) {
 			seedModes = append(seedModes, graphZstdModeSpatial|2)
@@ -122,7 +128,14 @@ func encodeGraphZstd(channels [][]int32, channelIDs []uint16, sampleBits uint8, 
 			if duplicate {
 				continue
 			}
-			bundle, err := encodeAdaptiveGraphZstdBundleV3(channels, channelIDs, sampleBits, sampleRate, segmentSamples, graphParents, graphCoefficients, seedMode, seedMode == firstMode, dictEncoder)
+			var firstCandidate graphZstdFirstCandidate
+			for _, candidate := range firstCandidates {
+				if candidate.mode == seedMode {
+					firstCandidate = candidate
+					break
+				}
+			}
+			bundle, err := encodeAdaptiveGraphZstdBundleV3(channels, channelIDs, sampleBits, sampleRate, segmentSamples, graphParents, graphCoefficients, firstCandidate, seedMode == firstMode, dictEncoder)
 			if err != nil {
 				return nil, err
 			}
@@ -282,10 +295,11 @@ func hasGraphZstdParents(parents []int16) bool {
 	return false
 }
 
-func chooseGraphZstdFirstMode(channels [][]int32, parents []int16, coefficients []int32, sampleBits uint8, segmentSamples int) uint8 {
+func chooseGraphZstdFirstCandidates(channels [][]int32, parents []int16, coefficients []int32, sampleBits uint8, segmentSamples int) ([]graphZstdFirstCandidate, uint8) {
 	end := min(segmentSamples, len(channels[0]))
 	bestSize := int(^uint(0) >> 1)
 	var bestMode uint8
+	var candidates []graphZstdFirstCandidate
 	spatialVariants := 1
 	if hasGraphZstdParents(parents) {
 		spatialVariants = 2
@@ -294,19 +308,21 @@ func chooseGraphZstdFirstMode(channels [][]int32, parents []int16, coefficients 
 		for order := uint8(0); order <= 2; order++ {
 			raw := encodeGraphZstdSegment(channels, parents, coefficients, sampleBits, 0, end, spatial == 1, order)
 			compressed := block.CompressZstdRaw(raw)
+			mode := order
+			if spatial == 1 {
+				mode |= graphZstdModeSpatial
+			}
+			candidates = append(candidates, graphZstdFirstCandidate{mode: mode, raw: raw, compressed: compressed})
 			if len(compressed) < bestSize {
 				bestSize = len(compressed)
-				bestMode = order
-				if spatial == 1 {
-					bestMode |= graphZstdModeSpatial
-				}
+				bestMode = mode
 			}
 		}
 	}
-	return bestMode
+	return candidates, bestMode
 }
 
-func encodeAdaptiveGraphZstdBundleV3(channels [][]int32, channelIDs []uint16, sampleBits uint8, sampleRate float64, segmentSamples int, parents []int16, coefficients []int32, firstMode uint8, adaptive bool, dictEncoder *zstd.Encoder) ([]byte, error) {
+func encodeAdaptiveGraphZstdBundleV3(channels [][]int32, channelIDs []uint16, sampleBits uint8, sampleRate float64, segmentSamples int, parents []int16, coefficients []int32, firstCandidate graphZstdFirstCandidate, adaptive bool, dictEncoder *zstd.Encoder) ([]byte, error) {
 	n, nCh := len(channels[0]), len(channels)
 	segmentCount := (n + segmentSamples - 1) / segmentSamples
 	headerSize := graphZstdFixedHeader + nCh*graphZstdChannelSize + segmentCount*graphZstdSegmentSize + 4
@@ -335,29 +351,28 @@ func encodeAdaptiveGraphZstdBundleV3(channels [][]int32, channelIDs []uint16, sa
 	for segIndex, start := 0, 0; start < n; segIndex, start = segIndex+1, start+segmentSamples {
 		end := min(start+segmentSamples, n)
 		var bestRaw, bestCompressed []byte
-		bestMode := firstMode
+		bestMode := firstCandidate.mode
 		first := dictionary == nil
-		for spatial := 0; spatial <= 1; spatial++ {
-			if spatial == 1 && !hasSpatial {
-				continue
-			}
-			for order := uint8(0); order <= 2; order++ {
-				mode := order
-				if spatial == 1 {
-					mode |= graphZstdModeSpatial
-				}
-				if (first || !adaptive) && mode != firstMode {
+		if first {
+			bestRaw, bestCompressed = firstCandidate.raw, firstCandidate.compressed
+		} else {
+			for spatial := 0; spatial <= 1; spatial++ {
+				if spatial == 1 && !hasSpatial {
 					continue
 				}
-				raw := encodeGraphZstdSegment(channels, parents, coefficients, sampleBits, start, end, spatial == 1, order)
-				var compressed []byte
-				if first {
-					compressed = block.CompressZstdRaw(raw)
-				} else {
-					compressed = dictEncoder.EncodeAll(raw, nil)
-				}
-				if bestCompressed == nil || len(compressed) < len(bestCompressed) {
-					bestRaw, bestCompressed, bestMode = raw, compressed, mode
+				for order := uint8(0); order <= 2; order++ {
+					mode := order
+					if spatial == 1 {
+						mode |= graphZstdModeSpatial
+					}
+					if !adaptive && mode != firstCandidate.mode {
+						continue
+					}
+					raw := encodeGraphZstdSegment(channels, parents, coefficients, sampleBits, start, end, spatial == 1, order)
+					compressed := dictEncoder.EncodeAll(raw, nil)
+					if bestCompressed == nil || len(compressed) < len(bestCompressed) {
+						bestRaw, bestCompressed, bestMode = raw, compressed, mode
+					}
 				}
 			}
 		}
