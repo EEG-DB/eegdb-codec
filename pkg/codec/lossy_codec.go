@@ -1,9 +1,10 @@
-﻿package codec
+package codec
 
 import (
 	"fmt"
 	"github.com/eegdb/eegdb-codec/pkg/wire"
 )
+
 // EncodeLossyInt16 做变换域有损编码（DWT 或 DCT）。
 func EncodeLossyInt16(samples []int16, lossy LossyCodec, sampleRate float64, params LossyParams) ([]byte, uint8, error) {
 	if len(samples) == 0 {
@@ -61,6 +62,25 @@ func EncodeLossyFloat32(samples []float32, lossy LossyCodec, sampleRate float64,
 	}
 	return EncodeFloat32Quantized(samples, step, blockCodec, sampleRate)
 }
+
+// EncodeLossyFloat64 applies uV-step quantization to FLOAT64 samples.
+func EncodeLossyFloat64(samples []float64, lossy LossyCodec, sampleRate float64, params LossyParams, unit string, blockCodec BlockCodec) ([]byte, uint8, error) {
+	if len(samples) == 0 {
+		return nil, 0, fmt.Errorf("lossy: empty float64 samples")
+	}
+	if lossy != LossyCodecUV {
+		return nil, 0, fmt.Errorf("lossy: float64 only supports uv quantize, got %s", lossy.String())
+	}
+	if params == (LossyParams{}) || params.UVPrecision <= 0 {
+		params = DefaultLossyParams()
+	}
+	step, err := StepPhysFromUVPrecision(params.UVPrecision, unit)
+	if err != nil {
+		return nil, 0, err
+	}
+	return EncodeFloat64Quantized(samples, step, blockCodec, sampleRate)
+}
+
 // DecodeLossyInt16Range decodes a lossy chunk; partial ranges decode the full chunk then slice.
 func DecodeLossyInt16Range(payload []byte, algo uint8, numSamples, start, end int) ([]int16, error) {
 	var (

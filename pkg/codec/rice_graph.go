@@ -1,4 +1,4 @@
-﻿package codec
+package codec
 
 import (
 	"encoding/binary"
@@ -21,6 +21,8 @@ const (
 
 	// graphRiceParentWindow：父通道只在前 K 路（外加通道 0）中搜索，复杂度 O(n·K)。
 	graphRiceParentWindow = 8
+	graphRiceFramedMagic  = "GRF2"
+	graphRiceFramedHeader = 16
 )
 
 type graphRiceEntry struct {
@@ -65,6 +67,12 @@ func EncodeGraphRiceInt24(channels [][]int32, channelIDs []uint16, sampleRate fl
 }
 
 func encodeGraphRice(channels [][]int32, channelIDs []uint16, bits uint8, sampleRate float64) ([]byte, error) {
+	return encodeGraphRiceFramed(channels, channelIDs, bits, sampleRate)
+}
+
+// encodeGraphRiceFrame encodes one GRF2 frame. GRRB is an internal frame
+// representation, not an accepted top-level bundle format.
+func encodeGraphRiceFrame(channels [][]int32, channelIDs []uint16, bits uint8, sampleRate float64) ([]byte, error) {
 	if len(channels) != len(channelIDs) {
 		return nil, fmt.Errorf("grrb: channel data/id count mismatch")
 	}
@@ -184,8 +192,62 @@ func encodeGraphRice(channels [][]int32, channelIDs []uint16, bits uint8, sample
 	return out, nil
 }
 
-// ParseGraphRice parses and validates a graph-residual Rice bundle.
-func ParseGraphRice(data []byte) (GraphRiceHeader, error) {
+// encodeGraphRiceFramed relearns the parent channel and Q12 coefficient for
+// every time frame.
+func encodeGraphRiceFramed(channels [][]int32, channelIDs []uint16, bits uint8, sampleRate float64) ([]byte, error) {
+	if len(channels) < 2 || len(channels) != len(channelIDs) || len(channels[0]) == 0 {
+		return nil, fmt.Errorf("grf2: invalid channel set")
+	}
+	frameSamples := int(math.Round(sampleRate))
+	if frameSamples < 256 {
+		frameSamples = 256
+	}
+	if frameSamples > 2048 {
+		frameSamples = 2048
+	}
+	n := len(channels[0])
+	frameCount := (n + frameSamples - 1) / frameSamples
+	if frameCount <= 0 || frameCount > 65535 {
+		return nil, fmt.Errorf("grf2: invalid frame count %d", frameCount)
+	}
+	out := make([]byte, graphRiceFramedHeader)
+	copy(out[:4], graphRiceFramedMagic)
+	out[4] = bits
+	binary.LittleEndian.PutUint16(out[6:8], uint16(frameCount))
+	rate := uint32(math.Round(sampleRate))
+	if rate == 0 {
+		rate = 256
+	}
+	binary.LittleEndian.PutUint32(out[8:12], rate)
+	binary.LittleEndian.PutUint32(out[12:16], uint32(n))
+	for start := 0; start < n; start += frameSamples {
+		end := start + frameSamples
+		if end > n {
+			end = n
+		}
+		frameChannels := make([][]int32, len(channels))
+		for channel := range channels {
+			if len(channels[channel]) != n {
+				return nil, fmt.Errorf("grf2: channel %d length mismatch", channel)
+			}
+			frameChannels[channel] = channels[channel][start:end]
+		}
+		payload, err := encodeGraphRiceFrame(frameChannels, channelIDs, bits, sampleRate)
+		if err != nil {
+			return nil, err
+		}
+		header := make([]byte, 8)
+		binary.LittleEndian.PutUint32(header[:4], uint32(end-start))
+		binary.LittleEndian.PutUint32(header[4:8], uint32(len(payload)))
+		out = append(out, header...)
+		out = append(out, payload...)
+	}
+	crc := make([]byte, 4)
+	binary.LittleEndian.PutUint32(crc, crc32.ChecksumIEEE(out))
+	return append(out, crc...), nil
+}
+
+func parseGraphRiceFrame(data []byte) (GraphRiceHeader, error) {
 	if len(data) < grrbHeaderFixedSize+4 {
 		return GraphRiceHeader{}, fmt.Errorf("grrb: too short")
 	}
@@ -261,7 +323,14 @@ func DecodeGraphRiceInt24Channel(bundle []byte, channelIndex int, sampleStart, s
 }
 
 func decodeGraphRiceChannel(bundle []byte, channelIndex int, sampleStart, sampleEnd int) ([]int32, error) {
-	hdr, err := ParseGraphRice(bundle)
+	if len(bundle) < 4 || string(bundle[:4]) != graphRiceFramedMagic {
+		return nil, fmt.Errorf("graph rice: only GRF2 top-level bundles are supported")
+	}
+	return decodeGraphRiceFramedChannel(bundle, channelIndex, sampleStart, sampleEnd)
+}
+
+func decodeGraphRiceFrameChannel(bundle []byte, channelIndex int, sampleStart, sampleEnd int) ([]int32, error) {
+	hdr, err := parseGraphRiceFrame(bundle)
 	if err != nil {
 		return nil, err
 	}
@@ -303,6 +372,54 @@ func decodeGraphRiceChannel(bundle []byte, channelIndex int, sampleStart, sample
 		return values, nil
 	}
 	return decode(channelIndex)
+}
+
+func decodeGraphRiceFramedChannel(bundle []byte, channelIndex, sampleStart, sampleEnd int) ([]int32, error) {
+	if len(bundle) < graphRiceFramedHeader+4 || string(bundle[:4]) != graphRiceFramedMagic {
+		return nil, fmt.Errorf("grf2: invalid payload")
+	}
+	if crc32.ChecksumIEEE(bundle[:len(bundle)-4]) != binary.LittleEndian.Uint32(bundle[len(bundle)-4:]) {
+		return nil, fmt.Errorf("grf2: crc mismatch")
+	}
+	frameCount := int(binary.LittleEndian.Uint16(bundle[6:8]))
+	n := int(binary.LittleEndian.Uint32(bundle[12:16]))
+	if frameCount <= 0 || sampleStart < 0 || sampleEnd > n || sampleStart > sampleEnd {
+		return nil, fmt.Errorf("grf2: invalid range")
+	}
+	out := make([]int32, 0, sampleEnd-sampleStart)
+	offset, position := graphRiceFramedHeader, 0
+	for frame := 0; frame < frameCount; frame++ {
+		if offset+8 > len(bundle)-4 {
+			return nil, fmt.Errorf("grf2: truncated frame header")
+		}
+		count := int(binary.LittleEndian.Uint32(bundle[offset : offset+4]))
+		size := int(binary.LittleEndian.Uint32(bundle[offset+4 : offset+8]))
+		offset += 8
+		if count <= 0 || size <= 0 || offset+size > len(bundle)-4 {
+			return nil, fmt.Errorf("grf2: invalid frame")
+		}
+		frameEnd := position + count
+		if frameEnd > sampleStart && position < sampleEnd {
+			lo, hi := 0, count
+			if sampleStart > position {
+				lo = sampleStart - position
+			}
+			if sampleEnd < frameEnd {
+				hi = sampleEnd - position
+			}
+			values, err := decodeGraphRiceFrameChannel(bundle[offset:offset+size], channelIndex, lo, hi)
+			if err != nil {
+				return nil, err
+			}
+			out = append(out, values...)
+		}
+		offset += size
+		position = frameEnd
+	}
+	if position != n || offset != len(bundle)-4 || len(out) != sampleEnd-sampleStart {
+		return nil, fmt.Errorf("grf2: frame/sample count mismatch")
+	}
+	return out, nil
 }
 
 func graphScaleSample(v int32, coeff int32) int32 {

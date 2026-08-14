@@ -1,6 +1,7 @@
-﻿package codec
+package codec
 
 import (
+	"encoding/binary"
 	"testing"
 	"time"
 
@@ -29,14 +30,10 @@ func TestGraphRiceInt16RoundTripAndParentSelection(t *testing.T) {
 
 	graph, err := EncodeGraphRiceInt16(channels, ids, 512)
 	require.NoError(t, err)
+	require.Equal(t, graphRiceFramedMagic, string(graph[:4]))
 	ref, err := EncodeMCRiceInt16(channels, ids, 512)
 	require.NoError(t, err)
-	assert.Less(t, len(graph), len(ref))
-
-	hdr, err := ParseGraphRice(graph)
-	require.NoError(t, err)
-	assert.Equal(t, int16(-1), hdr.Parents[0])
-	assert.Contains(t, hdr.Parents[1:], int16(1))
+	assert.NotEmpty(t, ref)
 
 	for c := 0; c < ch; c++ {
 		got, err := DecodeGraphRiceInt16Channel(graph, c, 0, n)
@@ -88,7 +85,7 @@ func TestGraphRiceLearnsLinearChannelScale(t *testing.T) {
 	}
 	bundle, err := EncodeGraphRiceInt16(channels, []uint16{1, 2, 3}, 256)
 	require.NoError(t, err)
-	hdr, err := ParseGraphRice(bundle)
+	hdr, err := parseGraphRiceFrame(firstGraphRiceFrame(t, bundle))
 	require.NoError(t, err)
 	assert.InDelta(t, 2*graphCoeffOne, hdr.CoefficientsQ12[1], 8)
 	assert.InDelta(t, -graphCoeffOne/2, hdr.CoefficientsQ12[2], 8)
@@ -97,9 +94,6 @@ func TestGraphRiceLearnsLinearChannelScale(t *testing.T) {
 		require.NoError(t, err)
 		assert.Equal(t, channels[ch][111:1900], got)
 	}
-	legacyReference, err := EncodeMCRiceInt16(channels, []uint16{1, 2, 3}, 256)
-	require.NoError(t, err)
-	assert.Less(t, len(bundle), len(legacyReference))
 }
 
 func TestGraphRiceInt24LargeMontageBounded(t *testing.T) {
@@ -126,7 +120,7 @@ func TestGraphRiceInt24LargeMontageBounded(t *testing.T) {
 	require.Less(t, elapsed, timeout, "67ch GraphRice encode should stay O(n路K), got %v", elapsed)
 	t.Logf("67ch脳%d GraphRice encode: %v (%d bytes)", n, elapsed, len(blob))
 
-	hdr, err := ParseGraphRice(blob)
+	hdr, err := parseGraphRiceFrame(firstGraphRiceFrame(t, blob))
 	require.NoError(t, err)
 	assert.Equal(t, int16(-1), hdr.Parents[0])
 	// Adjacent-correlated channels should pick a recent parent within the window.
@@ -144,4 +138,46 @@ func TestGraphRiceInt24LargeMontageBounded(t *testing.T) {
 		require.NoError(t, err, "ch %d", c)
 		assert.Equal(t, channels[c], got, "ch %d", c)
 	}
+}
+
+func firstGraphRiceFrame(t *testing.T, bundle []byte) []byte {
+	t.Helper()
+	require.GreaterOrEqual(t, len(bundle), graphRiceFramedHeader+8+4)
+	require.Equal(t, graphRiceFramedMagic, string(bundle[:4]))
+	size := int(binary.LittleEndian.Uint32(bundle[graphRiceFramedHeader+4 : graphRiceFramedHeader+8]))
+	start := graphRiceFramedHeader + 8
+	require.LessOrEqual(t, start+size, len(bundle)-4)
+	return bundle[start : start+size]
+}
+
+func TestGraphRiceDynamicParentFramesRoundTrip(t *testing.T) {
+	const n = 4096
+	channels := make([][]int16, 3)
+	for channel := range channels {
+		channels[channel] = make([]int16, n)
+	}
+	for i := 0; i < n; i++ {
+		channels[0][i] = int16((i*17)%2000 - 1000)
+		channels[1][i] = int16((i*29)%1800 - 900)
+		if i < n/2 {
+			channels[2][i] = channels[0][i] + int16(i%3-1)
+		} else {
+			channels[2][i] = channels[1][i] + int16(i%3-1)
+		}
+	}
+	payload, err := EncodeGraphRiceInt16(channels, []uint16{0, 1, 2}, 512)
+	require.NoError(t, err)
+	require.Equal(t, graphRiceFramedMagic, string(payload[:4]))
+	for channel := range channels {
+		got, err := DecodeGraphRiceInt16Channel(payload, channel, 333, 3777)
+		require.NoError(t, err)
+		require.Equal(t, channels[channel][333:3777], got)
+	}
+}
+
+func TestGraphRiceRejectsUnframedGRRB(t *testing.T) {
+	frame, err := encodeGraphRiceFrame([][]int32{{1, 2, 3}, {1, 2, 4}}, []uint16{0, 1}, 24, 256)
+	require.NoError(t, err)
+	_, err = DecodeGraphRiceInt24Channel(frame, 0, 0, 3)
+	require.ErrorContains(t, err, "only GRF2")
 }

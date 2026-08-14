@@ -18,7 +18,7 @@ const (
 )
 
 // CABIVersion 只读 ABI 版本号，经 EEGDBCodecVersion 导出。
-const CABIVersion uint32 = 1
+const CABIVersion uint32 = 2
 
 // CABISupported 判断只读解码是否支持该「数据类型 + 算法」组合。
 func CABISupported(dataType wire.DataType, algo wire.Algo) bool {
@@ -33,7 +33,8 @@ func CABISupported(dataType wire.DataType, algo wire.Algo) bool {
 			wire.AlgoFLAC,
 			wire.AlgoWavPack,
 			wire.AlgoDWTLossy,
-			wire.AlgoDCTLossy:
+			wire.AlgoDCTLossy,
+			wire.AlgoAdaptivePCM:
 			return true
 		}
 	case wire.DataTypeADC_RAW_INT24:
@@ -47,12 +48,13 @@ func CABISupported(dataType wire.DataType, algo wire.Algo) bool {
 			wire.AlgoFLAC,
 			wire.AlgoWavPack,
 			wire.AlgoDWTLossy,
-			wire.AlgoDCTLossy:
+			wire.AlgoDCTLossy,
+			wire.AlgoAdaptivePCM:
 			return true
 		}
 	case wire.DataTypeFLOAT32, wire.DataTypeFLOAT64:
 		switch algo {
-		case wire.AlgoNone, wire.AlgoGorillaXOR, wire.AlgoLZ4, wire.AlgoZstd:
+		case wire.AlgoNone, wire.AlgoGorillaXOR, wire.AlgoLZ4, wire.AlgoZstd, wire.AlgoUVQuantize:
 			return true
 		}
 	case wire.DataTypeINT64:
@@ -110,6 +112,8 @@ func DecodeRaw(dataType wire.DataType, algo wire.Algo, numSamples int, payload [
 		var samples []float32
 		if algo == wire.AlgoNone {
 			samples, err = decodeRawFloat32(payload, numSamples)
+		} else if algo == wire.AlgoUVQuantize {
+			samples, err = DecodeFloat32Quantized(payload, numSamples)
 		} else {
 			samples, err = DecodeFloat32Samples(payload, uint8(algo), numSamples)
 		}
@@ -120,6 +124,8 @@ func DecodeRaw(dataType wire.DataType, algo wire.Algo, numSamples int, payload [
 		var samples []float64
 		if algo == wire.AlgoNone {
 			samples, err = decodeRawFloat64(payload, numSamples)
+		} else if algo == wire.AlgoUVQuantize {
+			samples, err = DecodeFloat64QuantizedRange(payload, numSamples, 0, numSamples)
 		} else {
 			samples, err = DecodeFloat64Samples(payload, uint8(algo), numSamples)
 		}

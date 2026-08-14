@@ -11,7 +11,7 @@
 extern "C" {
 #endif
 
-#define EEGDB_CODEC_VERSION 1
+#define EEGDB_CODEC_VERSION 2
 
 #define EEGDB_CODEC_OK 0
 #define EEGDB_CODEC_ERR_INVALID_ARGUMENT 1

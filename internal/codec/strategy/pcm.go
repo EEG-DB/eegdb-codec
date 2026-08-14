@@ -7,6 +7,7 @@ import (
 	"github.com/eegdb/eegdb-codec/internal/codec/format/flac"
 	"github.com/eegdb/eegdb-codec/internal/codec/format/wavpack"
 	"github.com/eegdb/eegdb-codec/internal/codec/segment"
+	"github.com/eegdb/eegdb-codec/internal/codec/signal/adaptivepcm"
 	"github.com/eegdb/eegdb-codec/internal/codec/signal/deltabp"
 	"github.com/eegdb/eegdb-codec/internal/codec/signal/rice"
 	"github.com/eegdb/eegdb-codec/pkg/wire"
@@ -72,6 +73,10 @@ func encodeInt16Best(samples []int16, sampleRate float64) ([]byte, wire.Algo, er
 			payload, err := wavpack.EncodeInt16(samples, sampleRate)
 			return payload, wire.AlgoWavPack, err
 		},
+		func() ([]byte, wire.Algo, error) {
+			payload, err := adaptivepcm.EncodeInt16(samples, segment.SamplesForRate(sampleRate))
+			return payload, wire.AlgoAdaptivePCM, err
+		},
 	})
 }
 
@@ -96,6 +101,10 @@ func encodeInt32Best(samples []int32, sampleRate float64) ([]byte, wire.Algo, er
 		func() ([]byte, wire.Algo, error) {
 			payload, err := wavpack.EncodeInt24(samples, sampleRate)
 			return payload, wire.AlgoWavPack, err
+		},
+		func() ([]byte, wire.Algo, error) {
+			payload, err := adaptivepcm.EncodeInt32(samples, segment.SamplesForRate(sampleRate))
+			return payload, wire.AlgoAdaptivePCM, err
 		},
 	})
 }

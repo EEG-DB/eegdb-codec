@@ -6,7 +6,7 @@ import (
 )
 
 const predictiveRiceMagic = "ERCE"
-const predictiveRiceVersion = 1
+const predictiveRiceVersion = 2
 
 const (
 	predictiveRicePartitionSmall  = 256
@@ -19,6 +19,7 @@ const (
 	ricePredictPrevious uint8 = iota
 	ricePredictLinear
 	ricePredictZero
+	ricePredictQuadratic
 )
 
 func EncodePredictiveRiceInt16(samples []int16) ([]byte, error) {
@@ -185,7 +186,7 @@ func chooseRicePredictor(samples []int32, maxK uint8) (uint8, []uint64, uint8) {
 	bestResiduals := riceResidualsForPredictor(samples, bestPredictor)
 	bestK := chooseRiceK(bestResiduals, maxK)
 	bestBits := riceEncodedBitCost(bestResiduals, bestK)
-	for _, predictor := range []uint8{ricePredictLinear, ricePredictZero} {
+	for _, predictor := range []uint8{ricePredictLinear, ricePredictQuadratic, ricePredictZero} {
 		residuals := riceResidualsForPredictor(samples, predictor)
 		k := chooseRiceK(residuals, maxK)
 		cost := riceEncodedBitCost(residuals, k)
@@ -216,6 +217,14 @@ func ricePrediction(samples []int32, i int, predictor uint8) int64 {
 		return int64(samples[i-1])
 	case ricePredictZero:
 		return 0
+	case ricePredictQuadratic:
+		if i > 2 {
+			return 3*int64(samples[i-1]) - 3*int64(samples[i-2]) + int64(samples[i-3])
+		}
+		if i > 1 {
+			return 2*int64(samples[i-1]) - int64(samples[i-2])
+		}
+		return int64(samples[i-1])
 	default:
 		return 0
 	}
@@ -265,7 +274,7 @@ func decodeAdaptivePredictiveRice(payload []byte, numSamples, start, end int) ([
 		byteLen := int(binary.LittleEndian.Uint32(payload[off+4 : off+8]))
 		first := int32(binary.LittleEndian.Uint32(payload[off+8 : off+12]))
 		off += 12
-		if count <= 0 || count > partSize || predictor > ricePredictZero || k > 31 || off+byteLen > len(payload) {
+		if count <= 0 || count > partSize || predictor > ricePredictQuadratic || k > 31 || off+byteLen > len(payload) {
 			return nil, fmt.Errorf("invalid adaptive predictive rice partition %d", p)
 		}
 		partEnd := sample + count

@@ -28,6 +28,13 @@ func TestAdaptivePredictiveRicePartitionsAndRange(t *testing.T) {
 	assert.Equal(t, samples[240:540], decoded)
 }
 
+func TestPredictiveRiceRejectsV1(t *testing.T) {
+	payload := encodeAdaptivePredictiveRice([]int32{1, 2, 3, 4}, 31, 256)
+	payload[4] = 1
+	_, err := decodePredictiveRice(payload, 4, 0, 4)
+	require.ErrorContains(t, err, "unsupported predictive rice version")
+}
+
 func TestPredictiveRiceInt16RoundTrip(t *testing.T) {
 	samples := make([]int16, 1024)
 	for i := range samples {

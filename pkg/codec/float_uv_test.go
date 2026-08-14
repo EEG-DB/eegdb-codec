@@ -1,11 +1,11 @@
-﻿package codec
+package codec
 
 import (
-	"math"
-	"testing"
 	"github.com/eegdb/eegdb-codec/pkg/wire"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	"math"
+	"testing"
 )
 
 func TestStepPhysFromUVPrecision(t *testing.T) {
@@ -70,6 +70,18 @@ func TestEncodeLossyFloat32UV(t *testing.T) {
 	step := 0.1 * 1e-6
 	for i := range samples {
 		assert.InDelta(t, float64(samples[i]), float64(got[i]), step/2+1e-15)
+	}
+}
+
+func TestEncodeLossyFloat64UV(t *testing.T) {
+	samples := []float64{-1.2345, 0, 3.1415, 7.7777}
+	payload, algo, err := EncodeLossyFloat64(samples, LossyCodecUV, 1000, LossyParams{UVPrecision: 0.01}, "uV", BlockCodecBest)
+	require.NoError(t, err)
+	assert.Equal(t, uint8(wire.AlgoUVQuantize), algo)
+	got, err := DecodeFloat64QuantizedRange(payload, len(samples), 0, len(samples))
+	require.NoError(t, err)
+	for i := range samples {
+		assert.InDelta(t, samples[i], got[i], 0.0051)
 	}
 }
 

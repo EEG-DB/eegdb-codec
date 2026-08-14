@@ -95,7 +95,7 @@ FLAC / WavPack 是**自包含格式**，一般不再套 LZ4/Zstd。
 
 | 文件 | 作用 |
 |------|------|
-| `algo.go` | 压缩算法 ID（`0x01`…`0x1A`） |
+| `algo.go` | 压缩算法 ID（`0x01`…`0x1B`） |
 | `datatype.go` | 数据类型（int16/int24/float…/event） |
 | `event.go` | 事件结构体 |
 | `config.go` | 默认分段时长（秒） |
@@ -183,6 +183,7 @@ make codec-wheel   →  把 so + Python 打成 wheel
 | `0x15`/`0x16` | DWT/DCT Lossy | 变换有损 |
 | `0x17`–`0x19` | Rice 系列 | 预测 / 多通道 / 图 |
 | `0x1A` | UVQuantize | 浮点 µV → 整数 PCM |
+| `0x1B` | AdaptivePCM | 分帧选择 Delta、Rice 或异常值修补 BitPack |
 
 ## 代码生成
 

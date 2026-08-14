@@ -27,5 +27,7 @@
 #define EEGDB_ALGO_DWT_LOSSY ((uint8_t)0x15)
 #define EEGDB_ALGO_DCT_LOSSY ((uint8_t)0x16)
 #define EEGDB_ALGO_PREDICTIVE_RICE ((uint8_t)0x17)
+#define EEGDB_ALGO_UV_QUANTIZE ((uint8_t)0x1A)
+#define EEGDB_ALGO_ADAPTIVE_PCM ((uint8_t)0x1B)
 
 #endif /* EEGDB_GENERATED_WIRE_H */

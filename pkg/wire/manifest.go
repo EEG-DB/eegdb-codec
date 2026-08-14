@@ -34,5 +34,7 @@ func AlgoConstants() []NamedConstant {
 		{"ALGO_DWT_LOSSY", uint8(AlgoDWTLossy)},
 		{"ALGO_DCT_LOSSY", uint8(AlgoDCTLossy)},
 		{"ALGO_PREDICTIVE_RICE", uint8(AlgoPredictiveRice)},
+		{"ALGO_UV_QUANTIZE", uint8(AlgoUVQuantize)},
+		{"ALGO_ADAPTIVE_PCM", uint8(AlgoAdaptivePCM)},
 	}
 }

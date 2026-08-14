@@ -66,7 +66,7 @@ func writePython(path string) error {
 		fmt.Fprintf(&b, "%s = 0x%02X\n", c.Name, c.Value)
 	}
 	b.WriteString("\n")
-	b.WriteString("CABI_VERSION = 1\n")
+	b.WriteString("CABI_VERSION = 2\n")
 	b.WriteString("CABI_OK = 0\n")
 	b.WriteString("CABI_ERR_INVALID_ARGUMENT = 1\n")
 	b.WriteString("CABI_ERR_DECODE = 2\n")
@@ -103,7 +103,7 @@ func writeCABIHeader(path string) error {
 	b.WriteString("#include <stdint.h>\n")
 	b.WriteString("#include \"generated_wire.h\"\n\n")
 	b.WriteString("#ifdef __cplusplus\nextern \"C\" {\n#endif\n\n")
-	b.WriteString("#define EEGDB_CODEC_VERSION 1\n\n")
+	b.WriteString("#define EEGDB_CODEC_VERSION 2\n\n")
 	b.WriteString("#define EEGDB_CODEC_OK 0\n")
 	b.WriteString("#define EEGDB_CODEC_ERR_INVALID_ARGUMENT 1\n")
 	b.WriteString("#define EEGDB_CODEC_ERR_DECODE 2\n")
