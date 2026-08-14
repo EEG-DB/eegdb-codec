@@ -1,4 +1,4 @@
-﻿package codec
+package codec
 
 import (
 	"github.com/eegdb/eegdb-codec/internal/codec/registry"
@@ -16,6 +16,13 @@ func EncodeInt16Samples(samples []int16) (payload []byte, algo uint8, err error)
 // sampleRate 用于计算分段窗口（段时长秒 × 采样率）；传 0 则用 fallback 段长。
 func EncodeInt16SamplesWithCodec(samples []int16, blockCodec BlockCodec, sampleRate float64) (payload []byte, algo uint8, err error) {
 	p, a, err := strategy.EncodeInt16(samples, blockCodec, sampleRate)
+	return p, uint8(a), err
+}
+
+// EncodeInt16SamplesPreferred reuses an algorithm selected by an earlier
+// exhaustive block. The payload and algorithm identifiers are unchanged.
+func EncodeInt16SamplesPreferred(samples []int16, preferred uint8, sampleRate float64) (payload []byte, algo uint8, err error) {
+	p, a, err := strategy.EncodeInt16Preferred(samples, wire.Algo(preferred), sampleRate)
 	return p, uint8(a), err
 }
 
@@ -38,6 +45,12 @@ func EncodeInt32Samples(samples []int32) (payload []byte, algo uint8, err error)
 // EncodeInt32SamplesWithCodec 压缩 INT24 线协议用的 int32 宿主采样。
 func EncodeInt32SamplesWithCodec(samples []int32, blockCodec BlockCodec, sampleRate float64) (payload []byte, algo uint8, err error) {
 	p, a, err := strategy.EncodeInt32(samples, blockCodec, sampleRate)
+	return p, uint8(a), err
+}
+
+// EncodeInt32SamplesPreferred reuses a selected lossless INT24-host encoder.
+func EncodeInt32SamplesPreferred(samples []int32, preferred uint8, sampleRate float64) (payload []byte, algo uint8, err error) {
+	p, a, err := strategy.EncodeInt32Preferred(samples, wire.Algo(preferred), sampleRate)
 	return p, uint8(a), err
 }
 

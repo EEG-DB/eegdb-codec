@@ -109,6 +109,62 @@ func encodeInt32Best(samples []int32, sampleRate float64) ([]byte, wire.Algo, er
 	})
 }
 
+// EncodeInt16Preferred encodes with a previously selected algorithm. It is
+// used by storage writers that periodically run the exhaustive selector and
+// reuse its winner while the signal profile remains stable.
+func EncodeInt16Preferred(samples []int16, preferred wire.Algo, sampleRate float64) ([]byte, wire.Algo, error) {
+	switch preferred {
+	case wire.AlgoDeltaBitPack:
+		payload, err := deltabp.EncodeSegmentedInt16(samples, segment.SamplesForRate(sampleRate))
+		return payload, wire.AlgoDeltaBitPack, err
+	case wire.AlgoLZ4:
+		return EncodeInt16(samples, block.BlockCodecLZ4, sampleRate)
+	case wire.AlgoZstd:
+		return EncodeInt16(samples, block.BlockCodecZstd, sampleRate)
+	case wire.AlgoPredictiveRice:
+		payload, err := rice.EncodePredictiveRiceInt16(samples)
+		return payload, wire.AlgoPredictiveRice, err
+	case wire.AlgoFLAC:
+		payload, err := flac.EncodeInt16(samples, sampleRate)
+		return payload, wire.AlgoFLAC, err
+	case wire.AlgoWavPack:
+		payload, err := wavpack.EncodeInt16(samples, sampleRate)
+		return payload, wire.AlgoWavPack, err
+	case wire.AlgoAdaptivePCM:
+		payload, err := adaptivepcm.EncodeInt16(samples, segment.SamplesForRate(sampleRate))
+		return payload, wire.AlgoAdaptivePCM, err
+	default:
+		return nil, 0, fmt.Errorf("unsupported preferred int16 algorithm %s", preferred)
+	}
+}
+
+// EncodeInt32Preferred is the INT24-host equivalent of EncodeInt16Preferred.
+func EncodeInt32Preferred(samples []int32, preferred wire.Algo, sampleRate float64) ([]byte, wire.Algo, error) {
+	switch preferred {
+	case wire.AlgoDeltaBitPack:
+		payload, err := deltabp.EncodeSegmentedInt32(samples, segment.SamplesForRate(sampleRate))
+		return payload, wire.AlgoDeltaBitPack, err
+	case wire.AlgoLZ4:
+		return EncodeInt32(samples, block.BlockCodecLZ4, sampleRate)
+	case wire.AlgoZstd:
+		return EncodeInt32(samples, block.BlockCodecZstd, sampleRate)
+	case wire.AlgoPredictiveRice:
+		payload, err := rice.EncodePredictiveRiceInt32(samples)
+		return payload, wire.AlgoPredictiveRice, err
+	case wire.AlgoFLAC:
+		payload, err := flac.EncodeInt24(samples, sampleRate)
+		return payload, wire.AlgoFLAC, err
+	case wire.AlgoWavPack:
+		payload, err := wavpack.EncodeInt24(samples, sampleRate)
+		return payload, wire.AlgoWavPack, err
+	case wire.AlgoAdaptivePCM:
+		payload, err := adaptivepcm.EncodeInt32(samples, segment.SamplesForRate(sampleRate))
+		return payload, wire.AlgoAdaptivePCM, err
+	default:
+		return nil, 0, fmt.Errorf("unsupported preferred int32 algorithm %s", preferred)
+	}
+}
+
 func pickSmallestCandidate(candidates []pcmCandidate) ([]byte, wire.Algo, error) {
 	if len(candidates) == 0 {
 		return nil, 0, fmt.Errorf("no compression candidate produced a payload")
