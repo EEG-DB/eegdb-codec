@@ -219,6 +219,13 @@ func TestGraphZstdExceptionSideStream(t *testing.T) {
 	for ch := range channels {
 		assert.Equal(t, channels[ch][173:1901], exceptionDecoded[ch])
 	}
+	v4Bundle, err := encodeAdaptiveGraphZstdBundlePacked(shortValues, ids, 16, sampleRate, 2048, parents, coefficients, first, false, graphZstdVersionV4, newGraphZstdTestEncoder(t))
+	require.NoError(t, err)
+	v4Decoded, err := DecodeGraphZstdInt16AllChannels(v4Bundle, 173, 1901)
+	require.NoError(t, err)
+	for ch := range channels {
+		assert.Equal(t, channels[ch][173:1901], v4Decoded[ch])
+	}
 	h, err := ParseGraphZstd(bundle)
 	require.NoError(t, err)
 	require.Equal(t, uint8(graphZstdVersion), h.Version)
@@ -246,7 +253,7 @@ func TestGraphZstdExceptionBudgetsAdaptToArtifactDensity(t *testing.T) {
 	normalSize := len(block.CompressZstdRaw(raw))
 	bestSize := normalSize
 	bestCount := uint64(0)
-	for _, candidate := range encodeGraphZstdExceptionCandidates(raw, 16) {
+	for _, candidate := range encodeGraphZstdExceptionCandidates(raw, 16, 1) {
 		payload := packGraphZstdExceptionPayload(block.CompressZstdRaw(candidate.raw), candidate.exceptions)
 		if len(payload) < bestSize {
 			bestSize = len(payload)
@@ -256,6 +263,67 @@ func TestGraphZstdExceptionBudgetsAdaptToArtifactDensity(t *testing.T) {
 	assert.Less(t, bestSize, normalSize)
 	assert.Greater(t, bestCount, uint64(words/64))
 	t.Logf("normal=%d adaptive=%d exceptions=%d", normalSize, bestSize, bestCount)
+}
+
+func TestGraphZstdPerChannelBitWidths(t *testing.T) {
+	const (
+		channelCount = 4
+		samples      = 1024
+	)
+	channels := make([][]int32, channelCount)
+	raw := make([]byte, 0, channelCount*samples*2)
+	for ch := range channels {
+		state := uint32(101 + ch*37)
+		channels[ch] = make([]int32, samples)
+		for i := 0; i < samples; i++ {
+			state = state*1664525 + 1013904223
+			var value int32
+			switch ch {
+			case 0:
+				value = int32(state%7) - 3
+			case 1:
+				value = int32(state%201) - 100
+			case 2:
+				value = int32(state%4001) - 2000
+			default:
+				value = int32(state%101) - 50
+				if i%127 == 0 {
+					value = 12000 + int32(i)
+				}
+			}
+			channels[ch][i] = value
+			raw = binary.LittleEndian.AppendUint16(raw, uint16(value))
+		}
+	}
+	globalBest, perChannelBest := int(^uint(0)>>1), int(^uint(0)>>1)
+	var bestPerChannel graphZstdFirstCandidate
+	for _, candidate := range encodeGraphZstdExceptionCandidates(raw, 16, channelCount) {
+		payloadSize := len(packGraphZstdExceptionPayload(block.CompressZstdRaw(candidate.raw), candidate.exceptions))
+		if candidate.exceptions[0] == 0x80 {
+			if payloadSize < perChannelBest {
+				perChannelBest, bestPerChannel = payloadSize, candidate
+			}
+		} else if payloadSize < globalBest {
+			globalBest = payloadSize
+		}
+	}
+	require.NotNil(t, bestPerChannel.raw)
+	assert.Less(t, perChannelBest, globalBest)
+	bestPerChannel.mode = graphZstdModeExceptions
+	bestPerChannel.compressed = packGraphZstdExceptionPayload(block.CompressZstdRaw(bestPerChannel.raw), bestPerChannel.exceptions)
+	parents := []int16{grrbNoParent, grrbNoParent, grrbNoParent, grrbNoParent}
+	bundle, err := encodeAdaptiveGraphZstdBundlePacked(channels, []uint16{1, 2, 3, 4}, 16, samples, samples, parents, make([]int32, channelCount), bestPerChannel, false, graphZstdVersion, newGraphZstdTestEncoder(t))
+	require.NoError(t, err)
+	decoded, err := DecodeGraphZstdInt16AllChannels(bundle, 0, samples)
+	require.NoError(t, err)
+	for ch := range channels {
+		expected := make([]int16, samples)
+		for i, value := range channels[ch] {
+			expected[i] = int16(value)
+		}
+		assert.Equal(t, expected, decoded[ch])
+	}
+	t.Logf("global=%d per_channel=%d", globalBest, perChannelBest)
 }
 
 func TestGraphZstdV3BackwardCompatibility(t *testing.T) {
