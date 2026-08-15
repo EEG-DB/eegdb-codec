@@ -3,6 +3,7 @@ package strategy
 import (
 	"testing"
 
+	"github.com/eegdb/eegdb-codec/pkg/wire"
 	"github.com/stretchr/testify/require"
 )
 
@@ -37,4 +38,90 @@ func TestBundleProfileDetectsCrossChannelSimilarity(t *testing.T) {
 		far[i] = int16((i*3571)%65535 - 32768)
 	}
 	require.Less(t, profileBundle([][]int16{base, close}).crossPermille, profileBundle([][]int16{base, far}).crossPermille)
+}
+
+func TestAdaptiveBundleExploresThenReusesWinner(t *testing.T) {
+	selector := NewAdaptiveSelector()
+	ids, channels := correlatedInt16Bundle(4, 4096)
+
+	_, decided, err := selector.TryCachedBundleInt16(ids, channels, 500)
+	require.NoError(t, err)
+	require.False(t, decided)
+
+	first, err := selector.ExploreBundleInt16(ids, channels, 500, int(^uint(0)>>1))
+	require.NoError(t, err)
+	require.True(t, first.Used)
+
+	key := bundleKey(wire.DataTypeADC_RAW_INT16, ids, len(channels[0]), 500)
+	require.Equal(t, uint32(1), selector.bundles[key].uses)
+	require.Equal(t, wire.Algo(first.Algo), selector.bundles[key].algo)
+
+	cached, decided, err := selector.TryCachedBundleInt16(ids, channels, 500)
+	require.NoError(t, err)
+	require.True(t, decided)
+	require.True(t, cached.Used)
+	require.Equal(t, first.Algo, cached.Algo)
+	require.NotEmpty(t, cached.Payload)
+	require.Equal(t, uint32(2), selector.bundles[key].uses)
+}
+
+func TestAdaptiveBundleCachesSeparateWinnerWhenSpaceBudgetIsTooSmall(t *testing.T) {
+	selector := NewAdaptiveSelector()
+	ids, channels := correlatedInt16Bundle(4, 1024)
+
+	result, err := selector.ExploreBundleInt16(ids, channels, 250, 1)
+	require.NoError(t, err)
+	require.False(t, result.Used)
+
+	key := bundleKey(wire.DataTypeADC_RAW_INT16, ids, len(channels[0]), 250)
+	require.Equal(t, wire.AlgoNone, selector.bundles[key].algo)
+
+	cached, decided, err := selector.TryCachedBundleInt16(ids, channels, 250)
+	require.NoError(t, err)
+	require.True(t, decided)
+	require.False(t, cached.Used)
+	require.Equal(t, uint32(2), selector.bundles[key].uses)
+}
+
+func TestAdaptiveBundleFallsBackFromInvalidCachedCodec(t *testing.T) {
+	selector := NewAdaptiveSelector()
+	ids, channels := correlatedInt16Bundle(3, 2048)
+	key := bundleKey(wire.DataTypeADC_RAW_INT16, ids, len(channels[0]), 1000)
+	selector.bundles[key] = adaptiveChoice{algo: wire.Algo(255), profile: profileBundle(channels), uses: 1}
+
+	_, decided, err := selector.TryCachedBundleInt16(ids, channels, 1000)
+	require.NoError(t, err)
+	require.False(t, decided)
+	require.Equal(t, uint32(1), selector.bundles[key].uses)
+
+	result, err := selector.ExploreBundleInt16(ids, channels, 1000, int(^uint(0)>>1))
+	require.NoError(t, err)
+	require.True(t, result.Used)
+	require.NotEqual(t, wire.Algo(255), selector.bundles[key].algo)
+	require.Equal(t, uint32(2), selector.bundles[key].uses)
+}
+
+func TestAdaptiveBundleAuditsCachedChoicePeriodically(t *testing.T) {
+	selector := NewAdaptiveSelector()
+	ids, channels := correlatedInt16Bundle(2, 1024)
+	key := bundleKey(wire.DataTypeADC_RAW_INT16, ids, len(channels[0]), 200)
+	selector.bundles[key] = adaptiveChoice{algo: wire.AlgoMultiChannelRice, profile: profileBundle(channels), uses: bestExploreInterval}
+
+	_, decided, err := selector.TryCachedBundleInt16(ids, channels, 200)
+	require.NoError(t, err)
+	require.False(t, decided)
+	require.Equal(t, uint32(bestExploreInterval), selector.bundles[key].uses)
+}
+
+func correlatedInt16Bundle(channelCount, sampleCount int) ([]uint16, [][]int16) {
+	ids := make([]uint16, channelCount)
+	channels := make([][]int16, channelCount)
+	for channel := range channels {
+		ids[channel] = uint16(channel)
+		channels[channel] = make([]int16, sampleCount)
+		for sample := range channels[channel] {
+			channels[channel][sample] = int16(600 + sample/6 + (sample%17 - 8) + channel*2 + (sample+channel)%3)
+		}
+	}
+	return ids, channels
 }
