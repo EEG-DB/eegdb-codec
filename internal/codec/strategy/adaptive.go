@@ -8,7 +8,9 @@ import (
 	"github.com/eegdb/eegdb-codec/pkg/wire"
 )
 
-const bestExploreInterval = 64
+// Profile drift already triggers an immediate re-evaluation. Stable streams can
+// therefore audit less frequently without paying all Best candidates each minute.
+const bestExploreInterval = 256
 
 type signalProfile struct {
 	rangeBits, deltaBits                             uint8
@@ -60,7 +62,7 @@ func (s *AdaptiveSelector) preferredChunk(key uint64, profile signalProfile) (wi
 func (s *AdaptiveSelector) observeChunk(key uint64, profile signalProfile, algo wire.Algo, reused bool) {
 	choice := s.chunks[key]
 	choice.uses++
-	if !reused || choice.algo == wire.AlgoNone {
+	if !reused || choice.algo != algo {
 		choice.algo, choice.profile = algo, profile
 	} else {
 		choice.profile = blendProfile(choice.profile, profile)

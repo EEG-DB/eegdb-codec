@@ -30,6 +30,23 @@ func TestAdaptiveSelectorReusesStableWinnerAndDetectsDrift(t *testing.T) {
 	require.False(t, driftedResult.Reused)
 }
 
+func TestAdaptiveSelectorRecordsActualFallbackAlgorithm(t *testing.T) {
+	selector := NewAdaptiveSelector(1)
+	values := []int16{123}
+	key := uint64(9)
+	selector.chunks[key] = adaptiveChoice{
+		algo:    wire.AlgoLZ4,
+		profile: profileValues(values),
+		uses:    1,
+	}
+
+	result, err := selector.EncodeInt16(key, values, 256)
+	require.NoError(t, err)
+	require.True(t, result.Reused)
+	require.NotEqual(t, wire.AlgoLZ4, result.Algo)
+	require.Equal(t, wire.Algo(result.Algo), selector.chunks[key].algo)
+}
+
 func TestBundleProfileDetectsCrossChannelSimilarity(t *testing.T) {
 	base, close, far := make([]int16, 4096), make([]int16, 4096), make([]int16, 4096)
 	for i := range base {

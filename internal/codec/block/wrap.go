@@ -19,7 +19,10 @@ var (
 func initZstd() {
 	zstdOnce.Do(func() {
 		var err error
-		zstdEnc, err = zstd.NewWriter(nil, zstd.WithEncoderLevel(zstd.SpeedBestCompression))
+		// Best is an online selector, so Zstd's default level is the useful
+		// throughput/ratio candidate. SpeedBestCompression made periodic audits
+		// dominate import time while rarely changing the selected algorithm.
+		zstdEnc, err = zstd.NewWriter(nil, zstd.WithEncoderLevel(zstd.SpeedDefault))
 		if err != nil {
 			panic(fmt.Sprintf("zstd encoder: %v", err))
 		}
