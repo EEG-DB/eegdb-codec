@@ -38,18 +38,18 @@ func init() {
 	registerInt16(wire.AlgoPredictiveRice, rice.DecodePredictiveRiceInt16Range)
 	registerInt16(wire.AlgoAdaptivePCM, adaptivepcm.DecodeInt16Range)
 	registerInt16(wire.AlgoLZ4, func(payload []byte, numSamples, start, end int) ([]int16, error) {
-		inner, err := block.Unwrap(payload, wire.AlgoLZ4, block.DecodeLimit(numSamples, 4))
+		inner, innerAlgo, err := block.Unwrap(payload, wire.AlgoLZ4, block.DecodeLimit(numSamples, 4))
 		if err != nil {
 			return nil, err
 		}
-		return deltabp.DecodeSegmentedInt16Range(inner, numSamples, start, end)
+		return DecodeInt16Range(innerAlgo, inner, numSamples, start, end)
 	})
 	registerInt16(wire.AlgoZstd, func(payload []byte, numSamples, start, end int) ([]int16, error) {
-		inner, err := block.Unwrap(payload, wire.AlgoZstd, block.DecodeLimit(numSamples, 4))
+		inner, innerAlgo, err := block.Unwrap(payload, wire.AlgoZstd, block.DecodeLimit(numSamples, 4))
 		if err != nil {
 			return nil, err
 		}
-		return deltabp.DecodeSegmentedInt16Range(inner, numSamples, start, end)
+		return DecodeInt16Range(innerAlgo, inner, numSamples, start, end)
 	})
 	registerInt16(wire.AlgoFLAC, flac.DecodeInt16Range)
 	registerInt16(wire.AlgoWavPack, wavpack.DecodeInt16Range)
@@ -59,18 +59,18 @@ func init() {
 	registerInt32(wire.AlgoFrameBitPack, framebp.FrameBitPackDecompressInt32Range)
 	registerInt32(wire.AlgoAdaptivePCM, adaptivepcm.DecodeInt32Range)
 	registerInt32(wire.AlgoLZ4, func(payload []byte, numSamples, start, end int) ([]int32, error) {
-		inner, err := block.Unwrap(payload, wire.AlgoLZ4, block.DecodeLimit(numSamples, 8))
+		inner, innerAlgo, err := block.Unwrap(payload, wire.AlgoLZ4, block.DecodeLimit(numSamples, 8))
 		if err != nil {
 			return nil, err
 		}
-		return deltabp.DecodeSegmentedInt32Range(inner, numSamples, start, end)
+		return DecodeInt32Range(innerAlgo, inner, numSamples, start, end)
 	})
 	registerInt32(wire.AlgoZstd, func(payload []byte, numSamples, start, end int) ([]int32, error) {
-		inner, err := block.Unwrap(payload, wire.AlgoZstd, block.DecodeLimit(numSamples, 8))
+		inner, innerAlgo, err := block.Unwrap(payload, wire.AlgoZstd, block.DecodeLimit(numSamples, 8))
 		if err != nil {
 			return nil, err
 		}
-		return deltabp.DecodeSegmentedInt32Range(inner, numSamples, start, end)
+		return DecodeInt32Range(innerAlgo, inner, numSamples, start, end)
 	})
 	registerInt32(wire.AlgoFLAC, flac.DecodeInt24Range)
 	registerInt32(wire.AlgoWavPack, func(payload []byte, numSamples, start, end int) ([]int32, error) {
@@ -80,66 +80,66 @@ func init() {
 
 	registerFloat32(wire.AlgoGorillaXOR, gorilla.DecompressFloat32)
 	registerFloat32(wire.AlgoLZ4, func(payload []byte, numSamples int) ([]float32, error) {
-		inner, err := block.Unwrap(payload, wire.AlgoLZ4, block.DecodeLimit(numSamples, 8))
+		inner, innerAlgo, err := block.Unwrap(payload, wire.AlgoLZ4, block.DecodeLimit(numSamples, 8))
 		if err != nil {
 			return nil, err
 		}
-		return gorilla.DecompressFloat32(inner, numSamples)
+		return DecodeFloat32(innerAlgo, inner, numSamples)
 	})
 	registerFloat32(wire.AlgoZstd, func(payload []byte, numSamples int) ([]float32, error) {
-		inner, err := block.Unwrap(payload, wire.AlgoZstd, block.DecodeLimit(numSamples, 8))
+		inner, innerAlgo, err := block.Unwrap(payload, wire.AlgoZstd, block.DecodeLimit(numSamples, 8))
 		if err != nil {
 			return nil, err
 		}
-		return gorilla.DecompressFloat32(inner, numSamples)
+		return DecodeFloat32(innerAlgo, inner, numSamples)
 	})
 
 	registerFloat64(wire.AlgoGorillaXOR, gorilla.DecompressFloat64)
 	registerFloat64(wire.AlgoLZ4, func(payload []byte, numSamples int) ([]float64, error) {
-		inner, err := block.Unwrap(payload, wire.AlgoLZ4, block.DecodeLimit(numSamples, 16))
+		inner, innerAlgo, err := block.Unwrap(payload, wire.AlgoLZ4, block.DecodeLimit(numSamples, 16))
 		if err != nil {
 			return nil, err
 		}
-		return gorilla.DecompressFloat64(inner, numSamples)
+		return DecodeFloat64(innerAlgo, inner, numSamples)
 	})
 	registerFloat64(wire.AlgoZstd, func(payload []byte, numSamples int) ([]float64, error) {
-		inner, err := block.Unwrap(payload, wire.AlgoZstd, block.DecodeLimit(numSamples, 16))
+		inner, innerAlgo, err := block.Unwrap(payload, wire.AlgoZstd, block.DecodeLimit(numSamples, 16))
 		if err != nil {
 			return nil, err
 		}
-		return gorilla.DecompressFloat64(inner, numSamples)
+		return DecodeFloat64(innerAlgo, inner, numSamples)
 	})
 
 	registerInt64(wire.AlgoDeltaOfDeltaS8b, simple8b.Decompress)
 	registerInt64(wire.AlgoLZ4, func(payload []byte, numSamples int) ([]int64, error) {
-		inner, err := block.Unwrap(payload, wire.AlgoLZ4, block.DecodeLimit(numSamples, 12))
+		inner, innerAlgo, err := block.Unwrap(payload, wire.AlgoLZ4, block.DecodeLimit(numSamples, 12))
 		if err != nil {
 			return nil, err
 		}
-		return simple8b.Decompress(inner, numSamples)
+		return DecodeInt64(innerAlgo, inner, numSamples)
 	})
 	registerInt64(wire.AlgoZstd, func(payload []byte, numSamples int) ([]int64, error) {
-		inner, err := block.Unwrap(payload, wire.AlgoZstd, block.DecodeLimit(numSamples, 12))
+		inner, innerAlgo, err := block.Unwrap(payload, wire.AlgoZstd, block.DecodeLimit(numSamples, 12))
 		if err != nil {
 			return nil, err
 		}
-		return simple8b.Decompress(inner, numSamples)
+		return DecodeInt64(innerAlgo, inner, numSamples)
 	})
 
 	registerEvents(wire.AlgoRLE, sigevents.DecodeDict)
 	registerEvents(wire.AlgoLZ4, func(payload []byte, numEvents int) ([]wire.Event, error) {
-		inner, err := block.Unwrap(payload, wire.AlgoLZ4, block.MaxInnerSize)
+		inner, innerAlgo, err := block.Unwrap(payload, wire.AlgoLZ4, block.MaxInnerSize)
 		if err != nil {
 			return nil, err
 		}
-		return sigevents.DecodeDict(inner, numEvents)
+		return DecodeEvents(innerAlgo, inner, numEvents)
 	})
 	registerEvents(wire.AlgoZstd, func(payload []byte, numEvents int) ([]wire.Event, error) {
-		inner, err := block.Unwrap(payload, wire.AlgoZstd, block.MaxInnerSize)
+		inner, innerAlgo, err := block.Unwrap(payload, wire.AlgoZstd, block.MaxInnerSize)
 		if err != nil {
 			return nil, err
 		}
-		return sigevents.DecodeDict(inner, numEvents)
+		return DecodeEvents(innerAlgo, inner, numEvents)
 	})
 	registerEvents(wire.AlgoNone, sigevents.DecodeRaw)
 }

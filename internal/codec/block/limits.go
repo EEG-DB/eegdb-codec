@@ -1,7 +1,7 @@
 package block
 
 const (
-	InnerLenSize = 4 // 块层头：小端 u32，声明解压后内层长度
+	HeaderSize = 5 // inner algo (u8) + uncompressed inner length (u32 LE)
 	// MaxInnerSize 限制声明的内层长度，防压缩炸弹分配过大内存。
 	MaxInnerSize = 256 << 20
 )
