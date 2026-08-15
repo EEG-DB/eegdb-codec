@@ -15,7 +15,7 @@ import (
 )
 
 // init 填充解码路由表：algo → 具体 Decode 函数。
-// 新增算法时在此 register*，并同步 pkg/wire 与 CABISupported。
+// Decoder registration also populates the public capability matrix.
 func init() {
 	// 解码入口的调用链是：
 	// pkg/codec.Decode* -> registry.Decode* -> 这里注册的具体 decoder。
@@ -26,6 +26,13 @@ func init() {
 	float64Decoders = make(map[wire.Algo]Float64Decoder)
 	int64Decoders = make(map[wire.Algo]Int64Decoder)
 	eventsDecoders = make(map[wire.Algo]EventsDecoder)
+	capabilities = make(map[capabilityKey]struct{})
+
+	registerCapability(wire.DataTypeADC_RAW_INT16, wire.AlgoNone, wire.AlgoDWTLossy, wire.AlgoDCTLossy)
+	registerCapability(wire.DataTypeADC_RAW_INT24, wire.AlgoNone, wire.AlgoDWTLossy, wire.AlgoDCTLossy)
+	registerCapability(wire.DataTypeFLOAT32, wire.AlgoNone, wire.AlgoUVQuantize)
+	registerCapability(wire.DataTypeFLOAT64, wire.AlgoNone, wire.AlgoUVQuantize)
+	registerCapability(wire.DataTypeINT64, wire.AlgoNone)
 
 	registerInt16(wire.AlgoDeltaBitPack, deltabp.DecodeSegmentedInt16Range)
 	registerInt16(wire.AlgoPredictiveRice, rice.DecodePredictiveRiceInt16Range)

@@ -17,36 +17,42 @@ type (
 )
 
 var (
-	int16Decoders  map[wire.Algo]Int16RangeDecoder
-	int32Decoders  map[wire.Algo]Int32RangeDecoder
+	int16Decoders   map[wire.Algo]Int16RangeDecoder
+	int32Decoders   map[wire.Algo]Int32RangeDecoder
 	float32Decoders map[wire.Algo]Float32Decoder
 	float64Decoders map[wire.Algo]Float64Decoder
-	int64Decoders  map[wire.Algo]Int64Decoder
-	eventsDecoders map[wire.Algo]EventsDecoder
+	int64Decoders   map[wire.Algo]Int64Decoder
+	eventsDecoders  map[wire.Algo]EventsDecoder
 )
 
 func registerInt16(algo wire.Algo, fn Int16RangeDecoder) {
 	int16Decoders[algo] = fn
+	registerCapability(wire.DataTypeADC_RAW_INT16, algo)
 }
 
 func registerInt32(algo wire.Algo, fn Int32RangeDecoder) {
 	int32Decoders[algo] = fn
+	registerCapability(wire.DataTypeADC_RAW_INT24, algo)
 }
 
 func registerFloat32(algo wire.Algo, fn Float32Decoder) {
 	float32Decoders[algo] = fn
+	registerCapability(wire.DataTypeFLOAT32, algo)
 }
 
 func registerFloat64(algo wire.Algo, fn Float64Decoder) {
 	float64Decoders[algo] = fn
+	registerCapability(wire.DataTypeFLOAT64, algo)
 }
 
 func registerInt64(algo wire.Algo, fn Int64Decoder) {
 	int64Decoders[algo] = fn
+	registerCapability(wire.DataTypeINT64, algo)
 }
 
 func registerEvents(algo wire.Algo, fn EventsDecoder) {
 	eventsDecoders[algo] = fn
+	registerCapability(wire.DataTypeEVENT, algo)
 }
 
 func DecodeInt16Range(algo wire.Algo, payload []byte, numSamples, start, end int) ([]int16, error) {

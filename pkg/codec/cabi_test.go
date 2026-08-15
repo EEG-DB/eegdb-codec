@@ -31,6 +31,11 @@ func TestCABISupported(t *testing.T) {
 			assert.Equal(t, tt.want, CABISupported(tt.dataType, tt.algo))
 		})
 	}
+	for _, dataType := range []wire.DataType{wire.DataTypeADC_RAW_INT16, wire.DataTypeADC_RAW_INT24, wire.DataTypeFLOAT32, wire.DataTypeFLOAT64, wire.DataTypeINT64, wire.DataTypeEVENT} {
+		for algorithm := wire.AlgoNone; algorithm <= wire.AlgoAdaptivePCM; algorithm++ {
+			assert.Equal(t, Supports(dataType, algorithm), CABISupported(dataType, algorithm), "data type %s algorithm %s", dataType, algorithm)
+		}
+	}
 }
 
 func TestDecodeRawInt16RoundTrip(t *testing.T) {

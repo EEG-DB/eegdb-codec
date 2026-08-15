@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"math"
 
+	"github.com/eegdb/eegdb-codec/internal/codec/registry"
 	"github.com/eegdb/eegdb-codec/pkg/wire"
 )
 
@@ -22,48 +23,7 @@ const CABIVersion uint32 = 2
 
 // CABISupported 判断只读解码是否支持该「数据类型 + 算法」组合。
 func CABISupported(dataType wire.DataType, algo wire.Algo) bool {
-	switch dataType {
-	case wire.DataTypeADC_RAW_INT16:
-		switch algo {
-		case wire.AlgoNone,
-			wire.AlgoDeltaBitPack,
-			wire.AlgoPredictiveRice,
-			wire.AlgoLZ4,
-			wire.AlgoZstd,
-			wire.AlgoFLAC,
-			wire.AlgoWavPack,
-			wire.AlgoDWTLossy,
-			wire.AlgoDCTLossy,
-			wire.AlgoAdaptivePCM:
-			return true
-		}
-	case wire.DataTypeADC_RAW_INT24:
-		switch algo {
-		case wire.AlgoNone,
-			wire.AlgoDeltaBitPack,
-			wire.AlgoPredictiveRice,
-			wire.AlgoFrameBitPack,
-			wire.AlgoLZ4,
-			wire.AlgoZstd,
-			wire.AlgoFLAC,
-			wire.AlgoWavPack,
-			wire.AlgoDWTLossy,
-			wire.AlgoDCTLossy,
-			wire.AlgoAdaptivePCM:
-			return true
-		}
-	case wire.DataTypeFLOAT32, wire.DataTypeFLOAT64:
-		switch algo {
-		case wire.AlgoNone, wire.AlgoGorillaXOR, wire.AlgoLZ4, wire.AlgoZstd, wire.AlgoUVQuantize:
-			return true
-		}
-	case wire.DataTypeINT64:
-		switch algo {
-		case wire.AlgoNone, wire.AlgoDeltaOfDeltaS8b, wire.AlgoLZ4, wire.AlgoZstd:
-			return true
-		}
-	}
-	return false
+	return dataType != wire.DataTypeEVENT && registry.Supports(dataType, algo)
 }
 
 // DecodeRaw 将 chunk payload 解压为宿主小端原始字节，供 C ABI 拷贝到调用方缓冲。
