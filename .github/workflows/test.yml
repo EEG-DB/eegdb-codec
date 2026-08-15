@@ -1,0 +1,39 @@
+name: Test
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-go@v5
+        with:
+          go-version: '1.25'
+          cache: true
+
+      - name: Install build dependencies
+        run: sudo apt-get update && sudo apt-get install -y gcc
+
+      - name: Verify generated wire artifacts
+        run: |
+          make gen
+          git diff --exit-code -- api python/eegdb_codec/_constants.py
+
+      - name: Vet
+        env:
+          CGO_ENABLED: '1'
+        run: go vet ./...
+
+      - name: Tests with race detector
+        env:
+          CGO_ENABLED: '1'
+        run: go test -race ./...
+
+      - name: Build shared library
+        run: make codec-shared
