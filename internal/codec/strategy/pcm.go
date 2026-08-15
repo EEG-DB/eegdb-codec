@@ -10,6 +10,7 @@ import (
 	"github.com/eegdb/eegdb-codec/internal/codec/signal/adaptivepcm"
 	"github.com/eegdb/eegdb-codec/internal/codec/signal/deltabp"
 	"github.com/eegdb/eegdb-codec/internal/codec/signal/framebp"
+	"github.com/eegdb/eegdb-codec/internal/codec/signal/raw"
 	"github.com/eegdb/eegdb-codec/internal/codec/signal/rice"
 	"github.com/eegdb/eegdb-codec/pkg/wire"
 )
@@ -40,20 +41,26 @@ func runBestCandidates(jobs []func() ([]byte, wire.Algo, error)) ([]byte, wire.A
 		result := <-results
 		ordered[result.index] = result
 	}
-	if ordered[0].err != nil {
-		return nil, 0, ordered[0].err
-	}
 	candidates := make([]pcmCandidate, 0, len(ordered))
+	var firstErr error
 	for _, result := range ordered {
 		if result.err == nil {
 			candidates = append(candidates, result.candidate)
+		} else if firstErr == nil {
+			firstErr = result.err
 		}
+	}
+	if len(candidates) == 0 && firstErr != nil {
+		return nil, 0, firstErr
 	}
 	return pickSmallestCandidate(candidates)
 }
 
 func encodeInt16Best(samples []int16, sampleRate, segmentDurationSec float64) ([]byte, wire.Algo, error) {
 	return runBestCandidates([]func() ([]byte, wire.Algo, error){
+		func() ([]byte, wire.Algo, error) {
+			return raw.EncodeInt16(samples), wire.AlgoNone, nil
+		},
 		func() ([]byte, wire.Algo, error) {
 			segmentSize := segment.SamplesForRate(sampleRate, segmentDurationSec)
 			delta, err := deltabp.EncodeSegmentedInt16(samples, segmentSize)
@@ -83,6 +90,10 @@ func encodeInt16Best(samples []int16, sampleRate, segmentDurationSec float64) ([
 
 func encodeInt32Best(samples []int32, sampleRate, segmentDurationSec float64) ([]byte, wire.Algo, error) {
 	return runBestCandidates([]func() ([]byte, wire.Algo, error){
+		func() ([]byte, wire.Algo, error) {
+			payload, err := raw.EncodeInt24(samples)
+			return payload, wire.AlgoNone, err
+		},
 		func() ([]byte, wire.Algo, error) {
 			segmentSize := segment.SamplesForRate(sampleRate, segmentDurationSec)
 			delta, err := deltabp.EncodeSegmentedInt32(samples, segmentSize)
@@ -119,6 +130,8 @@ func encodeInt32Best(samples []int32, sampleRate, segmentDurationSec float64) ([
 // reuse its winner while the signal profile remains stable.
 func EncodeInt16Preferred(samples []int16, preferred wire.Algo, sampleRate, segmentDurationSec float64) ([]byte, wire.Algo, error) {
 	switch preferred {
+	case wire.AlgoNone:
+		return raw.EncodeInt16(samples), wire.AlgoNone, nil
 	case wire.AlgoDeltaBitPack:
 		payload, err := deltabp.EncodeSegmentedInt16(samples, segment.SamplesForRate(sampleRate, segmentDurationSec))
 		return payload, wire.AlgoDeltaBitPack, err
@@ -146,6 +159,9 @@ func EncodeInt16Preferred(samples []int16, preferred wire.Algo, sampleRate, segm
 // EncodeInt32Preferred is the INT24-host equivalent of EncodeInt16Preferred.
 func EncodeInt32Preferred(samples []int32, preferred wire.Algo, sampleRate, segmentDurationSec float64) ([]byte, wire.Algo, error) {
 	switch preferred {
+	case wire.AlgoNone:
+		payload, err := raw.EncodeInt24(samples)
+		return payload, wire.AlgoNone, err
 	case wire.AlgoDeltaBitPack:
 		payload, err := deltabp.EncodeSegmentedInt32(samples, segment.SamplesForRate(sampleRate, segmentDurationSec))
 		return payload, wire.AlgoDeltaBitPack, err

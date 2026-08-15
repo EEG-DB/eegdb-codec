@@ -8,6 +8,7 @@ import (
 	"github.com/eegdb/eegdb-codec/internal/codec/block"
 	"github.com/eegdb/eegdb-codec/internal/codec/registry"
 	"github.com/eegdb/eegdb-codec/internal/codec/signal/gorilla"
+	signalraw "github.com/eegdb/eegdb-codec/internal/codec/signal/raw"
 	"github.com/eegdb/eegdb-codec/pkg/wire"
 )
 
@@ -23,6 +24,12 @@ func EncodeFloat32SamplesWithCodec(samples []float32, blockCodec BlockCodec) (pa
 		return nil, 0, err
 	}
 	p, a, err := block.Wrap(inner, wire.AlgoGorillaXOR, internalBlockCodec(blockCodec))
+	if err == nil && blockCodec == BlockCodecBest {
+		raw := signalraw.EncodeFloat32(samples)
+		if len(raw) < len(p) {
+			return raw, wire.AlgoNone, nil
+		}
+	}
 	return p, a, err
 }
 
@@ -43,6 +50,12 @@ func EncodeFloat64SamplesWithCodec(samples []float64, blockCodec BlockCodec) (pa
 		return nil, 0, err
 	}
 	p, a, err := block.Wrap(inner, wire.AlgoGorillaXOR, internalBlockCodec(blockCodec))
+	if err == nil && blockCodec == BlockCodecBest {
+		raw := signalraw.EncodeFloat64(samples)
+		if len(raw) < len(p) {
+			return raw, wire.AlgoNone, nil
+		}
+	}
 	return p, a, err
 }
 

@@ -67,6 +67,34 @@ func EncodeDict(events []wire.Event) ([]byte, error) {
 	return out, nil
 }
 
+// EncodeRaw is the size baseline for Best. It mirrors DecodeRaw exactly.
+func EncodeRaw(events []wire.Event) ([]byte, error) {
+	size := 0
+	for _, event := range events {
+		if len(event.Code) > int(^uint16(0)) || len(event.Description) > int(^uint16(0)) {
+			return nil, fmt.Errorf("event string too long")
+		}
+		size += 22 + len(event.Code) + len(event.Description)
+	}
+	out := make([]byte, 0, size)
+	buf := make([]byte, 8)
+	for _, event := range events {
+		binary.LittleEndian.PutUint64(buf, uint64(event.Onset))
+		out = append(out, buf...)
+		binary.LittleEndian.PutUint64(buf, uint64(event.Duration))
+		out = append(out, buf...)
+		binary.LittleEndian.PutUint16(buf, event.ChannelID)
+		out = append(out, buf[:2]...)
+		binary.LittleEndian.PutUint16(buf, uint16(len(event.Code)))
+		out = append(out, buf[:2]...)
+		out = append(out, event.Code...)
+		binary.LittleEndian.PutUint16(buf, uint16(len(event.Description)))
+		out = append(out, buf[:2]...)
+		out = append(out, event.Description...)
+	}
+	return out, nil
+}
+
 // DecodeDict decompresses dictionary-encoded events.
 func DecodeDict(data []byte, n int) ([]wire.Event, error) {
 	if len(data) < 6 {

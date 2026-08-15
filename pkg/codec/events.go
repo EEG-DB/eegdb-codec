@@ -24,6 +24,15 @@ func EncodeEventsWithCodec(events []wire.Event, blockCodec BlockCodec) (payload 
 		return nil, 0, err
 	}
 	p, a, err := block.Wrap(inner, wire.AlgoRLE, internalBlockCodec(blockCodec))
+	if err == nil && blockCodec == BlockCodecBest {
+		raw, rawErr := sigevents.EncodeRaw(events)
+		if rawErr != nil {
+			return nil, 0, rawErr
+		}
+		if len(raw) < len(p) {
+			return raw, wire.AlgoNone, nil
+		}
+	}
 	return p, a, err
 }
 

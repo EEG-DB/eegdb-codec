@@ -9,6 +9,7 @@ import (
 	sigevents "github.com/eegdb/eegdb-codec/internal/codec/signal/events"
 	"github.com/eegdb/eegdb-codec/internal/codec/signal/framebp"
 	"github.com/eegdb/eegdb-codec/internal/codec/signal/gorilla"
+	"github.com/eegdb/eegdb-codec/internal/codec/signal/raw"
 	"github.com/eegdb/eegdb-codec/internal/codec/signal/rice"
 	"github.com/eegdb/eegdb-codec/internal/codec/signal/simple8b"
 	"github.com/eegdb/eegdb-codec/pkg/wire"
@@ -35,6 +36,7 @@ func init() {
 	registerCapability(wire.DataTypeINT64, wire.AlgoNone)
 
 	registerInt16(wire.AlgoDeltaBitPack, deltabp.DecodeSegmentedInt16Range)
+	registerInt16(wire.AlgoNone, raw.DecodeInt16Range)
 	registerInt16(wire.AlgoPredictiveRice, rice.DecodePredictiveRiceInt16Range)
 	registerInt16(wire.AlgoAdaptivePCM, adaptivepcm.DecodeInt16Range)
 	registerInt16(wire.AlgoLZ4, func(payload []byte, numSamples, start, end int) ([]int16, error) {
@@ -55,6 +57,7 @@ func init() {
 	registerInt16(wire.AlgoWavPack, wavpack.DecodeInt16Range)
 
 	registerInt32(wire.AlgoDeltaBitPack, deltabp.DecodeSegmentedInt32Range)
+	registerInt32(wire.AlgoNone, raw.DecodeInt24Range)
 	registerInt32(wire.AlgoPredictiveRice, rice.DecodePredictiveRiceInt32Range)
 	registerInt32(wire.AlgoFrameBitPack, framebp.FrameBitPackDecompressInt32Range)
 	registerInt32(wire.AlgoAdaptivePCM, adaptivepcm.DecodeInt32Range)
@@ -79,6 +82,7 @@ func init() {
 	})
 
 	registerFloat32(wire.AlgoGorillaXOR, gorilla.DecompressFloat32)
+	registerFloat32(wire.AlgoNone, raw.DecodeFloat32)
 	registerFloat32(wire.AlgoLZ4, func(payload []byte, numSamples int) ([]float32, error) {
 		inner, innerAlgo, err := block.Unwrap(payload, wire.AlgoLZ4, block.DecodeLimit(numSamples, 8))
 		if err != nil {
@@ -95,6 +99,7 @@ func init() {
 	})
 
 	registerFloat64(wire.AlgoGorillaXOR, gorilla.DecompressFloat64)
+	registerFloat64(wire.AlgoNone, raw.DecodeFloat64)
 	registerFloat64(wire.AlgoLZ4, func(payload []byte, numSamples int) ([]float64, error) {
 		inner, innerAlgo, err := block.Unwrap(payload, wire.AlgoLZ4, block.DecodeLimit(numSamples, 16))
 		if err != nil {
