@@ -1,4 +1,4 @@
-﻿package codec
+package lossy
 
 import (
 	"fmt"
@@ -8,15 +8,15 @@ import (
 	"github.com/eegdb/eegdb-codec/internal/codec/segment"
 )
 
-func encodeDCTLossyInt16(samples []int16, sampleRate float64, params LossyParams) ([]byte, error) {
+func EncodeDCTInt16(samples []int16, sampleRate float64, params LossyParams) ([]byte, error) {
 	return encodeDCTLossy(samplesToFloat64(samples), sampleRate, params)
 }
 
-func encodeDCTLossyInt32(samples []int32, sampleRate float64, params LossyParams) ([]byte, error) {
+func EncodeDCTInt32(samples []int32, sampleRate float64, params LossyParams) ([]byte, error) {
 	return encodeDCTLossy(int32ToFloat64(samples), sampleRate, params)
 }
 
-func decodeDCTLossyInt16(wire []byte, numSamples int) ([]int16, error) {
+func DecodeDCTInt16(wire []byte, numSamples int) ([]int16, error) {
 	f, err := decodeDCTLossy(wire, numSamples)
 	if err != nil {
 		return nil, err
@@ -24,7 +24,7 @@ func decodeDCTLossyInt16(wire []byte, numSamples int) ([]int16, error) {
 	return float64ToInt16(f), nil
 }
 
-func decodeDCTLossyInt32(wire []byte, numSamples int) ([]int32, error) {
+func DecodeDCTInt32(wire []byte, numSamples int) ([]int32, error) {
 	f, err := decodeDCTLossy(wire, numSamples)
 	if err != nil {
 		return nil, err

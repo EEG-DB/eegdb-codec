@@ -2,6 +2,8 @@ package codec
 
 import (
 	"fmt"
+
+	lossyimpl "github.com/eegdb/eegdb-codec/internal/codec/lossy"
 	"github.com/eegdb/eegdb-codec/pkg/wire"
 )
 
@@ -15,10 +17,10 @@ func EncodeLossyInt16(samples []int16, lossy LossyCodec, sampleRate float64, par
 	}
 	switch lossy {
 	case LossyCodecDWT:
-		p, err := encodeDWTLossyInt16(samples, sampleRate, params)
+		p, err := lossyimpl.EncodeDWTInt16(samples, sampleRate, params)
 		return p, uint8(wire.AlgoDWTLossy), err
 	case LossyCodecDCT:
-		p, err := encodeDCTLossyInt16(samples, sampleRate, params)
+		p, err := lossyimpl.EncodeDCTInt16(samples, sampleRate, params)
 		return p, uint8(wire.AlgoDCTLossy), err
 	default:
 		return nil, 0, fmt.Errorf("lossy: unsupported codec %s", lossy.String())
@@ -35,10 +37,10 @@ func EncodeLossyInt32(samples []int32, lossy LossyCodec, sampleRate float64, par
 	}
 	switch lossy {
 	case LossyCodecDWT:
-		p, err := encodeDWTLossyInt32(samples, sampleRate, params)
+		p, err := lossyimpl.EncodeDWTInt32(samples, sampleRate, params)
 		return p, uint8(wire.AlgoDWTLossy), err
 	case LossyCodecDCT:
-		p, err := encodeDCTLossyInt32(samples, sampleRate, params)
+		p, err := lossyimpl.EncodeDCTInt32(samples, sampleRate, params)
 		return p, uint8(wire.AlgoDCTLossy), err
 	default:
 		return nil, 0, fmt.Errorf("lossy: unsupported codec %s", lossy.String())
@@ -89,9 +91,9 @@ func DecodeLossyInt16Range(payload []byte, algo uint8, numSamples, start, end in
 	)
 	switch wire.Algo(algo) {
 	case wire.AlgoDWTLossy:
-		all, err = decodeDWTLossyInt16(payload, numSamples)
+		all, err = lossyimpl.DecodeDWTInt16(payload, numSamples)
 	case wire.AlgoDCTLossy:
-		all, err = decodeDCTLossyInt16(payload, numSamples)
+		all, err = lossyimpl.DecodeDCTInt16(payload, numSamples)
 	default:
 		return nil, fmt.Errorf("lossy: unsupported int16 algo %d", algo)
 	}
@@ -118,9 +120,9 @@ func DecodeLossyInt32Range(payload []byte, algo uint8, numSamples, start, end in
 	)
 	switch wire.Algo(algo) {
 	case wire.AlgoDWTLossy:
-		all, err = decodeDWTLossyInt32(payload, numSamples)
+		all, err = lossyimpl.DecodeDWTInt32(payload, numSamples)
 	case wire.AlgoDCTLossy:
-		all, err = decodeDCTLossyInt32(payload, numSamples)
+		all, err = lossyimpl.DecodeDCTInt32(payload, numSamples)
 	default:
 		return nil, fmt.Errorf("lossy: unsupported int32 algo %d", algo)
 	}

@@ -9,6 +9,7 @@ import (
 	"github.com/eegdb/eegdb-codec/internal/codec/segment"
 	"github.com/eegdb/eegdb-codec/internal/codec/signal/adaptivepcm"
 	"github.com/eegdb/eegdb-codec/internal/codec/signal/deltabp"
+	"github.com/eegdb/eegdb-codec/internal/codec/signal/framebp"
 	"github.com/eegdb/eegdb-codec/internal/codec/signal/rice"
 	"github.com/eegdb/eegdb-codec/pkg/wire"
 )
@@ -106,6 +107,10 @@ func encodeInt32Best(samples []int32, sampleRate float64) ([]byte, wire.Algo, er
 			payload, err := adaptivepcm.EncodeInt32(samples, segment.SamplesForRate(sampleRate))
 			return payload, wire.AlgoAdaptivePCM, err
 		},
+		func() ([]byte, wire.Algo, error) {
+			payload, err := framebp.FrameBitPackCompressInt32(samples)
+			return payload, wire.AlgoFrameBitPack, err
+		},
 	})
 }
 
@@ -160,6 +165,9 @@ func EncodeInt32Preferred(samples []int32, preferred wire.Algo, sampleRate float
 	case wire.AlgoAdaptivePCM:
 		payload, err := adaptivepcm.EncodeInt32(samples, segment.SamplesForRate(sampleRate))
 		return payload, wire.AlgoAdaptivePCM, err
+	case wire.AlgoFrameBitPack:
+		payload, err := framebp.FrameBitPackCompressInt32(samples)
+		return payload, wire.AlgoFrameBitPack, err
 	default:
 		return nil, 0, fmt.Errorf("unsupported preferred int32 algorithm %s", preferred)
 	}
@@ -205,18 +213,12 @@ func EncodeInt16(samples []int16, blockCodec block.BlockCodec, sampleRate float6
 		candidates = append(candidates, pcmCandidate{p, a})
 	}
 
-	if blockCodec == block.BlockCodecBest {
-		if p, err := rice.EncodePredictiveRiceInt16(samples); err == nil {
-			candidates = append(candidates, pcmCandidate{p, wire.AlgoPredictiveRice})
-		}
-	}
-
-	if blockCodec == block.BlockCodecFLAC || blockCodec == block.BlockCodecBest {
+	if blockCodec == block.BlockCodecFLAC {
 		if p, err := flac.EncodeInt16(samples, sampleRate); err == nil {
 			candidates = append(candidates, pcmCandidate{p, wire.AlgoFLAC})
 		}
 	}
-	if blockCodec == block.BlockCodecWavPack || blockCodec == block.BlockCodecBest {
+	if blockCodec == block.BlockCodecWavPack {
 		if p, err := wavpack.EncodeInt16(samples, sampleRate); err == nil {
 			candidates = append(candidates, pcmCandidate{p, wire.AlgoWavPack})
 		}
@@ -246,18 +248,12 @@ func EncodeInt32(samples []int32, blockCodec block.BlockCodec, sampleRate float6
 		candidates = append(candidates, pcmCandidate{p, a})
 	}
 
-	if blockCodec == block.BlockCodecBest {
-		if p, err := rice.EncodePredictiveRiceInt32(samples); err == nil {
-			candidates = append(candidates, pcmCandidate{p, wire.AlgoPredictiveRice})
-		}
-	}
-
-	if blockCodec == block.BlockCodecFLAC || blockCodec == block.BlockCodecBest {
+	if blockCodec == block.BlockCodecFLAC {
 		if p, err := flac.EncodeInt24(samples, sampleRate); err == nil {
 			candidates = append(candidates, pcmCandidate{p, wire.AlgoFLAC})
 		}
 	}
-	if blockCodec == block.BlockCodecWavPack || blockCodec == block.BlockCodecBest {
+	if blockCodec == block.BlockCodecWavPack {
 		if p, err := wavpack.EncodeInt24(samples, sampleRate); err == nil {
 			candidates = append(candidates, pcmCandidate{p, wire.AlgoWavPack})
 		}

@@ -1,4 +1,4 @@
-﻿package codec
+package lossy
 
 import (
 	"encoding/binary"

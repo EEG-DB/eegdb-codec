@@ -1,4 +1,4 @@
-﻿package codec
+package lossy
 
 import (
 	"fmt"
@@ -9,15 +9,15 @@ import (
 
 const sqrt2 = 1.4142135623730951
 
-func encodeDWTLossyInt16(samples []int16, sampleRate float64, params LossyParams) ([]byte, error) {
+func EncodeDWTInt16(samples []int16, sampleRate float64, params LossyParams) ([]byte, error) {
 	return encodeDWTLossy(samplesToFloat64(samples), sampleRate, params)
 }
 
-func encodeDWTLossyInt32(samples []int32, sampleRate float64, params LossyParams) ([]byte, error) {
+func EncodeDWTInt32(samples []int32, sampleRate float64, params LossyParams) ([]byte, error) {
 	return encodeDWTLossy(int32ToFloat64(samples), sampleRate, params)
 }
 
-func decodeDWTLossyInt16(wire []byte, numSamples int) ([]int16, error) {
+func DecodeDWTInt16(wire []byte, numSamples int) ([]int16, error) {
 	f, err := decodeDWTLossy(wire, numSamples)
 	if err != nil {
 		return nil, err
@@ -25,7 +25,7 @@ func decodeDWTLossyInt16(wire []byte, numSamples int) ([]int16, error) {
 	return float64ToInt16(f), nil
 }
 
-func decodeDWTLossyInt32(wire []byte, numSamples int) ([]int32, error) {
+func DecodeDWTInt32(wire []byte, numSamples int) ([]int32, error) {
 	f, err := decodeDWTLossy(wire, numSamples)
 	if err != nil {
 		return nil, err

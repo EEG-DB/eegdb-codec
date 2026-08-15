@@ -23,8 +23,8 @@ internal/codec/        算法实现（外部不可 import）
   format/              容器级算法（FLAC、WavPack）
   strategy/            编码时候选算法择优（Best）
   registry/            解码路由表（按 algo 注册）
-  lossy/               有损相关（占位/文档；实现多在 pkg/codec）
-  multichannel/        多通道相关（占位/文档；实现多在 format/flac 与 pkg/codec）
+  lossy/               DWT / DCT / µV 定步长量化实现
+  multichannel/        MultiChannel Rice / Graph Rice bundle 实现
 cmd/eegdb-codec/       C ABI 共享库（c-shared，只读解码）
 api/                   生成的 C 头文件
 python/eegdb_codec/    ctypes Python 封装
@@ -51,7 +51,8 @@ pkg/wire                        ← 常量真源（无向上依赖）
 1. `pkg/wire` 零依赖，Go / Python / C 常量都从这里生成。
 2. 算法实现只放 `internal/codec/*`。
 3. `pkg/codec` 只做门面：转发 encode 到 strategy/各实现，decode 到 registry。
-4. `cmd/eegdb-codec` 不写业务逻辑，只把 C 参数转成 Go 再调 `pkg/codec`。
+4. `strategy.AdaptiveSelector` 统一维护 Best winner 缓存与信号漂移判断；SSTable 不维护算法候选表。
+5. `cmd/eegdb-codec` 不写业务逻辑，只把 C 参数转成 Go 再调 `pkg/codec`。
 
 ## 数据流
 
@@ -114,10 +115,10 @@ FLAC / WavPack 是**自包含格式**，一般不再套 LZ4/Zstd。
 | `events.go` | 事件编解码 |
 | `config.go` | 导出 `BlockCodec*` 选项 |
 | `segment.go` | 分段时长配置转发 |
-| `bundle.go` | 多通道 FLAC bundle（MCFB）转发 |
-| `rice_multichannel.go` / `rice_graph.go` | 多通道 / 图结构 Rice |
-| `lossy_*.go` / `dwt_lossy.go` / `dct_lossy.go` | DWT/DCT 有损 |
-| `float_uv.go` | µV 量化到 PCM |
+| `bundle.go` / `multichannel.go` | 多通道 FLAC/Rice/GraphRice 稳定门面 |
+| `best_selector.go` / `best_bundle.go` | Best 自适应选择门面 |
+| `lossy_codec.go` / `lossy_policy.go` | 有损策略与稳定门面 |
+| `float_uv.go` | µV 量化门面 |
 | `quality.go` | 重建质量指标（RMSE/SNR/频带误差） |
 | `cabi.go` | C ABI 状态码与 `DecodeRaw` |
 
@@ -139,6 +140,11 @@ FLAC / WavPack 是**自包含格式**，一般不再套 LZ4/Zstd。
 | `flac` | 单通道 FLAC PCM；多通道 `MCFB` bundle |
 | `wavpack` | 纯 Go 编码（`wvencode`）+ CGO 解码（`native`） |
 
+### `internal/codec/lossy` / `multichannel`
+
+- `lossy`：DWT、DCT、µV 定步长量化及其 wire 格式。
+- `multichannel`：MultiChannel Rice 与 Graph Rice bundle；公共 API 仅从 `pkg/codec` 转发。
+
 ### `internal/codec/block` — 二级块压缩
 
 `Wrap`：信号 payload → 尝试 LZ4/Zstd（Best 时比大小）。  
@@ -150,7 +156,7 @@ FLAC / WavPack 是**自包含格式**，一般不再套 LZ4/Zstd。
 
 ### `internal/codec/strategy` — 编码择优
 
-`EncodeInt16` / `EncodeInt32`：按 `BlockCodec` 跑候选，取最短 payload。
+`EncodeInt16` / `EncodeInt32`：按 `BlockCodec` 跑候选，取最短 payload；INT24 的 FrameBitPack 也在这里参与比较。`AdaptiveSelector` 维护稳定信号的 winner 缓存和漂移检测；多通道 bundle 的候选比较同样在本包完成。
 
 ### `internal/codec/registry` — 解码路由
 

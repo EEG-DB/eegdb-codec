@@ -1,10 +1,9 @@
-﻿package codec
+package lossy
 
 import (
 	"math"
 	"testing"
 
-	"github.com/eegdb/eegdb-codec/pkg/wire"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
@@ -138,12 +137,11 @@ func TestDWTFloatWireRoundTrip(t *testing.T) {
 
 func TestDWTLossyRoundTrip(t *testing.T) {
 	samples := synthEEGLike(2500)
-	payload, algo, err := EncodeLossyInt16(samples, LossyCodecDWT, 250, DefaultLossyParams())
+	payload, err := EncodeDWTInt16(samples, 250, DefaultLossyParams())
 	require.NoError(t, err)
-	assert.Equal(t, uint8(wire.AlgoDWTLossy), algo)
 	assert.Less(t, len(payload), len(samples)*2)
 
-	got, err := DecodeLossyInt16Range(payload, algo, len(samples), 0, len(samples))
+	got, err := DecodeDWTInt16(payload, len(samples))
 	require.NoError(t, err)
 	assert.Equal(t, len(samples), len(got))
 	assert.Greater(t, snrDB(samples, got), 15.0)
@@ -151,12 +149,11 @@ func TestDWTLossyRoundTrip(t *testing.T) {
 
 func TestDCTLossyRoundTrip(t *testing.T) {
 	samples := synthEEGLike(2500)
-	payload, algo, err := EncodeLossyInt16(samples, LossyCodecDCT, 250, DefaultLossyParams())
+	payload, err := EncodeDCTInt16(samples, 250, DefaultLossyParams())
 	require.NoError(t, err)
-	assert.Equal(t, uint8(wire.AlgoDCTLossy), algo)
 	assert.Less(t, len(payload), len(samples)*2)
 
-	got, err := DecodeLossyInt16Range(payload, algo, len(samples), 0, len(samples))
+	got, err := DecodeDCTInt16(payload, len(samples))
 	require.NoError(t, err)
 	assert.Equal(t, len(samples), len(got))
 	assert.Greater(t, snrDB(samples, got), 8.0)
