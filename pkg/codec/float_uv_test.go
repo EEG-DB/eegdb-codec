@@ -16,6 +16,21 @@ func TestStepPhysFromUVPrecision(t *testing.T) {
 	step, err = StepPhysFromUVPrecision(0.1, "uV")
 	require.NoError(t, err)
 	assert.Equal(t, 0.1, step)
+
+	step, err = StepPhysFromUVPrecision(0.1, "mV")
+	require.NoError(t, err)
+	assert.InDelta(t, 0.0001, step, 1e-15)
+
+	step, err = StepPhysFromUVPrecision(0.1, "nV")
+	require.NoError(t, err)
+	assert.Equal(t, 100.0, step)
+
+	step, err = StepPhysFromUVPrecision(0.1, "μV")
+	require.NoError(t, err)
+	assert.Equal(t, 0.1, step)
+
+	_, err = StepPhysFromUVPrecision(0.1, "counts")
+	require.Error(t, err)
 }
 
 func TestQuantizeFloat32ToIntAutoBits(t *testing.T) {
@@ -32,6 +47,22 @@ func TestQuantizeFloat32ToIntAutoBits(t *testing.T) {
 	assert.Nil(t, i16)
 	require.Len(t, i32, 2)
 	assert.Equal(t, int32(40000), i32[0])
+}
+
+func TestQuantizeUVRejectsValuesOutsideInt24Range(t *testing.T) {
+	_, _, _, err := QuantizeFloat32ToInt([]float32{8388608}, 1)
+	require.Error(t, err)
+
+	_, _, _, err = QuantizeFloat64ToInt([]float64{-8388609}, 1)
+	require.Error(t, err)
+}
+
+func TestQuantizeUVKeepsNegativeInt16Boundary(t *testing.T) {
+	bits, values, wider, err := QuantizeFloat64ToInt([]float64{-32768, 32767}, 1)
+	require.NoError(t, err)
+	require.Equal(t, 16, bits)
+	require.Equal(t, []int16{-32768, 32767}, values)
+	require.Nil(t, wider)
 }
 
 func TestEncodeFloat32QuantizedRoundTrip(t *testing.T) {
@@ -54,6 +85,9 @@ func TestEncodeFloat32QuantizedRoundTrip(t *testing.T) {
 	part, err := DecodeFloat32QuantizedRange(payload, len(samples), 10, 20)
 	require.NoError(t, err)
 	assert.Equal(t, got[10:20], part)
+
+	_, err = DecodeFloat32QuantizedRange(append(append([]byte(nil), payload...), 0), len(samples), 10, 20)
+	require.Error(t, err)
 }
 
 func TestEncodeLossyFloat32UV(t *testing.T) {
