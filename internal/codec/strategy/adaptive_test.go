@@ -8,7 +8,7 @@ import (
 )
 
 func TestAdaptiveSelectorReusesStableWinnerAndDetectsDrift(t *testing.T) {
-	selector := NewAdaptiveSelector()
+	selector := NewAdaptiveSelector(1)
 	stable := make([]int16, 2048)
 	for i := range stable {
 		stable[i] = int16(i / 8)
@@ -41,7 +41,7 @@ func TestBundleProfileDetectsCrossChannelSimilarity(t *testing.T) {
 }
 
 func TestAdaptiveBundleExploresThenReusesWinner(t *testing.T) {
-	selector := NewAdaptiveSelector()
+	selector := NewAdaptiveSelector(1)
 	ids, channels := correlatedInt16Bundle(4, 4096)
 
 	_, decided, err := selector.TryCachedBundleInt16(ids, channels, 500)
@@ -66,7 +66,7 @@ func TestAdaptiveBundleExploresThenReusesWinner(t *testing.T) {
 }
 
 func TestAdaptiveBundleCachesSeparateWinnerWhenSpaceBudgetIsTooSmall(t *testing.T) {
-	selector := NewAdaptiveSelector()
+	selector := NewAdaptiveSelector(1)
 	ids, channels := correlatedInt16Bundle(4, 1024)
 
 	result, err := selector.ExploreBundleInt16(ids, channels, 250, 1)
@@ -84,7 +84,7 @@ func TestAdaptiveBundleCachesSeparateWinnerWhenSpaceBudgetIsTooSmall(t *testing.
 }
 
 func TestAdaptiveBundleFallsBackFromInvalidCachedCodec(t *testing.T) {
-	selector := NewAdaptiveSelector()
+	selector := NewAdaptiveSelector(1)
 	ids, channels := correlatedInt16Bundle(3, 2048)
 	key := bundleKey(wire.DataTypeADC_RAW_INT16, ids, len(channels[0]), 1000)
 	selector.bundles[key] = adaptiveChoice{algo: wire.Algo(255), profile: profileBundle(channels), uses: 1}
@@ -102,7 +102,7 @@ func TestAdaptiveBundleFallsBackFromInvalidCachedCodec(t *testing.T) {
 }
 
 func TestAdaptiveBundleAuditsCachedChoicePeriodically(t *testing.T) {
-	selector := NewAdaptiveSelector()
+	selector := NewAdaptiveSelector(1)
 	ids, channels := correlatedInt16Bundle(2, 1024)
 	key := bundleKey(wire.DataTypeADC_RAW_INT16, ids, len(channels[0]), 200)
 	selector.bundles[key] = adaptiveChoice{algo: wire.AlgoMultiChannelRice, profile: profileBundle(channels), uses: bestExploreInterval}

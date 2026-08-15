@@ -85,7 +85,7 @@ func TestDecodeInt16SamplesRangeWrapped(t *testing.T) {
 	for i := range samples {
 		samples[i] = int16(i * 2)
 	}
-	payload, algo, err := EncodeInt16SamplesWithCodec(samples, BlockCodecLZ4, 512)
+	payload, algo, err := EncodeInt16SamplesWithCodec(samples, BlockCodecLZ4, 512, wire.DefaultSegmentDurationSec)
 	require.NoError(t, err)
 
 	got, err := DecodeInt16SamplesRange(payload, algo, len(samples), 100, 200)
@@ -101,11 +101,11 @@ func TestBestIncludesPredictiveRiceCandidate(t *testing.T) {
 
 	ricePayload, err := rice.EncodePredictiveRiceInt16(samples)
 	require.NoError(t, err)
-	deltaPayload, err := deltabp.EncodeSegmentedInt16(samples, segment.SamplesForRate(512))
+	deltaPayload, err := deltabp.EncodeSegmentedInt16(samples, segment.SamplesForRate(512, segment.DefaultDurationSec))
 	require.NoError(t, err)
 	assert.Less(t, len(ricePayload), len(deltaPayload))
 
-	payload, algo, err := EncodeInt16SamplesWithCodec(samples, BlockCodecBest, 512)
+	payload, algo, err := EncodeInt16SamplesWithCodec(samples, BlockCodecBest, 512, wire.DefaultSegmentDurationSec)
 	require.NoError(t, err)
 	assert.Contains(t, []wire.Algo{wire.AlgoPredictiveRice, wire.AlgoLZ4, wire.AlgoZstd, wire.AlgoFLAC, wire.AlgoWavPack}, algo)
 

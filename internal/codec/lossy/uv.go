@@ -129,7 +129,7 @@ func QuantizeFloat64ToInt(samples []float64, stepPhys float64) (bits int, i16 []
 }
 
 // EncodeFloat32Quantized lossily compresses float32 by fixed-step quantize to int16/int24 PCM codecs.
-func EncodeFloat32Quantized(samples []float32, stepPhys float64, blockCodec block.BlockCodec, sampleRate float64) ([]byte, uint8, error) {
+func EncodeFloat32Quantized(samples []float32, stepPhys float64, blockCodec block.BlockCodec, sampleRate, segmentDurationSec float64) ([]byte, uint8, error) {
 	if len(samples) == 0 {
 		return nil, 0, fmt.Errorf("uvq: empty samples")
 	}
@@ -140,9 +140,9 @@ func EncodeFloat32Quantized(samples []float32, stepPhys float64, blockCodec bloc
 	var inner []byte
 	var innerAlgo wire.Algo
 	if bits == 16 {
-		inner, innerAlgo, err = strategy.EncodeInt16(i16, blockCodec, sampleRate)
+		inner, innerAlgo, err = strategy.EncodeInt16(i16, blockCodec, sampleRate, segmentDurationSec)
 	} else {
-		inner, innerAlgo, err = strategy.EncodeInt32(i32, blockCodec, sampleRate)
+		inner, innerAlgo, err = strategy.EncodeInt32(i32, blockCodec, sampleRate, segmentDurationSec)
 	}
 	if err != nil {
 		return nil, 0, err
@@ -164,7 +164,7 @@ func EncodeFloat32Quantized(samples []float32, stepPhys float64, blockCodec bloc
 
 // EncodeFloat64Quantized lossily compresses FLOAT64 using the same portable
 // UVQ1 payload. The destination data type determines reconstruction precision.
-func EncodeFloat64Quantized(samples []float64, stepPhys float64, blockCodec block.BlockCodec, sampleRate float64) ([]byte, uint8, error) {
+func EncodeFloat64Quantized(samples []float64, stepPhys float64, blockCodec block.BlockCodec, sampleRate, segmentDurationSec float64) ([]byte, uint8, error) {
 	if len(samples) == 0 {
 		return nil, 0, fmt.Errorf("uvq: empty samples")
 	}
@@ -172,17 +172,17 @@ func EncodeFloat64Quantized(samples []float64, stepPhys float64, blockCodec bloc
 	if err != nil {
 		return nil, 0, err
 	}
-	return encodeQuantizedInts(bits, i16, i32, stepPhys, blockCodec, sampleRate)
+	return encodeQuantizedInts(bits, i16, i32, stepPhys, blockCodec, sampleRate, segmentDurationSec)
 }
 
-func encodeQuantizedInts(bits int, i16 []int16, i32 []int32, stepPhys float64, blockCodec block.BlockCodec, sampleRate float64) ([]byte, uint8, error) {
+func encodeQuantizedInts(bits int, i16 []int16, i32 []int32, stepPhys float64, blockCodec block.BlockCodec, sampleRate, segmentDurationSec float64) ([]byte, uint8, error) {
 	var inner []byte
 	var innerAlgo wire.Algo
 	var err error
 	if bits == 16 {
-		inner, innerAlgo, err = strategy.EncodeInt16(i16, blockCodec, sampleRate)
+		inner, innerAlgo, err = strategy.EncodeInt16(i16, blockCodec, sampleRate, segmentDurationSec)
 	} else {
-		inner, innerAlgo, err = strategy.EncodeInt32(i32, blockCodec, sampleRate)
+		inner, innerAlgo, err = strategy.EncodeInt32(i32, blockCodec, sampleRate, segmentDurationSec)
 	}
 	if err != nil {
 		return nil, 0, err

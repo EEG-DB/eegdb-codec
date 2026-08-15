@@ -48,7 +48,7 @@ func EncodeLossyInt32(samples []int32, lossy LossyCodec, sampleRate float64, par
 }
 
 // EncodeLossyFloat32 applies uV-step quantize lossy encoding for FLOAT32 samples.
-func EncodeLossyFloat32(samples []float32, lossy LossyCodec, sampleRate float64, params LossyParams, unit string, blockCodec BlockCodec) ([]byte, wire.Algo, error) {
+func EncodeLossyFloat32(samples []float32, lossy LossyCodec, sampleRate, segmentDurationSec float64, params LossyParams, unit string, blockCodec BlockCodec) ([]byte, wire.Algo, error) {
 	if len(samples) == 0 {
 		return nil, 0, fmt.Errorf("lossy: empty float32 samples")
 	}
@@ -62,11 +62,11 @@ func EncodeLossyFloat32(samples []float32, lossy LossyCodec, sampleRate float64,
 	if err != nil {
 		return nil, 0, err
 	}
-	return EncodeFloat32Quantized(samples, step, blockCodec, sampleRate)
+	return EncodeFloat32Quantized(samples, step, blockCodec, sampleRate, segmentDurationSec)
 }
 
 // EncodeLossyFloat64 applies uV-step quantization to FLOAT64 samples.
-func EncodeLossyFloat64(samples []float64, lossy LossyCodec, sampleRate float64, params LossyParams, unit string, blockCodec BlockCodec) ([]byte, wire.Algo, error) {
+func EncodeLossyFloat64(samples []float64, lossy LossyCodec, sampleRate, segmentDurationSec float64, params LossyParams, unit string, blockCodec BlockCodec) ([]byte, wire.Algo, error) {
 	if len(samples) == 0 {
 		return nil, 0, fmt.Errorf("lossy: empty float64 samples")
 	}
@@ -80,7 +80,7 @@ func EncodeLossyFloat64(samples []float64, lossy LossyCodec, sampleRate float64,
 	if err != nil {
 		return nil, 0, err
 	}
-	return EncodeFloat64Quantized(samples, step, blockCodec, sampleRate)
+	return EncodeFloat64Quantized(samples, step, blockCodec, sampleRate, segmentDurationSec)
 }
 
 // DecodeLossyInt16Range decodes a lossy chunk; partial ranges decode the full chunk then slice.

@@ -14,12 +14,12 @@ func QuantizeFloat32ToInt(samples []float32, step float64) (int, []int16, []int3
 func QuantizeFloat64ToInt(samples []float64, step float64) (int, []int16, []int32, error) {
 	return lossy.QuantizeFloat64ToInt(samples, step)
 }
-func EncodeFloat32Quantized(samples []float32, step float64, codec BlockCodec, rate float64) ([]byte, wire.Algo, error) {
-	payload, algo, err := lossy.EncodeFloat32Quantized(samples, step, internalBlockCodec(codec), rate)
+func EncodeFloat32Quantized(samples []float32, step float64, codec BlockCodec, rate, segmentDurationSec float64) ([]byte, wire.Algo, error) {
+	payload, algo, err := lossy.EncodeFloat32Quantized(samples, step, internalBlockCodec(codec), rate, segmentDurationSec)
 	return payload, wire.Algo(algo), err
 }
-func EncodeFloat64Quantized(samples []float64, step float64, codec BlockCodec, rate float64) ([]byte, wire.Algo, error) {
-	payload, algo, err := lossy.EncodeFloat64Quantized(samples, step, internalBlockCodec(codec), rate)
+func EncodeFloat64Quantized(samples []float64, step float64, codec BlockCodec, rate, segmentDurationSec float64) ([]byte, wire.Algo, error) {
+	payload, algo, err := lossy.EncodeFloat64Quantized(samples, step, internalBlockCodec(codec), rate, segmentDurationSec)
 	return payload, wire.Algo(algo), err
 }
 func DecodeFloat32Quantized(payload []byte, count int) ([]float32, error) {

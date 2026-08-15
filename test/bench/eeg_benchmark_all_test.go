@@ -20,7 +20,7 @@ type int16BenchmarkCodec struct {
 }
 
 func benchmarkAdditionalEEGCodecs(b *testing.B, channels [][]int16, ids []uint16, rate float64, window int) {
-	segmentSize := segment.SamplesForRate(rate)
+	segmentSize := segment.SamplesForRate(rate, segment.DefaultDurationSec)
 	int16Codecs := []int16BenchmarkCodec{
 		{
 			name: "delta-bitpack",
@@ -45,7 +45,7 @@ func benchmarkAdditionalEEGCodecs(b *testing.B, channels [][]int16, ids []uint16
 		int16Codecs = append(int16Codecs, int16BenchmarkCodec{
 			name: cfg.name,
 			encode: func(samples []int16) ([]byte, wire.Algo, error) {
-				return codec.EncodeInt16SamplesWithCodec(samples, cfg.codec, rate)
+				return codec.EncodeInt16SamplesWithCodec(samples, cfg.codec, rate, wire.DefaultSegmentDurationSec)
 			},
 			decode: codec.DecodeInt16SamplesRange,
 		})
@@ -416,7 +416,7 @@ func benchmarkFloat32Codecs(b *testing.B, channels [][]int16, rate float64, wind
 		compressed := 0
 		for ch := range floats {
 			var e error
-			payloads[ch], _, e = codec.EncodeFloat32Quantized(floats[ch], .1, codec.BlockCodecBest, rate)
+			payloads[ch], _, e = codec.EncodeFloat32Quantized(floats[ch], .1, codec.BlockCodecBest, rate, wire.DefaultSegmentDurationSec)
 			if e != nil {
 				b.Fatal(e)
 			}
@@ -429,7 +429,7 @@ func benchmarkFloat32Codecs(b *testing.B, channels [][]int16, rate float64, wind
 			b.ResetTimer()
 			for i := 0; i < b.N; i++ {
 				for _, v := range floats {
-					p, _, e := codec.EncodeFloat32Quantized(v, .1, codec.BlockCodecBest, rate)
+					p, _, e := codec.EncodeFloat32Quantized(v, .1, codec.BlockCodecBest, rate, wire.DefaultSegmentDurationSec)
 					if e != nil {
 						b.Fatal(e)
 					}

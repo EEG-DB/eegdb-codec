@@ -40,7 +40,7 @@ func encodeDCTLossy(samples []float64, sampleRate float64, params LossyParams) (
 	if keep <= 0 {
 		keep = DefaultLossyParams().DCTKeepRatio
 	}
-	segSize := segment.SamplesForRate(sampleRate)
+	segSize := segment.SamplesForRate(sampleRate, segment.DefaultDurationSec)
 	segSize = nextPow2(segSize)
 	if segSize < 16 {
 		segSize = 16

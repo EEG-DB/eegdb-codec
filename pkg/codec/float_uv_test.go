@@ -40,7 +40,7 @@ func TestEncodeFloat32QuantizedRoundTrip(t *testing.T) {
 	for i := range samples {
 		samples[i] = float32((float64(i%100) - 50) * step * 3)
 	}
-	payload, algo, err := EncodeFloat32Quantized(samples, step, BlockCodecBest, 1000)
+	payload, algo, err := EncodeFloat32Quantized(samples, step, BlockCodecBest, 1000, wire.DefaultSegmentDurationSec)
 	require.NoError(t, err)
 	assert.Equal(t, wire.AlgoUVQuantize, algo)
 
@@ -59,7 +59,7 @@ func TestEncodeFloat32QuantizedRoundTrip(t *testing.T) {
 func TestEncodeLossyFloat32UV(t *testing.T) {
 	samples := []float32{10e-6, -5e-6, 0, 2.4e-6}
 	payload, algo, err := EncodeLossyFloat32(
-		samples, LossyCodecUV, 256,
+		samples, LossyCodecUV, 256, wire.DefaultSegmentDurationSec,
 		LossyParams{UVPrecision: 0.1},
 		"V", BlockCodecBest,
 	)
@@ -75,7 +75,7 @@ func TestEncodeLossyFloat32UV(t *testing.T) {
 
 func TestEncodeLossyFloat64UV(t *testing.T) {
 	samples := []float64{-1.2345, 0, 3.1415, 7.7777}
-	payload, algo, err := EncodeLossyFloat64(samples, LossyCodecUV, 1000, LossyParams{UVPrecision: 0.01}, "uV", BlockCodecBest)
+	payload, algo, err := EncodeLossyFloat64(samples, LossyCodecUV, 1000, wire.DefaultSegmentDurationSec, LossyParams{UVPrecision: 0.01}, "uV", BlockCodecBest)
 	require.NoError(t, err)
 	assert.Equal(t, wire.AlgoUVQuantize, algo)
 	got, err := DecodeFloat64QuantizedRange(payload, len(samples), 0, len(samples))
@@ -98,7 +98,7 @@ func TestEncodeFloat32QuantizedSmallerThanGorilla(t *testing.T) {
 	for i := range samples {
 		samples[i] = float32(50e-6 * math.Sin(2*math.Pi*float64(i)/256))
 	}
-	uv, _, err := EncodeFloat32Quantized(samples, 0.1*1e-6, BlockCodecBest, 1000)
+	uv, _, err := EncodeFloat32Quantized(samples, 0.1*1e-6, BlockCodecBest, 1000, wire.DefaultSegmentDurationSec)
 	require.NoError(t, err)
 	gorilla, _, err := EncodeFloat32SamplesWithCodec(samples, BlockCodecBest)
 	require.NoError(t, err)

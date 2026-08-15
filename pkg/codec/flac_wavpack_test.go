@@ -21,7 +21,7 @@ func synthInt16(n int) []int16 {
 
 func TestFLACInt16RoundTrip(t *testing.T) {
 	samples := synthInt16(2500)
-	payload, algo, err := EncodeInt16SamplesWithCodec(samples, BlockCodecFLAC, 250)
+	payload, algo, err := EncodeInt16SamplesWithCodec(samples, BlockCodecFLAC, 250, wire.DefaultSegmentDurationSec)
 	require.NoError(t, err)
 	assert.Equal(t, wire.AlgoFLAC, algo)
 	assert.Less(t, len(payload), len(samples)*2, "prediction analysis should beat raw PCM")
@@ -33,7 +33,7 @@ func TestFLACInt16RoundTrip(t *testing.T) {
 
 func TestWavPackInt16RoundTrip(t *testing.T) {
 	samples := synthInt16(2500)
-	payload, algo, err := EncodeInt16SamplesWithCodec(samples, BlockCodecWavPack, 250)
+	payload, algo, err := EncodeInt16SamplesWithCodec(samples, BlockCodecWavPack, 250, wire.DefaultSegmentDurationSec)
 	require.NoError(t, err)
 	assert.Equal(t, wire.AlgoWavPack, algo)
 
@@ -44,7 +44,7 @@ func TestWavPackInt16RoundTrip(t *testing.T) {
 
 func TestFLACPartialRangeMatchesFull(t *testing.T) {
 	samples := synthInt16(2500)
-	payload, algo, err := EncodeInt16SamplesWithCodec(samples, BlockCodecFLAC, 250)
+	payload, algo, err := EncodeInt16SamplesWithCodec(samples, BlockCodecFLAC, 250, wire.DefaultSegmentDurationSec)
 	require.NoError(t, err)
 
 	full, err := DecodeInt16SamplesRange(payload, algo, len(samples), 0, len(samples))
@@ -56,7 +56,7 @@ func TestFLACPartialRangeMatchesFull(t *testing.T) {
 
 func TestWavPackPartialRangeMatchesFull(t *testing.T) {
 	samples := synthInt16(2500)
-	payload, algo, err := EncodeInt16SamplesWithCodec(samples, BlockCodecWavPack, 250)
+	payload, algo, err := EncodeInt16SamplesWithCodec(samples, BlockCodecWavPack, 250, wire.DefaultSegmentDurationSec)
 	require.NoError(t, err)
 
 	full, err := DecodeInt16SamplesRange(payload, algo, len(samples), 0, len(samples))
@@ -71,7 +71,7 @@ func TestBestMaySelectFLACOrWavPack(t *testing.T) {
 	for i := range samples {
 		samples[i] = int16(1000 + i%3)
 	}
-	payload, algo, err := EncodeInt16SamplesWithCodec(samples, BlockCodecBest, 256)
+	payload, algo, err := EncodeInt16SamplesWithCodec(samples, BlockCodecBest, 256, wire.DefaultSegmentDurationSec)
 	require.NoError(t, err)
 	assert.Contains(t, []wire.Algo{
 		wire.AlgoDeltaBitPack,
@@ -92,7 +92,7 @@ func TestFLACInt24RoundTrip(t *testing.T) {
 	for i := range samples {
 		samples[i] = int32(10000 + (i%5)*100)
 	}
-	payload, algo, err := EncodeInt32SamplesWithCodec(samples, BlockCodecFLAC, 256)
+	payload, algo, err := EncodeInt32SamplesWithCodec(samples, BlockCodecFLAC, 256, wire.DefaultSegmentDurationSec)
 	require.NoError(t, err)
 	assert.Equal(t, wire.AlgoFLAC, algo)
 
@@ -106,7 +106,7 @@ func TestWavPackInt24RoundTrip(t *testing.T) {
 	for i := range samples {
 		samples[i] = int32(10000 + (i%5)*100)
 	}
-	payload, algo, err := EncodeInt32SamplesWithCodec(samples, BlockCodecWavPack, 256)
+	payload, algo, err := EncodeInt32SamplesWithCodec(samples, BlockCodecWavPack, 256, wire.DefaultSegmentDurationSec)
 	require.NoError(t, err)
 	assert.Equal(t, wire.AlgoWavPack, algo)
 

@@ -9,7 +9,9 @@ import (
 // concurrent use; a storage writer should own one selector instance.
 type BestSelector struct{ inner *strategy.AdaptiveSelector }
 
-func NewBestSelector() *BestSelector { return &BestSelector{inner: strategy.NewAdaptiveSelector()} }
+func NewBestSelector(segmentDurationSec float64) *BestSelector {
+	return &BestSelector{inner: strategy.NewAdaptiveSelector(segmentDurationSec)}
+}
 
 type AdaptiveEncoding struct {
 	Payload []byte

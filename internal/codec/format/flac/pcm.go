@@ -37,7 +37,7 @@ func encodePCM(samples []int32, bits uint8, sampleRate float64, numSamples int) 
 	if rate == 0 {
 		rate = 256
 	}
-	blockSize := uint16(segment.SamplesForRate(sampleRate))
+	blockSize := uint16(segment.SamplesForRate(sampleRate, segment.DefaultDurationSec))
 	if blockSize < 16 {
 		blockSize = 16
 	}

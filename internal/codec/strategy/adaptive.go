@@ -33,8 +33,9 @@ type bundleChoiceKey struct {
 // stable. It owns compression-policy state; storage callers only provide a
 // stable stream key and samples.
 type AdaptiveSelector struct {
-	chunks  map[uint64]adaptiveChoice
-	bundles map[bundleChoiceKey]adaptiveChoice
+	chunks             map[uint64]adaptiveChoice
+	bundles            map[bundleChoiceKey]adaptiveChoice
+	segmentDurationSec float64
 }
 
 // AdaptiveEncoding is one atomic selector decision and encoding result.
@@ -44,8 +45,8 @@ type AdaptiveEncoding struct {
 	Reused  bool
 }
 
-func NewAdaptiveSelector() *AdaptiveSelector {
-	return &AdaptiveSelector{chunks: make(map[uint64]adaptiveChoice), bundles: make(map[bundleChoiceKey]adaptiveChoice)}
+func NewAdaptiveSelector(segmentDurationSec float64) *AdaptiveSelector {
+	return &AdaptiveSelector{chunks: make(map[uint64]adaptiveChoice), bundles: make(map[bundleChoiceKey]adaptiveChoice), segmentDurationSec: segmentDurationSec}
 }
 
 func (s *AdaptiveSelector) preferredChunk(key uint64, profile signalProfile) (wire.Algo, bool) {
@@ -71,7 +72,7 @@ func (s *AdaptiveSelector) observeChunk(key uint64, profile signalProfile, algo 
 func (s *AdaptiveSelector) EncodeInt16(streamKey uint64, samples []int16, sampleRate float64) (AdaptiveEncoding, error) {
 	profile := profileValues(samples)
 	preferred, reuse := s.preferredChunk(streamKey, profile)
-	payload, algo, reused, err := encodeAdaptivePCM16(samples, sampleRate, preferred, reuse)
+	payload, algo, reused, err := encodeAdaptivePCM16(samples, sampleRate, s.segmentDurationSec, preferred, reuse)
 	if err != nil {
 		return AdaptiveEncoding{}, err
 	}
@@ -83,7 +84,7 @@ func (s *AdaptiveSelector) EncodeInt16(streamKey uint64, samples []int16, sample
 func (s *AdaptiveSelector) EncodeInt32(streamKey uint64, samples []int32, sampleRate float64) (AdaptiveEncoding, error) {
 	profile := profileValues(samples)
 	preferred, reuse := s.preferredChunk(streamKey, profile)
-	payload, algo, reused, err := encodeAdaptivePCM32(samples, sampleRate, preferred, reuse)
+	payload, algo, reused, err := encodeAdaptivePCM32(samples, sampleRate, s.segmentDurationSec, preferred, reuse)
 	if err != nil {
 		return AdaptiveEncoding{}, err
 	}
@@ -91,23 +92,23 @@ func (s *AdaptiveSelector) EncodeInt32(streamKey uint64, samples []int32, sample
 	return AdaptiveEncoding{Payload: payload, Algo: algo, Reused: reused}, nil
 }
 
-func encodeAdaptivePCM16(samples []int16, sampleRate float64, preferred wire.Algo, reuse bool) ([]byte, wire.Algo, bool, error) {
+func encodeAdaptivePCM16(samples []int16, sampleRate, segmentDurationSec float64, preferred wire.Algo, reuse bool) ([]byte, wire.Algo, bool, error) {
 	if reuse {
-		if payload, algo, err := EncodeInt16Preferred(samples, preferred, sampleRate); err == nil {
+		if payload, algo, err := EncodeInt16Preferred(samples, preferred, sampleRate, segmentDurationSec); err == nil {
 			return payload, algo, true, nil
 		}
 	}
-	payload, algo, err := EncodeInt16(samples, block.BlockCodecBest, sampleRate)
+	payload, algo, err := EncodeInt16(samples, block.BlockCodecBest, sampleRate, segmentDurationSec)
 	return payload, algo, false, err
 }
 
-func encodeAdaptivePCM32(samples []int32, sampleRate float64, preferred wire.Algo, reuse bool) ([]byte, wire.Algo, bool, error) {
+func encodeAdaptivePCM32(samples []int32, sampleRate, segmentDurationSec float64, preferred wire.Algo, reuse bool) ([]byte, wire.Algo, bool, error) {
 	if reuse {
-		if payload, algo, err := EncodeInt32Preferred(samples, preferred, sampleRate); err == nil {
+		if payload, algo, err := EncodeInt32Preferred(samples, preferred, sampleRate, segmentDurationSec); err == nil {
 			return payload, algo, true, nil
 		}
 	}
-	payload, algo, err := EncodeInt32(samples, block.BlockCodecBest, sampleRate)
+	payload, algo, err := EncodeInt32(samples, block.BlockCodecBest, sampleRate, segmentDurationSec)
 	return payload, algo, false, err
 }
 

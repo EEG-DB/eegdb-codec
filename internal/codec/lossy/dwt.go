@@ -45,7 +45,7 @@ func encodeDWTLossy(samples []float64, sampleRate float64, params LossyParams) (
 	if thr <= 0 {
 		thr = DefaultLossyParams().DWTThresholdRatio
 	}
-	segSize := segment.SamplesForRate(sampleRate)
+	segSize := segment.SamplesForRate(sampleRate, segment.DefaultDurationSec)
 	segSize = nextPow2(segSize)
 	if segSize < 8 {
 		segSize = 8
