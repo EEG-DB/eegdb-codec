@@ -21,17 +21,41 @@ const (
 func DefaultLossyParams() LossyParams { return publicLossyParams(lossy.DefaultLossyParams()) }
 
 func ParseLossyCodec(value string) (LossyCodec, error) {
-	codec, err := lossy.ParseLossyCodec(value)
-	return LossyCodec(codec), err
+	internal, err := lossy.ParseLossyCodec(value)
+	return publicLossyCodec(internal), err
 }
 
 func ParseLossyCodecConfig(value string) (LossyCodec, LossyParams, error) {
-	codec, params, err := lossy.ParseLossyCodecConfig(value)
-	return LossyCodec(codec), publicLossyParams(params), err
+	internal, params, err := lossy.ParseLossyCodecConfig(value)
+	return publicLossyCodec(internal), publicLossyParams(params), err
 }
 
-func (c LossyCodec) String() string { return lossy.LossyCodec(c).String() }
-func (c LossyCodec) IsUV() bool     { return c == LossyCodecUV }
+func (c LossyCodec) String() string {
+	switch c {
+	case LossyCodecDWT:
+		return "dwt"
+	case LossyCodecDCT:
+		return "dct"
+	case LossyCodecUV:
+		return "uv"
+	default:
+		return "none"
+	}
+}
+func (c LossyCodec) IsUV() bool { return c == LossyCodecUV }
+
+func publicLossyCodec(codec lossy.LossyCodec) LossyCodec {
+	switch codec {
+	case lossy.LossyCodecDWT:
+		return LossyCodecDWT
+	case lossy.LossyCodecDCT:
+		return LossyCodecDCT
+	case lossy.LossyCodecUV:
+		return LossyCodecUV
+	default:
+		return LossyCodecNone
+	}
+}
 
 func internalLossyParams(params LossyParams) lossy.LossyParams {
 	return lossy.LossyParams{DWTLevels: params.DWTLevels, DWTThresholdRatio: params.DWTThresholdRatio, DCTKeepRatio: params.DCTKeepRatio, UVPrecision: params.UVPrecision}
