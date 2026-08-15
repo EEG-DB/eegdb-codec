@@ -1,11 +1,11 @@
-﻿package codec
+package codec
 
 import (
-	"math"
-	"testing"
 	"github.com/eegdb/eegdb-codec/pkg/wire"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	"math"
+	"testing"
 )
 
 func synthInt16(n int) []int16 {
@@ -23,7 +23,7 @@ func TestFLACInt16RoundTrip(t *testing.T) {
 	samples := synthInt16(2500)
 	payload, algo, err := EncodeInt16SamplesWithCodec(samples, BlockCodecFLAC, 250)
 	require.NoError(t, err)
-	assert.Equal(t, uint8(wire.AlgoFLAC), algo)
+	assert.Equal(t, wire.AlgoFLAC, algo)
 	assert.Less(t, len(payload), len(samples)*2, "prediction analysis should beat raw PCM")
 
 	got, err := DecodeInt16Samples(payload, algo, len(samples))
@@ -35,7 +35,7 @@ func TestWavPackInt16RoundTrip(t *testing.T) {
 	samples := synthInt16(2500)
 	payload, algo, err := EncodeInt16SamplesWithCodec(samples, BlockCodecWavPack, 250)
 	require.NoError(t, err)
-	assert.Equal(t, uint8(wire.AlgoWavPack), algo)
+	assert.Equal(t, wire.AlgoWavPack, algo)
 
 	got, err := DecodeInt16Samples(payload, algo, len(samples))
 	require.NoError(t, err)
@@ -73,12 +73,12 @@ func TestBestMaySelectFLACOrWavPack(t *testing.T) {
 	}
 	payload, algo, err := EncodeInt16SamplesWithCodec(samples, BlockCodecBest, 256)
 	require.NoError(t, err)
-	assert.Contains(t, []uint8{
-		uint8(wire.AlgoDeltaBitPack),
-		uint8(wire.AlgoLZ4),
-		uint8(wire.AlgoZstd),
-		uint8(wire.AlgoFLAC),
-		uint8(wire.AlgoWavPack),
+	assert.Contains(t, []wire.Algo{
+		wire.AlgoDeltaBitPack,
+		wire.AlgoLZ4,
+		wire.AlgoZstd,
+		wire.AlgoFLAC,
+		wire.AlgoWavPack,
 	}, algo)
 	assert.Less(t, len(payload), len(samples)*2)
 
@@ -94,7 +94,7 @@ func TestFLACInt24RoundTrip(t *testing.T) {
 	}
 	payload, algo, err := EncodeInt32SamplesWithCodec(samples, BlockCodecFLAC, 256)
 	require.NoError(t, err)
-	assert.Equal(t, uint8(wire.AlgoFLAC), algo)
+	assert.Equal(t, wire.AlgoFLAC, algo)
 
 	got, err := DecodeInt32Samples(payload, algo, len(samples))
 	require.NoError(t, err)
@@ -108,7 +108,7 @@ func TestWavPackInt24RoundTrip(t *testing.T) {
 	}
 	payload, algo, err := EncodeInt32SamplesWithCodec(samples, BlockCodecWavPack, 256)
 	require.NoError(t, err)
-	assert.Equal(t, uint8(wire.AlgoWavPack), algo)
+	assert.Equal(t, wire.AlgoWavPack, algo)
 
 	got, err := DecodeInt32Samples(payload, algo, len(samples))
 	require.NoError(t, err)

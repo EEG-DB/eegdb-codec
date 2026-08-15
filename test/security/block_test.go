@@ -28,6 +28,6 @@ func TestTypedDecodeUsesSampleBasedBlockLimit(t *testing.T) {
 	payload := make([]byte, block.InnerLenSize)
 	binary.LittleEndian.PutUint32(payload, 2<<20)
 
-	_, err := codec.DecodeInt16Samples(payload, uint8(wire.AlgoLZ4), 10)
+	_, err := codec.DecodeInt16Samples(payload, wire.AlgoLZ4, 10)
 	require.ErrorContains(t, err, "exceeds limit")
 }

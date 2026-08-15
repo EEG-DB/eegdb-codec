@@ -11,21 +11,21 @@ import (
 // separate per-channel payloads are no larger than every eligible bundle.
 type BundleEncoding struct {
 	Payload []byte
-	Algo    uint8
+	Algo    wire.Algo
 	Used    bool
 }
 
 // EncodeBestBundleInt16 applies the same Best policy used by scalar encoders
 // to an aligned int16 channel group. maxEncodedBytes includes the bundle
 // payload and one BundleChannelDesc per channel, but excludes storage headers.
-func EncodeBestBundleInt16(channels [][]int16, ids []uint16, sampleRate float64, policy block.BlockCodec, preferred uint8, reuse bool, maxEncodedBytes int) (BundleEncoding, error) {
-	return chooseBundle(policy, wire.Algo(preferred), reuse, len(ids), maxEncodedBytes,
+func EncodeBestBundleInt16(channels [][]int16, ids []uint16, sampleRate float64, policy block.BlockCodec, preferred wire.Algo, reuse bool, maxEncodedBytes int) (BundleEncoding, error) {
+	return chooseBundle(policy, preferred, reuse, len(ids), maxEncodedBytes,
 		func(algo wire.Algo) ([]byte, error) { return encodeBundleInt16(channels, ids, sampleRate, algo) })
 }
 
 // EncodeBestBundleInt24 is the int24-host equivalent of EncodeBestBundleInt16.
-func EncodeBestBundleInt24(channels [][]int32, ids []uint16, sampleRate float64, policy block.BlockCodec, preferred uint8, reuse bool, maxEncodedBytes int) (BundleEncoding, error) {
-	return chooseBundle(policy, wire.Algo(preferred), reuse, len(ids), maxEncodedBytes,
+func EncodeBestBundleInt24(channels [][]int32, ids []uint16, sampleRate float64, policy block.BlockCodec, preferred wire.Algo, reuse bool, maxEncodedBytes int) (BundleEncoding, error) {
+	return chooseBundle(policy, preferred, reuse, len(ids), maxEncodedBytes,
 		func(algo wire.Algo) ([]byte, error) { return encodeBundleInt24(channels, ids, sampleRate, algo) })
 }
 
@@ -84,7 +84,7 @@ func chooseBundle(policy block.BlockCodec, preferred wire.Algo, reuse bool, chan
 		}
 		encodedBytes := len(payload) + channelCount*flac.BundleChannelDescSize
 		if len(payload) > 0 && encodedBytes < maxEncodedBytes && (!best.Used || len(payload) < len(best.Payload)) {
-			best = BundleEncoding{Payload: payload, Algo: uint8(algo), Used: true}
+			best = BundleEncoding{Payload: payload, Algo: algo, Used: true}
 		}
 	}
 	return best, nil

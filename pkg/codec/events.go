@@ -1,4 +1,4 @@
-﻿package codec
+package codec
 
 import (
 	"fmt"
@@ -10,12 +10,12 @@ import (
 )
 
 // EncodeEvents 将事件列表编码为字典/RLE 形态，默认再套 Best 块压缩。
-func EncodeEvents(events []wire.Event) (payload []byte, algo uint8, err error) {
+func EncodeEvents(events []wire.Event) (payload []byte, algo wire.Algo, err error) {
 	return EncodeEventsWithCodec(events, BlockCodecBest)
 }
 
 // EncodeEventsWithCodec：信号层 dict → 可选 LZ4/Zstd；也可能退回未压缩。
-func EncodeEventsWithCodec(events []wire.Event, blockCodec BlockCodec) (payload []byte, algo uint8, err error) {
+func EncodeEventsWithCodec(events []wire.Event, blockCodec BlockCodec) (payload []byte, algo wire.Algo, err error) {
 	if len(events) == 0 {
 		return nil, 0, fmt.Errorf("empty events")
 	}
@@ -23,11 +23,11 @@ func EncodeEventsWithCodec(events []wire.Event, blockCodec BlockCodec) (payload 
 	if err != nil {
 		return nil, 0, err
 	}
-	p, a, err := block.Wrap(inner, wire.AlgoRLE, blockCodec)
-	return p, uint8(a), err
+	p, a, err := block.Wrap(inner, wire.AlgoRLE, internalBlockCodec(blockCodec))
+	return p, a, err
 }
 
 // DecodeEvents 按 algo 解压事件列表；numEvents 为期望条数。
-func DecodeEvents(payload []byte, algo uint8, numEvents int) ([]wire.Event, error) {
-	return registry.DecodeEvents(wire.Algo(algo), payload, numEvents)
+func DecodeEvents(payload []byte, algo wire.Algo, numEvents int) ([]wire.Event, error) {
+	return registry.DecodeEvents(algo, payload, numEvents)
 }

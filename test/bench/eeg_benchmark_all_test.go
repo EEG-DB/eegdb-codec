@@ -15,8 +15,8 @@ import (
 
 type int16BenchmarkCodec struct {
 	name   string
-	encode func([]int16) ([]byte, uint8, error)
-	decode func([]byte, uint8, int, int, int) ([]int16, error)
+	encode func([]int16) ([]byte, wire.Algo, error)
+	decode func([]byte, wire.Algo, int, int, int) ([]int16, error)
 }
 
 func benchmarkAdditionalEEGCodecs(b *testing.B, channels [][]int16, ids []uint16, rate float64, window int) {
@@ -24,9 +24,9 @@ func benchmarkAdditionalEEGCodecs(b *testing.B, channels [][]int16, ids []uint16
 	int16Codecs := []int16BenchmarkCodec{
 		{
 			name: "delta-bitpack",
-			encode: func(samples []int16) ([]byte, uint8, error) {
+			encode: func(samples []int16) ([]byte, wire.Algo, error) {
 				p, err := deltabp.EncodeSegmentedInt16(samples, segmentSize)
-				return p, uint8(wire.AlgoDeltaBitPack), err
+				return p, wire.AlgoDeltaBitPack, err
 			},
 			decode: codec.DecodeInt16SamplesRange,
 		},
@@ -44,7 +44,7 @@ func benchmarkAdditionalEEGCodecs(b *testing.B, channels [][]int16, ids []uint16
 		cfg := cfg
 		int16Codecs = append(int16Codecs, int16BenchmarkCodec{
 			name: cfg.name,
-			encode: func(samples []int16) ([]byte, uint8, error) {
+			encode: func(samples []int16) ([]byte, wire.Algo, error) {
 				return codec.EncodeInt16SamplesWithCodec(samples, cfg.codec, rate)
 			},
 			decode: codec.DecodeInt16SamplesRange,
@@ -77,7 +77,7 @@ func benchmarkAdditionalEEGCodecs(b *testing.B, channels [][]int16, ids []uint16
 func benchmarkInt16PerChannelCodec(b *testing.B, c int16BenchmarkCodec, channels [][]int16, window int) {
 	b.Run("int16-lossless/"+c.name, func(b *testing.B) {
 		payloads := make([][]byte, len(channels))
-		algos := make([]uint8, len(channels))
+		algos := make([]wire.Algo, len(channels))
 		compressed := 0
 		for ch := range channels {
 			var err error
@@ -219,7 +219,7 @@ func benchmarkLossyInt16Codec(b *testing.B, name string, channels [][]int16, rat
 	b.Run("int16-lossy/"+name, func(b *testing.B) {
 		params := codec.DefaultLossyParams()
 		payloads := make([][]byte, len(channels))
-		algos := make([]uint8, len(channels))
+		algos := make([]wire.Algo, len(channels))
 		compressed := 0
 		for ch := range channels {
 			var err error
@@ -328,13 +328,13 @@ func benchmarkFloat32Codecs(b *testing.B, channels [][]int16, rate float64, wind
 		cfg := cfg
 		b.Run("float32-lossless/"+cfg.name, func(b *testing.B) {
 			payloads := make([][]byte, len(floats))
-			algos := make([]uint8, len(floats))
+			algos := make([]wire.Algo, len(floats))
 			compressed := 0
 			for ch := range floats {
 				var err error
 				if cfg.raw {
 					payloads[ch], err = gorilla.CompressFloat32(floats[ch])
-					algos[ch] = uint8(wire.AlgoGorillaXOR)
+					algos[ch] = wire.AlgoGorillaXOR
 				} else {
 					payloads[ch], algos[ch], err = codec.EncodeFloat32SamplesWithCodec(floats[ch], cfg.codec)
 				}

@@ -2,17 +2,39 @@ package codec
 
 import "github.com/eegdb/eegdb-codec/internal/codec/multichannel"
 
-type MCRiceHeader = multichannel.MCRiceHeader
-type GraphRiceHeader = multichannel.GraphRiceHeader
+type MCRiceHeader struct {
+	BitsPerSample uint8
+	ChannelIDs    []uint16
+	SampleRate    uint32
+	NumSamples    uint32
+	Payloads      [][]byte
+}
 
-var (
-	EncodeMCRiceInt16           = multichannel.EncodeMCRiceInt16
-	EncodeMCRiceInt24           = multichannel.EncodeMCRiceInt24
-	ParseMCRice                 = multichannel.ParseMCRice
-	DecodeMCRiceInt16Channel    = multichannel.DecodeMCRiceInt16Channel
-	DecodeMCRiceInt24Channel    = multichannel.DecodeMCRiceInt24Channel
-	EncodeGraphRiceInt16        = multichannel.EncodeGraphRiceInt16
-	EncodeGraphRiceInt24        = multichannel.EncodeGraphRiceInt24
-	DecodeGraphRiceInt16Channel = multichannel.DecodeGraphRiceInt16Channel
-	DecodeGraphRiceInt24Channel = multichannel.DecodeGraphRiceInt24Channel
-)
+func EncodeMCRiceInt16(channels [][]int16, ids []uint16, rate float64) ([]byte, error) {
+	return multichannel.EncodeMCRiceInt16(channels, ids, rate)
+}
+func EncodeMCRiceInt24(channels [][]int32, ids []uint16, rate float64) ([]byte, error) {
+	return multichannel.EncodeMCRiceInt24(channels, ids, rate)
+}
+func ParseMCRice(data []byte) (MCRiceHeader, error) {
+	h, err := multichannel.ParseMCRice(data)
+	return MCRiceHeader{BitsPerSample: h.BitsPerSample, ChannelIDs: h.ChannelIDs, SampleRate: h.SampleRate, NumSamples: h.NumSamples, Payloads: h.Payloads}, err
+}
+func DecodeMCRiceInt16Channel(data []byte, channelIndex, start, end int) ([]int16, error) {
+	return multichannel.DecodeMCRiceInt16Channel(data, channelIndex, start, end)
+}
+func DecodeMCRiceInt24Channel(data []byte, channelIndex, start, end int) ([]int32, error) {
+	return multichannel.DecodeMCRiceInt24Channel(data, channelIndex, start, end)
+}
+func EncodeGraphRiceInt16(channels [][]int16, ids []uint16, rate float64) ([]byte, error) {
+	return multichannel.EncodeGraphRiceInt16(channels, ids, rate)
+}
+func EncodeGraphRiceInt24(channels [][]int32, ids []uint16, rate float64) ([]byte, error) {
+	return multichannel.EncodeGraphRiceInt24(channels, ids, rate)
+}
+func DecodeGraphRiceInt16Channel(data []byte, channelIndex, start, end int) ([]int16, error) {
+	return multichannel.DecodeGraphRiceInt16Channel(data, channelIndex, start, end)
+}
+func DecodeGraphRiceInt24Channel(data []byte, channelIndex, start, end int) ([]int32, error) {
+	return multichannel.DecodeGraphRiceInt24Channel(data, channelIndex, start, end)
+}

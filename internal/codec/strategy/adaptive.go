@@ -151,7 +151,7 @@ func (s *AdaptiveSelector) TryCachedBundleInt16(ids []uint16, channels [][]int16
 		return BundleEncoding{}, false, nil
 	}
 	s.observeBundle(key, profile, preferred, true)
-	return BundleEncoding{Payload: payload, Algo: uint8(preferred), Used: true}, true, nil
+	return BundleEncoding{Payload: payload, Algo: preferred, Used: true}, true, nil
 }
 
 // TryCachedBundleInt32 is the INT24-host equivalent.
@@ -174,7 +174,7 @@ func (s *AdaptiveSelector) TryCachedBundleInt32(ids []uint16, channels [][]int32
 		return BundleEncoding{}, false, nil
 	}
 	s.observeBundle(key, profile, preferred, true)
-	return BundleEncoding{Payload: payload, Algo: uint8(preferred), Used: true}, true, nil
+	return BundleEncoding{Payload: payload, Algo: preferred, Used: true}, true, nil
 }
 
 // ExploreBundleInt16 compares every eligible bundle codec with a previously
@@ -185,9 +185,9 @@ func (s *AdaptiveSelector) ExploreBundleInt16(ids []uint16, channels [][]int16, 
 	}
 	key := bundleKey(wire.DataTypeADC_RAW_INT16, ids, len(channels[0]), sampleRate)
 	profile := profileBundle(channels)
-	result, err := EncodeBestBundleInt16(channels, ids, sampleRate, block.BlockCodecBest, 0, false, maxEncodedBytes)
+	result, err := EncodeBestBundleInt16(channels, ids, sampleRate, block.BlockCodecBest, wire.AlgoNone, false, maxEncodedBytes)
 	if err == nil {
-		s.observeBundle(key, profile, wire.Algo(result.Algo), false)
+		s.observeBundle(key, profile, result.Algo, false)
 	}
 	return result, err
 }
@@ -199,9 +199,9 @@ func (s *AdaptiveSelector) ExploreBundleInt32(ids []uint16, channels [][]int32, 
 	}
 	key := bundleKey(wire.DataTypeADC_RAW_INT24, ids, len(channels[0]), sampleRate)
 	profile := profileBundle(channels)
-	result, err := EncodeBestBundleInt24(channels, ids, sampleRate, block.BlockCodecBest, 0, false, maxEncodedBytes)
+	result, err := EncodeBestBundleInt24(channels, ids, sampleRate, block.BlockCodecBest, wire.AlgoNone, false, maxEncodedBytes)
 	if err == nil {
-		s.observeBundle(key, profile, wire.Algo(result.Algo), false)
+		s.observeBundle(key, profile, result.Algo, false)
 	}
 	return result, err
 }

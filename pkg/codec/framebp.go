@@ -2,9 +2,12 @@ package codec
 
 import "github.com/eegdb/eegdb-codec/internal/codec/signal/framebp"
 
-// Frame BitPack（algo 0x05）公开转发：按帧对 int32 做位打包，支持区间解码。
-var (
-	FrameBitPackCompressInt32        = framebp.FrameBitPackCompressInt32
-	FrameBitPackDecompressInt32      = framebp.FrameBitPackDecompressInt32
-	FrameBitPackDecompressInt32Range = framebp.FrameBitPackDecompressInt32Range
-)
+func FrameBitPackCompressInt32(samples []int32) ([]byte, error) {
+	return framebp.FrameBitPackCompressInt32(samples)
+}
+func FrameBitPackDecompressInt32(data []byte, numSamples int) ([]int32, error) {
+	return framebp.FrameBitPackDecompressInt32(data, numSamples)
+}
+func FrameBitPackDecompressInt32Range(data []byte, numSamples, start, end int) ([]int32, error) {
+	return framebp.FrameBitPackDecompressInt32Range(data, numSamples, start, end)
+}

@@ -1,14 +1,33 @@
 package codec
 
-import "github.com/eegdb/eegdb-codec/internal/codec/lossy"
-
-var (
-	StepPhysFromUVPrecision     = lossy.StepPhysFromUVPrecision
-	QuantizeFloat32ToInt        = lossy.QuantizeFloat32ToInt
-	QuantizeFloat64ToInt        = lossy.QuantizeFloat64ToInt
-	EncodeFloat32Quantized      = lossy.EncodeFloat32Quantized
-	EncodeFloat64Quantized      = lossy.EncodeFloat64Quantized
-	DecodeFloat32Quantized      = lossy.DecodeFloat32Quantized
-	DecodeFloat32QuantizedRange = lossy.DecodeFloat32QuantizedRange
-	DecodeFloat64QuantizedRange = lossy.DecodeFloat64QuantizedRange
+import (
+	"github.com/eegdb/eegdb-codec/internal/codec/lossy"
+	"github.com/eegdb/eegdb-codec/pkg/wire"
 )
+
+func StepPhysFromUVPrecision(precisionUV float64, unit string) (float64, error) {
+	return lossy.StepPhysFromUVPrecision(precisionUV, unit)
+}
+func QuantizeFloat32ToInt(samples []float32, step float64) (int, []int16, []int32, error) {
+	return lossy.QuantizeFloat32ToInt(samples, step)
+}
+func QuantizeFloat64ToInt(samples []float64, step float64) (int, []int16, []int32, error) {
+	return lossy.QuantizeFloat64ToInt(samples, step)
+}
+func EncodeFloat32Quantized(samples []float32, step float64, codec BlockCodec, rate float64) ([]byte, wire.Algo, error) {
+	payload, algo, err := lossy.EncodeFloat32Quantized(samples, step, internalBlockCodec(codec), rate)
+	return payload, wire.Algo(algo), err
+}
+func EncodeFloat64Quantized(samples []float64, step float64, codec BlockCodec, rate float64) ([]byte, wire.Algo, error) {
+	payload, algo, err := lossy.EncodeFloat64Quantized(samples, step, internalBlockCodec(codec), rate)
+	return payload, wire.Algo(algo), err
+}
+func DecodeFloat32Quantized(payload []byte, count int) ([]float32, error) {
+	return lossy.DecodeFloat32Quantized(payload, count)
+}
+func DecodeFloat32QuantizedRange(payload []byte, count, start, end int) ([]float32, error) {
+	return lossy.DecodeFloat32QuantizedRange(payload, count, start, end)
+}
+func DecodeFloat64QuantizedRange(payload []byte, count, start, end int) ([]float64, error) {
+	return lossy.DecodeFloat64QuantizedRange(payload, count, start, end)
+}

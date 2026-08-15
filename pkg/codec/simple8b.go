@@ -1,4 +1,4 @@
-﻿package codec
+package codec
 
 import (
 	"fmt"
@@ -10,12 +10,12 @@ import (
 )
 
 // EncodeInt64Samples 用 delta-of-delta + Simple8b 压缩 int64，默认 Best 块压缩。
-func EncodeInt64Samples(samples []int64) (payload []byte, algo uint8, err error) {
+func EncodeInt64Samples(samples []int64) (payload []byte, algo wire.Algo, err error) {
 	return EncodeInt64SamplesWithCodec(samples, BlockCodecBest)
 }
 
 // EncodeInt64SamplesWithCodec：信号层 Simple8b → 可选 LZ4/Zstd。
-func EncodeInt64SamplesWithCodec(samples []int64, blockCodec BlockCodec) (payload []byte, algo uint8, err error) {
+func EncodeInt64SamplesWithCodec(samples []int64, blockCodec BlockCodec) (payload []byte, algo wire.Algo, err error) {
 	if len(samples) == 0 {
 		return nil, 0, fmt.Errorf("empty int64 samples")
 	}
@@ -23,11 +23,11 @@ func EncodeInt64SamplesWithCodec(samples []int64, blockCodec BlockCodec) (payloa
 	if err != nil {
 		return nil, 0, err
 	}
-	p, a, err := block.Wrap(inner, wire.AlgoDeltaOfDeltaS8b, blockCodec)
-	return p, uint8(a), err
+	p, a, err := block.Wrap(inner, wire.AlgoDeltaOfDeltaS8b, internalBlockCodec(blockCodec))
+	return p, a, err
 }
 
 // DecodeInt64Samples 按 algo 解压 int64。
-func DecodeInt64Samples(payload []byte, algo uint8, numSamples int) ([]int64, error) {
-	return registry.DecodeInt64(wire.Algo(algo), payload, numSamples)
+func DecodeInt64Samples(payload []byte, algo wire.Algo, numSamples int) ([]int64, error) {
+	return registry.DecodeInt64(algo, payload, numSamples)
 }

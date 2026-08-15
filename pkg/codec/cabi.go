@@ -88,9 +88,9 @@ func DecodeRaw(dataType wire.DataType, algo wire.Algo, numSamples int, payload [
 		case wire.AlgoNone:
 			samples, err = decodeRawInt16(payload, numSamples)
 		case wire.AlgoDWTLossy, wire.AlgoDCTLossy:
-			samples, err = DecodeLossyInt16Range(payload, uint8(algo), numSamples, 0, numSamples)
+			samples, err = DecodeLossyInt16Range(payload, algo, numSamples, 0, numSamples)
 		default:
-			samples, err = DecodeInt16SamplesRange(payload, uint8(algo), numSamples, 0, numSamples)
+			samples, err = DecodeInt16SamplesRange(payload, algo, numSamples, 0, numSamples)
 		}
 		if err == nil {
 			raw = encodeRawInt16(samples)
@@ -101,9 +101,9 @@ func DecodeRaw(dataType wire.DataType, algo wire.Algo, numSamples int, payload [
 		case wire.AlgoNone:
 			samples, err = decodeRawInt24(payload, numSamples)
 		case wire.AlgoDWTLossy, wire.AlgoDCTLossy:
-			samples, err = DecodeLossyInt32Range(payload, uint8(algo), numSamples, 0, numSamples)
+			samples, err = DecodeLossyInt32Range(payload, algo, numSamples, 0, numSamples)
 		default:
-			samples, err = DecodeInt32SamplesRange(payload, uint8(algo), numSamples, 0, numSamples)
+			samples, err = DecodeInt32SamplesRange(payload, algo, numSamples, 0, numSamples)
 		}
 		if err == nil {
 			raw = encodeRawInt32(samples)
@@ -115,7 +115,7 @@ func DecodeRaw(dataType wire.DataType, algo wire.Algo, numSamples int, payload [
 		} else if algo == wire.AlgoUVQuantize {
 			samples, err = DecodeFloat32Quantized(payload, numSamples)
 		} else {
-			samples, err = DecodeFloat32Samples(payload, uint8(algo), numSamples)
+			samples, err = DecodeFloat32Samples(payload, algo, numSamples)
 		}
 		if err == nil {
 			raw = encodeRawFloat32(samples)
@@ -127,7 +127,7 @@ func DecodeRaw(dataType wire.DataType, algo wire.Algo, numSamples int, payload [
 		} else if algo == wire.AlgoUVQuantize {
 			samples, err = DecodeFloat64QuantizedRange(payload, numSamples, 0, numSamples)
 		} else {
-			samples, err = DecodeFloat64Samples(payload, uint8(algo), numSamples)
+			samples, err = DecodeFloat64Samples(payload, algo, numSamples)
 		}
 		if err == nil {
 			raw = encodeRawFloat64(samples)
@@ -137,7 +137,7 @@ func DecodeRaw(dataType wire.DataType, algo wire.Algo, numSamples int, payload [
 		if algo == wire.AlgoNone {
 			samples, err = decodeRawInt64(payload, numSamples)
 		} else {
-			samples, err = DecodeInt64Samples(payload, uint8(algo), numSamples)
+			samples, err = DecodeInt64Samples(payload, algo, numSamples)
 		}
 		if err == nil {
 			raw = encodeRawInt64(samples)

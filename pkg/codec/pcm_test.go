@@ -1,4 +1,4 @@
-﻿package codec
+package codec
 
 import (
 	"math"
@@ -11,6 +11,7 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
+
 func TestEncodeInt16SamplesLZ4RoundTrip(t *testing.T) {
 	samples := make([]int16, 512)
 	for i := range samples {
@@ -38,7 +39,7 @@ func TestEncodeInt16SamplesSmallDeltaUsesDeltaOnly(t *testing.T) {
 
 	payload, algo, err := EncodeInt16Samples(samples)
 	require.NoError(t, err)
-	assert.Contains(t, []uint8{uint8(wire.AlgoDeltaBitPack), uint8(wire.AlgoLZ4), uint8(wire.AlgoPredictiveRice)}, algo)
+	assert.Contains(t, []wire.Algo{wire.AlgoDeltaBitPack, wire.AlgoLZ4, wire.AlgoPredictiveRice}, algo)
 	assert.Less(t, len(payload), len(samples)*2)
 
 	got, err := DecodeInt16Samples(payload, algo, len(samples))
@@ -75,7 +76,7 @@ func TestSine512LZ4SmallerThanDeltaOnly(t *testing.T) {
 
 	payload, algo, err := EncodeInt16Samples(samples)
 	require.NoError(t, err)
-	assert.Contains(t, []uint8{uint8(wire.AlgoLZ4), uint8(wire.AlgoZstd), uint8(wire.AlgoFLAC), uint8(wire.AlgoWavPack), uint8(wire.AlgoPredictiveRice)}, algo)
+	assert.Contains(t, []wire.Algo{wire.AlgoLZ4, wire.AlgoZstd, wire.AlgoFLAC, wire.AlgoWavPack, wire.AlgoPredictiveRice}, algo)
 	assert.Less(t, len(payload), len(delta))
 }
 
@@ -106,7 +107,7 @@ func TestBestIncludesPredictiveRiceCandidate(t *testing.T) {
 
 	payload, algo, err := EncodeInt16SamplesWithCodec(samples, BlockCodecBest, 512)
 	require.NoError(t, err)
-	assert.Contains(t, []uint8{uint8(wire.AlgoPredictiveRice), uint8(wire.AlgoLZ4), uint8(wire.AlgoZstd), uint8(wire.AlgoFLAC), uint8(wire.AlgoWavPack)}, algo)
+	assert.Contains(t, []wire.Algo{wire.AlgoPredictiveRice, wire.AlgoLZ4, wire.AlgoZstd, wire.AlgoFLAC, wire.AlgoWavPack}, algo)
 
 	got, err := DecodeInt16Samples(payload, algo, len(samples))
 	require.NoError(t, err)

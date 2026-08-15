@@ -25,13 +25,13 @@ func TestPreferredPCMAlgorithmsRoundTrip(t *testing.T) {
 	}
 	for _, algorithm := range algorithms {
 		t.Run(algorithm.String(), func(t *testing.T) {
-			p16, a16, err := EncodeInt16SamplesPreferred(int16Samples, uint8(algorithm), 1000)
+			p16, a16, err := EncodeInt16SamplesPreferred(int16Samples, algorithm, 1000)
 			require.NoError(t, err)
 			got16, err := DecodeInt16Samples(p16, a16, len(int16Samples))
 			require.NoError(t, err)
 			require.Equal(t, int16Samples, got16)
 
-			p32, a32, err := EncodeInt32SamplesPreferred(int32Samples, uint8(algorithm), 1000)
+			p32, a32, err := EncodeInt32SamplesPreferred(int32Samples, algorithm, 1000)
 			require.NoError(t, err)
 			got32, err := DecodeInt32Samples(p32, a32, len(int32Samples))
 			require.NoError(t, err)
