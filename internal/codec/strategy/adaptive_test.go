@@ -3,7 +3,6 @@ package strategy
 import (
 	"testing"
 
-	"github.com/eegdb/eegdb-codec/pkg/wire"
 	"github.com/stretchr/testify/require"
 )
 
@@ -13,19 +12,21 @@ func TestAdaptiveSelectorReusesStableWinnerAndDetectsDrift(t *testing.T) {
 	for i := range stable {
 		stable[i] = int16(i / 8)
 	}
-	_, reuse := selector.PreferredInt16(3, stable)
-	require.False(t, reuse)
-	selector.ObserveInt16(3, stable, wire.AlgoWavPack, false)
-	algo, reuse := selector.PreferredInt16(3, stable)
-	require.True(t, reuse)
-	require.Equal(t, wire.AlgoWavPack, algo)
+	first, err := selector.EncodeInt16(3, stable, 1000)
+	require.NoError(t, err)
+	require.False(t, first.Reused)
+	second, err := selector.EncodeInt16(3, stable, 1000)
+	require.NoError(t, err)
+	require.True(t, second.Reused)
+	require.Equal(t, first.Algo, second.Algo)
 
 	drifted := make([]int16, len(stable))
 	for i := range drifted {
 		drifted[i] = int16((i*7919)%65535 - 32768)
 	}
-	_, reuse = selector.PreferredInt16(3, drifted)
-	require.False(t, reuse)
+	driftedResult, err := selector.EncodeInt16(3, drifted, 1000)
+	require.NoError(t, err)
+	require.False(t, driftedResult.Reused)
 }
 
 func TestBundleProfileDetectsCrossChannelSimilarity(t *testing.T) {
