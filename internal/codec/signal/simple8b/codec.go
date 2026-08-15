@@ -5,8 +5,13 @@ import (
 	"fmt"
 )
 
+const maxSimple8bValue = uint64(1<<60 - 1)
+
 // Compress applies delta-of-delta + Simple8b encoding for int64 samples.
 func Compress(samples []int64) ([]byte, error) {
+	if len(samples) == 0 {
+		return nil, fmt.Errorf("empty int64 samples")
+	}
 	if len(samples) == 1 {
 		out := make([]byte, 8)
 		binary.LittleEndian.PutUint64(out, uint64(samples[0]))
@@ -81,6 +86,22 @@ func Decompress(data []byte, numSamples int) ([]int64, error) {
 	return out, nil
 }
 
+// DecodeRaw decodes the little-endian fallback used when a delta cannot be
+// represented by Simple8b without losing bits.
+func DecodeRaw(data []byte, numSamples int) ([]int64, error) {
+	if numSamples <= 0 {
+		return nil, fmt.Errorf("invalid numSamples: %d", numSamples)
+	}
+	if len(data) != numSamples*8 {
+		return nil, fmt.Errorf("int64 raw size mismatch: got %d want %d", len(data), numSamples*8)
+	}
+	out := make([]int64, numSamples)
+	for index := range out {
+		out[index] = int64(binary.LittleEndian.Uint64(data[index*8:]))
+	}
+	return out, nil
+}
+
 func zigzagEncode64(v int64) uint64 {
 	return uint64((v << 1) ^ (v >> 63))
 }
@@ -92,6 +113,11 @@ func zigzagDecode64(v uint64) int64 {
 func simple8bEncode(values []uint64) ([]uint64, error) {
 	if len(values) == 0 {
 		return nil, nil
+	}
+	for i, value := range values {
+		if value > maxSimple8bValue {
+			return nil, fmt.Errorf("simple8b value at %d requires more than 60 bits", i)
+		}
 	}
 	out := make([]uint64, 0, (len(values)+59)/60)
 	i := 0

@@ -1,6 +1,7 @@
 package codec
 
 import (
+	"encoding/binary"
 	"fmt"
 
 	"github.com/eegdb/eegdb-codec/internal/codec/block"
@@ -21,10 +22,18 @@ func EncodeInt64SamplesWithCodec(samples []int64, blockCodec BlockCodec) (payloa
 	}
 	inner, err := simple8b.Compress(samples)
 	if err != nil {
-		return nil, 0, err
+		return encodeInt64Raw(samples), wire.AlgoNone, nil
 	}
 	p, a, err := block.Wrap(inner, wire.AlgoDeltaOfDeltaS8b, internalBlockCodec(blockCodec))
 	return p, a, err
+}
+
+func encodeInt64Raw(samples []int64) []byte {
+	payload := make([]byte, len(samples)*8)
+	for index, value := range samples {
+		binary.LittleEndian.PutUint64(payload[index*8:], uint64(value))
+	}
+	return payload
 }
 
 // DecodeInt64Samples 按 algo 解压 int64。

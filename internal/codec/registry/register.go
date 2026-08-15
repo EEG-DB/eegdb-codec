@@ -111,6 +111,7 @@ func init() {
 	})
 
 	registerInt64(wire.AlgoDeltaOfDeltaS8b, simple8b.Decompress)
+	registerInt64(wire.AlgoNone, simple8b.DecodeRaw)
 	registerInt64(wire.AlgoLZ4, func(payload []byte, numSamples int) ([]int64, error) {
 		inner, innerAlgo, err := block.Unwrap(payload, wire.AlgoLZ4, block.DecodeLimit(numSamples, 12))
 		if err != nil {
