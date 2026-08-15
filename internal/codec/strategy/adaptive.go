@@ -130,36 +130,80 @@ func (s *AdaptiveSelector) observeBundle(key bundleChoiceKey, profile signalProf
 	s.bundles[key] = choice
 }
 
-// EncodeBundleInt16 atomically selects, encodes, and observes a bundle winner.
-func (s *AdaptiveSelector) EncodeBundleInt16(ids []uint16, channels [][]int16, sampleRate float64, policy block.BlockCodec, maxEncodedBytes int) (BundleEncoding, error) {
+// TryCachedBundleInt16 uses a stable cached decision without evaluating the
+// separate-channel path. decided is false when the caller must explore.
+func (s *AdaptiveSelector) TryCachedBundleInt16(ids []uint16, channels [][]int16, sampleRate float64) (result BundleEncoding, decided bool, err error) {
+	if len(channels) == 0 || len(ids) != len(channels) {
+		return BundleEncoding{}, false, nil
+	}
+	key := bundleKey(wire.DataTypeADC_RAW_INT16, ids, len(channels[0]), sampleRate)
+	profile := profileBundle(channels)
+	preferred, reuse := s.preferredBundle(key, profile)
+	if !reuse {
+		return BundleEncoding{}, false, nil
+	}
+	if preferred == wire.AlgoNone {
+		s.observeBundle(key, profile, wire.AlgoNone, true)
+		return BundleEncoding{}, true, nil
+	}
+	payload, err := encodeBundleInt16(channels, ids, sampleRate, preferred)
+	if err != nil || len(payload) == 0 {
+		return BundleEncoding{}, false, nil
+	}
+	s.observeBundle(key, profile, preferred, true)
+	return BundleEncoding{Payload: payload, Algo: uint8(preferred), Used: true}, true, nil
+}
+
+// TryCachedBundleInt32 is the INT24-host equivalent.
+func (s *AdaptiveSelector) TryCachedBundleInt32(ids []uint16, channels [][]int32, sampleRate float64) (result BundleEncoding, decided bool, err error) {
+	if len(channels) == 0 || len(ids) != len(channels) {
+		return BundleEncoding{}, false, nil
+	}
+	key := bundleKey(wire.DataTypeADC_RAW_INT24, ids, len(channels[0]), sampleRate)
+	profile := profileBundle(channels)
+	preferred, reuse := s.preferredBundle(key, profile)
+	if !reuse {
+		return BundleEncoding{}, false, nil
+	}
+	if preferred == wire.AlgoNone {
+		s.observeBundle(key, profile, wire.AlgoNone, true)
+		return BundleEncoding{}, true, nil
+	}
+	payload, err := encodeBundleInt24(channels, ids, sampleRate, preferred)
+	if err != nil || len(payload) == 0 {
+		return BundleEncoding{}, false, nil
+	}
+	s.observeBundle(key, profile, preferred, true)
+	return BundleEncoding{Payload: payload, Algo: uint8(preferred), Used: true}, true, nil
+}
+
+// ExploreBundleInt16 compares every eligible bundle codec with a previously
+// encoded separate-channel budget and records the winner.
+func (s *AdaptiveSelector) ExploreBundleInt16(ids []uint16, channels [][]int16, sampleRate float64, maxEncodedBytes int) (BundleEncoding, error) {
 	if len(channels) == 0 || len(ids) != len(channels) {
 		return BundleEncoding{}, nil
 	}
 	key := bundleKey(wire.DataTypeADC_RAW_INT16, ids, len(channels[0]), sampleRate)
 	profile := profileBundle(channels)
-	preferred, reuse := s.preferredBundle(key, profile)
-	result, err := EncodeBestBundleInt16(channels, ids, sampleRate, policy, uint8(preferred), reuse, maxEncodedBytes)
-	if err != nil {
-		return BundleEncoding{}, err
+	result, err := EncodeBestBundleInt16(channels, ids, sampleRate, block.BlockCodecBest, 0, false, maxEncodedBytes)
+	if err == nil {
+		s.observeBundle(key, profile, wire.Algo(result.Algo), false)
 	}
-	s.observeBundle(key, profile, wire.Algo(result.Algo), reuse)
-	return result, nil
+	return result, err
 }
 
-// EncodeBundleInt32 is the INT24-host equivalent of EncodeBundleInt16.
-func (s *AdaptiveSelector) EncodeBundleInt32(ids []uint16, channels [][]int32, sampleRate float64, policy block.BlockCodec, maxEncodedBytes int) (BundleEncoding, error) {
+// ExploreBundleInt32 is the INT24-host equivalent.
+func (s *AdaptiveSelector) ExploreBundleInt32(ids []uint16, channels [][]int32, sampleRate float64, maxEncodedBytes int) (BundleEncoding, error) {
 	if len(channels) == 0 || len(ids) != len(channels) {
 		return BundleEncoding{}, nil
 	}
 	key := bundleKey(wire.DataTypeADC_RAW_INT24, ids, len(channels[0]), sampleRate)
 	profile := profileBundle(channels)
-	preferred, reuse := s.preferredBundle(key, profile)
-	result, err := EncodeBestBundleInt24(channels, ids, sampleRate, policy, uint8(preferred), reuse, maxEncodedBytes)
-	if err != nil {
-		return BundleEncoding{}, err
+	result, err := EncodeBestBundleInt24(channels, ids, sampleRate, block.BlockCodecBest, 0, false, maxEncodedBytes)
+	if err == nil {
+		s.observeBundle(key, profile, wire.Algo(result.Algo), false)
 	}
-	s.observeBundle(key, profile, wire.Algo(result.Algo), reuse)
-	return result, nil
+	return result, err
 }
 
 func bundleKey(dataType wire.DataType, ids []uint16, samples int, rate float64) bundleChoiceKey {

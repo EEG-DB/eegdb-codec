@@ -20,35 +20,39 @@ type BundleEncoding struct {
 // payload and one BundleChannelDesc per channel, but excludes storage headers.
 func EncodeBestBundleInt16(channels [][]int16, ids []uint16, sampleRate float64, policy block.BlockCodec, preferred uint8, reuse bool, maxEncodedBytes int) (BundleEncoding, error) {
 	return chooseBundle(policy, wire.Algo(preferred), reuse, len(ids), maxEncodedBytes,
-		func(algo wire.Algo) ([]byte, error) {
-			switch algo {
-			case wire.AlgoMultiChannelFLAC:
-				return flac.EncodeMCFBInt16(channels, ids, sampleRate)
-			case wire.AlgoMultiChannelRice:
-				return multichannel.EncodeMCRiceInt16(channels, ids, sampleRate)
-			case wire.AlgoGraphRice:
-				return multichannel.EncodeGraphRiceInt16(channels, ids, sampleRate)
-			default:
-				return nil, nil
-			}
-		})
+		func(algo wire.Algo) ([]byte, error) { return encodeBundleInt16(channels, ids, sampleRate, algo) })
 }
 
 // EncodeBestBundleInt24 is the int24-host equivalent of EncodeBestBundleInt16.
 func EncodeBestBundleInt24(channels [][]int32, ids []uint16, sampleRate float64, policy block.BlockCodec, preferred uint8, reuse bool, maxEncodedBytes int) (BundleEncoding, error) {
 	return chooseBundle(policy, wire.Algo(preferred), reuse, len(ids), maxEncodedBytes,
-		func(algo wire.Algo) ([]byte, error) {
-			switch algo {
-			case wire.AlgoMultiChannelFLAC:
-				return flac.EncodeMCFBInt24(channels, ids, sampleRate)
-			case wire.AlgoMultiChannelRice:
-				return multichannel.EncodeMCRiceInt24(channels, ids, sampleRate)
-			case wire.AlgoGraphRice:
-				return multichannel.EncodeGraphRiceInt24(channels, ids, sampleRate)
-			default:
-				return nil, nil
-			}
-		})
+		func(algo wire.Algo) ([]byte, error) { return encodeBundleInt24(channels, ids, sampleRate, algo) })
+}
+
+func encodeBundleInt16(channels [][]int16, ids []uint16, sampleRate float64, algo wire.Algo) ([]byte, error) {
+	switch algo {
+	case wire.AlgoMultiChannelFLAC:
+		return flac.EncodeMCFBInt16(channels, ids, sampleRate)
+	case wire.AlgoMultiChannelRice:
+		return multichannel.EncodeMCRiceInt16(channels, ids, sampleRate)
+	case wire.AlgoGraphRice:
+		return multichannel.EncodeGraphRiceInt16(channels, ids, sampleRate)
+	default:
+		return nil, nil
+	}
+}
+
+func encodeBundleInt24(channels [][]int32, ids []uint16, sampleRate float64, algo wire.Algo) ([]byte, error) {
+	switch algo {
+	case wire.AlgoMultiChannelFLAC:
+		return flac.EncodeMCFBInt24(channels, ids, sampleRate)
+	case wire.AlgoMultiChannelRice:
+		return multichannel.EncodeMCRiceInt24(channels, ids, sampleRate)
+	case wire.AlgoGraphRice:
+		return multichannel.EncodeGraphRiceInt24(channels, ids, sampleRate)
+	default:
+		return nil, nil
+	}
 }
 
 func chooseBundle(policy block.BlockCodec, preferred wire.Algo, reuse bool, channelCount, maxEncodedBytes int, encode func(wire.Algo) ([]byte, error)) (BundleEncoding, error) {

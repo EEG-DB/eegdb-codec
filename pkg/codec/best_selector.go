@@ -26,10 +26,18 @@ func (s *BestSelector) EncodeInt24(key uint64, values []int32, rate float64) (Ad
 	return AdaptiveEncoding{Payload: result.Payload, Algo: uint8(result.Algo), Reused: result.Reused}, err
 }
 
-func (s *BestSelector) EncodeBundleInt16(ids []uint16, values [][]int16, rate float64, policy BlockCodec, maxEncodedBytes int) (BundleEncoding, error) {
-	return s.inner.EncodeBundleInt16(ids, values, rate, policy, maxEncodedBytes)
+func (s *BestSelector) TryCachedBundleInt16(ids []uint16, values [][]int16, rate float64) (BundleEncoding, bool, error) {
+	return s.inner.TryCachedBundleInt16(ids, values, rate)
 }
 
-func (s *BestSelector) EncodeBundleInt24(ids []uint16, values [][]int32, rate float64, policy BlockCodec, maxEncodedBytes int) (BundleEncoding, error) {
-	return s.inner.EncodeBundleInt32(ids, values, rate, policy, maxEncodedBytes)
+func (s *BestSelector) TryCachedBundleInt24(ids []uint16, values [][]int32, rate float64) (BundleEncoding, bool, error) {
+	return s.inner.TryCachedBundleInt32(ids, values, rate)
+}
+
+func (s *BestSelector) ExploreBundleInt16(ids []uint16, values [][]int16, rate float64, maxEncodedBytes int) (BundleEncoding, error) {
+	return s.inner.ExploreBundleInt16(ids, values, rate, maxEncodedBytes)
+}
+
+func (s *BestSelector) ExploreBundleInt24(ids []uint16, values [][]int32, rate float64, maxEncodedBytes int) (BundleEncoding, error) {
+	return s.inner.ExploreBundleInt32(ids, values, rate, maxEncodedBytes)
 }
