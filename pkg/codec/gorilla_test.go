@@ -1,4 +1,4 @@
-﻿package codec
+package codec
 
 import (
 	"math"
@@ -38,4 +38,8 @@ func TestEncodeFloat32SamplesRoundTrip(t *testing.T) {
 	got, err := DecodeFloat32Samples(payload, algo, len(samples))
 	require.NoError(t, err)
 	assert.Equal(t, samples, got)
+
+	part, err := DecodeFloat32SamplesRange(payload, algo, len(samples), 100, 120)
+	require.NoError(t, err)
+	assert.Equal(t, samples[100:120], part)
 }

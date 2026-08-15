@@ -23,8 +23,8 @@ func init() {
 	// 新增算法时，需要把 wire.Algo 和实现函数登记在对应类型的 map 里。
 	int16Decoders = make(map[wire.Algo]Int16RangeDecoder)
 	int32Decoders = make(map[wire.Algo]Int32RangeDecoder)
-	float32Decoders = make(map[wire.Algo]Float32Decoder)
-	float64Decoders = make(map[wire.Algo]Float64Decoder)
+	float32Decoders = make(map[wire.Algo]Float32RangeDecoder)
+	float64Decoders = make(map[wire.Algo]Float64RangeDecoder)
 	int64Decoders = make(map[wire.Algo]Int64Decoder)
 	eventsDecoders = make(map[wire.Algo]EventsDecoder)
 	capabilities = make(map[capabilityKey]struct{})
@@ -81,38 +81,38 @@ func init() {
 		return raw, err
 	})
 
-	registerFloat32(wire.AlgoGorillaXOR, gorilla.DecompressFloat32)
-	registerFloat32(wire.AlgoNone, raw.DecodeFloat32)
-	registerFloat32(wire.AlgoLZ4, func(payload []byte, numSamples int) ([]float32, error) {
+	registerFloat32(wire.AlgoGorillaXOR, gorilla.DecompressFloat32Range)
+	registerFloat32(wire.AlgoNone, raw.DecodeFloat32Range)
+	registerFloat32(wire.AlgoLZ4, func(payload []byte, numSamples, start, end int) ([]float32, error) {
 		inner, innerAlgo, err := block.Unwrap(payload, wire.AlgoLZ4, block.DecodeLimit(numSamples, 8))
 		if err != nil {
 			return nil, err
 		}
-		return DecodeFloat32(innerAlgo, inner, numSamples)
+		return DecodeFloat32Range(innerAlgo, inner, numSamples, start, end)
 	})
-	registerFloat32(wire.AlgoZstd, func(payload []byte, numSamples int) ([]float32, error) {
+	registerFloat32(wire.AlgoZstd, func(payload []byte, numSamples, start, end int) ([]float32, error) {
 		inner, innerAlgo, err := block.Unwrap(payload, wire.AlgoZstd, block.DecodeLimit(numSamples, 8))
 		if err != nil {
 			return nil, err
 		}
-		return DecodeFloat32(innerAlgo, inner, numSamples)
+		return DecodeFloat32Range(innerAlgo, inner, numSamples, start, end)
 	})
 
-	registerFloat64(wire.AlgoGorillaXOR, gorilla.DecompressFloat64)
-	registerFloat64(wire.AlgoNone, raw.DecodeFloat64)
-	registerFloat64(wire.AlgoLZ4, func(payload []byte, numSamples int) ([]float64, error) {
+	registerFloat64(wire.AlgoGorillaXOR, gorilla.DecompressFloat64Range)
+	registerFloat64(wire.AlgoNone, raw.DecodeFloat64Range)
+	registerFloat64(wire.AlgoLZ4, func(payload []byte, numSamples, start, end int) ([]float64, error) {
 		inner, innerAlgo, err := block.Unwrap(payload, wire.AlgoLZ4, block.DecodeLimit(numSamples, 16))
 		if err != nil {
 			return nil, err
 		}
-		return DecodeFloat64(innerAlgo, inner, numSamples)
+		return DecodeFloat64Range(innerAlgo, inner, numSamples, start, end)
 	})
-	registerFloat64(wire.AlgoZstd, func(payload []byte, numSamples int) ([]float64, error) {
+	registerFloat64(wire.AlgoZstd, func(payload []byte, numSamples, start, end int) ([]float64, error) {
 		inner, innerAlgo, err := block.Unwrap(payload, wire.AlgoZstd, block.DecodeLimit(numSamples, 16))
 		if err != nil {
 			return nil, err
 		}
-		return DecodeFloat64(innerAlgo, inner, numSamples)
+		return DecodeFloat64Range(innerAlgo, inner, numSamples, start, end)
 	})
 
 	registerInt64(wire.AlgoDeltaOfDeltaS8b, simple8b.Decompress)

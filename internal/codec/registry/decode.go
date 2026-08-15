@@ -8,19 +8,19 @@ import (
 
 // 各类型解码函数签名。Range 版支持只解 [start,end)，用于按时间窗读。
 type (
-	Int16RangeDecoder func(payload []byte, numSamples, start, end int) ([]int16, error)
-	Int32RangeDecoder func(payload []byte, numSamples, start, end int) ([]int32, error)
-	Float32Decoder    func(payload []byte, numSamples int) ([]float32, error)
-	Float64Decoder    func(payload []byte, numSamples int) ([]float64, error)
-	Int64Decoder      func(payload []byte, numSamples int) ([]int64, error)
-	EventsDecoder     func(payload []byte, numEvents int) ([]wire.Event, error)
+	Int16RangeDecoder   func(payload []byte, numSamples, start, end int) ([]int16, error)
+	Int32RangeDecoder   func(payload []byte, numSamples, start, end int) ([]int32, error)
+	Float32RangeDecoder func(payload []byte, numSamples, start, end int) ([]float32, error)
+	Float64RangeDecoder func(payload []byte, numSamples, start, end int) ([]float64, error)
+	Int64Decoder        func(payload []byte, numSamples int) ([]int64, error)
+	EventsDecoder       func(payload []byte, numEvents int) ([]wire.Event, error)
 )
 
 var (
 	int16Decoders   map[wire.Algo]Int16RangeDecoder
 	int32Decoders   map[wire.Algo]Int32RangeDecoder
-	float32Decoders map[wire.Algo]Float32Decoder
-	float64Decoders map[wire.Algo]Float64Decoder
+	float32Decoders map[wire.Algo]Float32RangeDecoder
+	float64Decoders map[wire.Algo]Float64RangeDecoder
 	int64Decoders   map[wire.Algo]Int64Decoder
 	eventsDecoders  map[wire.Algo]EventsDecoder
 )
@@ -35,12 +35,12 @@ func registerInt32(algo wire.Algo, fn Int32RangeDecoder) {
 	registerCapability(wire.DataTypeADC_RAW_INT24, algo)
 }
 
-func registerFloat32(algo wire.Algo, fn Float32Decoder) {
+func registerFloat32(algo wire.Algo, fn Float32RangeDecoder) {
 	float32Decoders[algo] = fn
 	registerCapability(wire.DataTypeFLOAT32, algo)
 }
 
-func registerFloat64(algo wire.Algo, fn Float64Decoder) {
+func registerFloat64(algo wire.Algo, fn Float64RangeDecoder) {
 	float64Decoders[algo] = fn
 	registerCapability(wire.DataTypeFLOAT64, algo)
 }
@@ -72,19 +72,27 @@ func DecodeInt32Range(algo wire.Algo, payload []byte, numSamples, start, end int
 }
 
 func DecodeFloat32(algo wire.Algo, payload []byte, numSamples int) ([]float32, error) {
+	return DecodeFloat32Range(algo, payload, numSamples, 0, numSamples)
+}
+
+func DecodeFloat32Range(algo wire.Algo, payload []byte, numSamples, start, end int) ([]float32, error) {
 	fn, ok := float32Decoders[algo]
 	if !ok {
 		return nil, fmt.Errorf("unsupported float32 compression algo: %d", algo)
 	}
-	return fn(payload, numSamples)
+	return fn(payload, numSamples, start, end)
 }
 
 func DecodeFloat64(algo wire.Algo, payload []byte, numSamples int) ([]float64, error) {
+	return DecodeFloat64Range(algo, payload, numSamples, 0, numSamples)
+}
+
+func DecodeFloat64Range(algo wire.Algo, payload []byte, numSamples, start, end int) ([]float64, error) {
 	fn, ok := float64Decoders[algo]
 	if !ok {
 		return nil, fmt.Errorf("unsupported float64 compression algo: %d", algo)
 	}
-	return fn(payload, numSamples)
+	return fn(payload, numSamples, start, end)
 }
 
 func DecodeInt64(algo wire.Algo, payload []byte, numSamples int) ([]int64, error) {

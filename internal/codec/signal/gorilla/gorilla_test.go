@@ -25,3 +25,19 @@ func TestGorillaFloat64RoundTrip(t *testing.T) {
 	require.NoError(t, err)
 	assert.Equal(t, samples, got)
 }
+
+func TestGorillaRangeDecode(t *testing.T) {
+	values32 := []float32{1, 1, 2, 3, 3, 5, 8}
+	payload32, err := gorilla.CompressFloat32(values32)
+	require.NoError(t, err)
+	got32, err := gorilla.DecompressFloat32Range(payload32, len(values32), 2, 6)
+	require.NoError(t, err)
+	assert.Equal(t, values32[2:6], got32)
+
+	values64 := []float64{1, 1, 2, 3, 3, 5, 8}
+	payload64, err := gorilla.CompressFloat64(values64)
+	require.NoError(t, err)
+	got64, err := gorilla.DecompressFloat64Range(payload64, len(values64), 1, 5)
+	require.NoError(t, err)
+	assert.Equal(t, values64[1:5], got64)
+}

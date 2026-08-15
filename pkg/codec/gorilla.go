@@ -38,6 +38,10 @@ func DecodeFloat32Samples(payload []byte, algo wire.Algo, numSamples int) ([]flo
 	return registry.DecodeFloat32(algo, payload, numSamples)
 }
 
+func DecodeFloat32SamplesRange(payload []byte, algo wire.Algo, numSamples, start, end int) ([]float32, error) {
+	return registry.DecodeFloat32Range(algo, payload, numSamples, start, end)
+}
+
 // EncodeFloat64Samples 用 Gorilla XOR 压缩 float64，默认 Best 块压缩。
 func EncodeFloat64Samples(samples []float64) (payload []byte, algo wire.Algo, err error) {
 	return EncodeFloat64SamplesWithCodec(samples, BlockCodecBest)
@@ -61,6 +65,10 @@ func EncodeFloat64SamplesWithCodec(samples []float64, blockCodec BlockCodec) (pa
 
 func DecodeFloat64Samples(payload []byte, algo wire.Algo, numSamples int) ([]float64, error) {
 	return registry.DecodeFloat64(algo, payload, numSamples)
+}
+
+func DecodeFloat64SamplesRange(payload []byte, algo wire.Algo, numSamples, start, end int) ([]float64, error) {
+	return registry.DecodeFloat64Range(algo, payload, numSamples, start, end)
 }
 
 // DecodeFloat32Raw 将未压缩的小端 float32 字节流还原为采样（algo=None 路径）。

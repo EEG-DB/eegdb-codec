@@ -64,12 +64,17 @@ func EncodeFloat32(values []float32) []byte {
 }
 
 func DecodeFloat32(payload []byte, count int) ([]float32, error) {
-	if len(payload) != count*4 {
+	return DecodeFloat32Range(payload, count, 0, count)
+}
+
+func DecodeFloat32Range(payload []byte, count, start, end int) ([]float32, error) {
+	if len(payload) != count*4 || start < 0 || end < start || end > count {
 		return nil, fmt.Errorf("raw float32 size mismatch")
 	}
-	out := make([]float32, count)
+	out := make([]float32, end-start)
 	for index := range out {
-		out[index] = math.Float32frombits(binary.LittleEndian.Uint32(payload[index*4:]))
+		offset := (start + index) * 4
+		out[index] = math.Float32frombits(binary.LittleEndian.Uint32(payload[offset:]))
 	}
 	return out, nil
 }
@@ -83,12 +88,17 @@ func EncodeFloat64(values []float64) []byte {
 }
 
 func DecodeFloat64(payload []byte, count int) ([]float64, error) {
-	if len(payload) != count*8 {
+	return DecodeFloat64Range(payload, count, 0, count)
+}
+
+func DecodeFloat64Range(payload []byte, count, start, end int) ([]float64, error) {
+	if len(payload) != count*8 || start < 0 || end < start || end > count {
 		return nil, fmt.Errorf("raw float64 size mismatch")
 	}
-	out := make([]float64, count)
+	out := make([]float64, end-start)
 	for index := range out {
-		out[index] = math.Float64frombits(binary.LittleEndian.Uint64(payload[index*8:]))
+		offset := (start + index) * 8
+		out[index] = math.Float64frombits(binary.LittleEndian.Uint64(payload[offset:]))
 	}
 	return out, nil
 }

@@ -46,50 +46,65 @@ func CompressFloat32(samples []float32) ([]byte, error) {
 }
 
 func DecompressFloat32(data []byte, numSamples int) ([]float32, error) {
-	if numSamples <= 0 {
-		return nil, fmt.Errorf("invalid sample count")
+	return DecompressFloat32Range(data, numSamples, 0, numSamples)
+}
+
+func DecompressFloat32Range(data []byte, numSamples, start, end int) ([]float32, error) {
+	if numSamples <= 0 || start < 0 || end < start || end > numSamples {
+		return nil, fmt.Errorf("invalid sample count or range")
+	}
+	if start == end {
+		return []float32{}, nil
 	}
 	r := newBitReader(data)
 	first, ok := r.readBits(32)
 	if !ok {
 		return nil, fmt.Errorf("truncated gorilla float32")
 	}
-	out := make([]float32, numSamples)
-	out[0] = math.Float32frombits(uint32(first))
+	out := make([]float32, end-start)
 	prev := uint32(first)
+	if start == 0 {
+		out[0] = math.Float32frombits(prev)
+	}
+	if end == 1 {
+		return out, nil
+	}
 	for i := 1; i < numSamples; i++ {
 		bit, ok := r.readBit()
 		if !ok {
 			return nil, fmt.Errorf("truncated gorilla float32 at %d", i)
 		}
 		if bit == 0 {
-			out[i] = math.Float32frombits(prev)
-			continue
+			// The current value is unchanged.
+		} else {
+			leading, ok := r.readBits(5)
+			if !ok {
+				return nil, fmt.Errorf("truncated leading at %d", i)
+			}
+			meaningful, ok := r.readBits(6)
+			if !ok {
+				return nil, fmt.Errorf("truncated meaningful at %d", i)
+			}
+			m := int(meaningful)
+			if m < 1 {
+				m = 1
+			}
+			payload, ok := r.readBits(m)
+			if !ok {
+				return nil, fmt.Errorf("truncated payload at %d", i)
+			}
+			trailing := 32 - int(leading) - m
+			if trailing < 0 {
+				trailing = 0
+			}
+			prev ^= uint32(payload) << trailing
 		}
-		leading, ok := r.readBits(5)
-		if !ok {
-			return nil, fmt.Errorf("truncated leading at %d", i)
+		if i >= start && i < end {
+			out[i-start] = math.Float32frombits(prev)
 		}
-		meaningful, ok := r.readBits(6)
-		if !ok {
-			return nil, fmt.Errorf("truncated meaningful at %d", i)
+		if i+1 == end {
+			break
 		}
-		m := int(meaningful)
-		if m < 1 {
-			m = 1
-		}
-		payload, ok := r.readBits(m)
-		if !ok {
-			return nil, fmt.Errorf("truncated payload at %d", i)
-		}
-		trailing := 32 - int(leading) - m
-		if trailing < 0 {
-			trailing = 0
-		}
-		xor := uint32(payload) << trailing
-		cur := prev ^ xor
-		out[i] = math.Float32frombits(cur)
-		prev = cur
 	}
 	return out, nil
 }
@@ -131,50 +146,65 @@ func CompressFloat64(samples []float64) ([]byte, error) {
 }
 
 func DecompressFloat64(data []byte, numSamples int) ([]float64, error) {
-	if numSamples <= 0 {
-		return nil, fmt.Errorf("invalid sample count")
+	return DecompressFloat64Range(data, numSamples, 0, numSamples)
+}
+
+func DecompressFloat64Range(data []byte, numSamples, start, end int) ([]float64, error) {
+	if numSamples <= 0 || start < 0 || end < start || end > numSamples {
+		return nil, fmt.Errorf("invalid sample count or range")
+	}
+	if start == end {
+		return []float64{}, nil
 	}
 	r := newBitReader(data)
 	first, ok := r.readBits(64)
 	if !ok {
 		return nil, fmt.Errorf("truncated gorilla float64")
 	}
-	out := make([]float64, numSamples)
-	out[0] = math.Float64frombits(first)
+	out := make([]float64, end-start)
 	prev := first
+	if start == 0 {
+		out[0] = math.Float64frombits(prev)
+	}
+	if end == 1 {
+		return out, nil
+	}
 	for i := 1; i < numSamples; i++ {
 		bit, ok := r.readBit()
 		if !ok {
 			return nil, fmt.Errorf("truncated gorilla float64 at %d", i)
 		}
 		if bit == 0 {
-			out[i] = math.Float64frombits(prev)
-			continue
+			// The current value is unchanged.
+		} else {
+			leading, ok := r.readBits(6)
+			if !ok {
+				return nil, fmt.Errorf("truncated leading at %d", i)
+			}
+			meaningful, ok := r.readBits(7)
+			if !ok {
+				return nil, fmt.Errorf("truncated meaningful at %d", i)
+			}
+			m := int(meaningful)
+			if m < 1 {
+				m = 1
+			}
+			payload, ok := r.readBits(m)
+			if !ok {
+				return nil, fmt.Errorf("truncated payload at %d", i)
+			}
+			trailing := 64 - int(leading) - m
+			if trailing < 0 {
+				trailing = 0
+			}
+			prev ^= payload << trailing
 		}
-		leading, ok := r.readBits(6)
-		if !ok {
-			return nil, fmt.Errorf("truncated leading at %d", i)
+		if i >= start && i < end {
+			out[i-start] = math.Float64frombits(prev)
 		}
-		meaningful, ok := r.readBits(7)
-		if !ok {
-			return nil, fmt.Errorf("truncated meaningful at %d", i)
+		if i+1 == end {
+			break
 		}
-		m := int(meaningful)
-		if m < 1 {
-			m = 1
-		}
-		payload, ok := r.readBits(m)
-		if !ok {
-			return nil, fmt.Errorf("truncated payload at %d", i)
-		}
-		trailing := 64 - int(leading) - m
-		if trailing < 0 {
-			trailing = 0
-		}
-		xor := payload << trailing
-		cur := prev ^ xor
-		out[i] = math.Float64frombits(cur)
-		prev = cur
 	}
 	return out, nil
 }

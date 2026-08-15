@@ -40,3 +40,7 @@ func EncodeEventsWithCodec(events []wire.Event, blockCodec BlockCodec) (payload 
 func DecodeEvents(payload []byte, algo wire.Algo, numEvents int) ([]wire.Event, error) {
 	return registry.DecodeEvents(algo, payload, numEvents)
 }
+
+func EventsRawSize(events []wire.Event) (int, error) {
+	return sigevents.RawSize(events)
+}
