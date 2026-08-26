@@ -6,6 +6,7 @@ import (
 
 	"github.com/eegdb/eegdb-codec/internal/codec/block"
 	"github.com/eegdb/eegdb-codec/internal/codec/format/flac"
+	"github.com/eegdb/eegdb-codec/internal/codec/signal/raw"
 	"github.com/eegdb/eegdb-codec/pkg/wire"
 )
 
@@ -13,6 +14,7 @@ import (
 // therefore audit less frequently without paying all Best candidates each minute.
 const bestExploreInterval = 256
 const negativeBundleExploreInterval = 16
+const maxChunkChoices = 4096
 
 type signalProfile struct {
 	rangeBits, deltaBits                             uint8
@@ -25,6 +27,14 @@ type adaptiveChoice struct {
 	uses               uint32
 	lastEncodedBytes   int
 	lastReferenceBytes int
+	lastUse            uint64
+}
+
+type chunkChoiceKey struct {
+	streamKey uint64
+	dataType  wire.DataType
+	samples   int
+	rateBits  uint64
 }
 
 type bundleChoiceKey struct {
@@ -39,9 +49,10 @@ type bundleChoiceKey struct {
 // stable. It owns compression-policy state; storage callers only provide a
 // stable stream key and samples.
 type AdaptiveSelector struct {
-	chunks             map[uint64]adaptiveChoice
+	chunks             map[chunkChoiceKey]adaptiveChoice
 	bundles            map[bundleChoiceKey]adaptiveChoice
 	segmentDurationSec float64
+	clock              uint64
 }
 
 // AdaptiveEncoding is one atomic selector decision and encoding result.
@@ -52,10 +63,10 @@ type AdaptiveEncoding struct {
 }
 
 func NewAdaptiveSelector(segmentDurationSec float64) *AdaptiveSelector {
-	return &AdaptiveSelector{chunks: make(map[uint64]adaptiveChoice), bundles: make(map[bundleChoiceKey]adaptiveChoice), segmentDurationSec: segmentDurationSec}
+	return &AdaptiveSelector{chunks: make(map[chunkChoiceKey]adaptiveChoice), bundles: make(map[bundleChoiceKey]adaptiveChoice), segmentDurationSec: segmentDurationSec}
 }
 
-func (s *AdaptiveSelector) preferredChunk(key uint64, profile signalProfile) (wire.Algo, bool) {
+func (s *AdaptiveSelector) preferredChunk(key chunkChoiceKey, profile signalProfile) (wire.Algo, bool) {
 	choice, ok := s.chunks[key]
 	if !ok || choice.uses%bestExploreInterval == 0 || profileDrifted(choice.profile, profile) {
 		return wire.AlgoNone, false
@@ -63,9 +74,14 @@ func (s *AdaptiveSelector) preferredChunk(key uint64, profile signalProfile) (wi
 	return choice.algo, true
 }
 
-func (s *AdaptiveSelector) observeChunk(key uint64, profile signalProfile, algo wire.Algo, reused bool) {
-	choice := s.chunks[key]
+func (s *AdaptiveSelector) observeChunk(key chunkChoiceKey, profile signalProfile, algo wire.Algo, reused bool) {
+	choice, exists := s.chunks[key]
+	if !exists && len(s.chunks) >= maxChunkChoices {
+		s.evictOldestChunkChoice()
+	}
+	s.clock++
 	choice.uses++
+	choice.lastUse = s.clock
 	if !reused || choice.algo != algo {
 		choice.algo, choice.profile = algo, profile
 	} else {
@@ -76,31 +92,34 @@ func (s *AdaptiveSelector) observeChunk(key uint64, profile signalProfile, algo 
 
 // EncodeInt16 selects, encodes, and records a winner as one operation.
 func (s *AdaptiveSelector) EncodeInt16(streamKey uint64, samples []int16, sampleRate float64) (AdaptiveEncoding, error) {
+	key := chunkKey(streamKey, wire.DataTypeADC_RAW_INT16, len(samples), sampleRate)
 	profile := profileValues(samples)
-	preferred, reuse := s.preferredChunk(streamKey, profile)
+	preferred, reuse := s.preferredChunk(key, profile)
 	payload, algo, reused, err := encodeAdaptivePCM16(samples, sampleRate, s.segmentDurationSec, preferred, reuse)
 	if err != nil {
 		return AdaptiveEncoding{}, err
 	}
-	s.observeChunk(streamKey, profile, algo, reused)
+	s.observeChunk(key, profile, algo, reused)
 	return AdaptiveEncoding{Payload: payload, Algo: algo, Reused: reused}, nil
 }
 
 // EncodeInt32 is the INT24-host equivalent of EncodeInt16.
 func (s *AdaptiveSelector) EncodeInt32(streamKey uint64, samples []int32, sampleRate float64) (AdaptiveEncoding, error) {
+	key := chunkKey(streamKey, wire.DataTypeADC_RAW_INT24, len(samples), sampleRate)
 	profile := profileValues(samples)
-	preferred, reuse := s.preferredChunk(streamKey, profile)
+	preferred, reuse := s.preferredChunk(key, profile)
 	payload, algo, reused, err := encodeAdaptivePCM32(samples, sampleRate, s.segmentDurationSec, preferred, reuse)
 	if err != nil {
 		return AdaptiveEncoding{}, err
 	}
-	s.observeChunk(streamKey, profile, algo, reused)
+	s.observeChunk(key, profile, algo, reused)
 	return AdaptiveEncoding{Payload: payload, Algo: algo, Reused: reused}, nil
 }
 
 func encodeAdaptivePCM16(samples []int16, sampleRate, segmentDurationSec float64, preferred wire.Algo, reuse bool) ([]byte, wire.Algo, bool, error) {
 	if reuse {
 		if payload, algo, err := EncodeInt16Preferred(samples, preferred, sampleRate, segmentDurationSec); err == nil {
+			payload, algo = enforceInt16Baselines(samples, sampleRate, segmentDurationSec, payload, algo)
 			return payload, algo, true, nil
 		}
 	}
@@ -111,11 +130,56 @@ func encodeAdaptivePCM16(samples []int16, sampleRate, segmentDurationSec float64
 func encodeAdaptivePCM32(samples []int32, sampleRate, segmentDurationSec float64, preferred wire.Algo, reuse bool) ([]byte, wire.Algo, bool, error) {
 	if reuse {
 		if payload, algo, err := EncodeInt32Preferred(samples, preferred, sampleRate, segmentDurationSec); err == nil {
+			payload, algo = enforceInt32Baselines(samples, sampleRate, segmentDurationSec, payload, algo)
 			return payload, algo, true, nil
 		}
 	}
 	payload, algo, err := EncodeInt32(samples, block.BlockCodecBest, sampleRate, segmentDurationSec)
 	return payload, algo, false, err
+}
+
+func chunkKey(streamKey uint64, dataType wire.DataType, samples int, sampleRate float64) chunkChoiceKey {
+	return chunkChoiceKey{streamKey: streamKey, dataType: dataType, samples: samples, rateBits: math.Float64bits(sampleRate)}
+}
+
+func (s *AdaptiveSelector) evictOldestChunkChoice() {
+	var oldestKey chunkChoiceKey
+	var oldestUse uint64
+	first := true
+	for key, choice := range s.chunks {
+		if first || choice.lastUse < oldestUse {
+			oldestKey, oldestUse, first = key, choice.lastUse, false
+		}
+	}
+	if !first {
+		delete(s.chunks, oldestKey)
+	}
+}
+
+func enforceInt16Baselines(samples []int16, sampleRate, segmentDurationSec float64, payload []byte, algo wire.Algo) ([]byte, wire.Algo) {
+	if len(payload) >= len(samples)*2 {
+		payload, algo = raw.EncodeInt16(samples), wire.AlgoNone
+	}
+	if algo != wire.AlgoNone && algo != wire.AlgoDeltaBitPack && algo != wire.AlgoLZ4 && algo != wire.AlgoZstd {
+		if delta, deltaAlgo, err := EncodeInt16Preferred(samples, wire.AlgoDeltaBitPack, sampleRate, segmentDurationSec); err == nil && len(delta) < len(payload) {
+			payload, algo = delta, deltaAlgo
+		}
+	}
+	return payload, algo
+}
+
+func enforceInt32Baselines(samples []int32, sampleRate, segmentDurationSec float64, payload []byte, algo wire.Algo) ([]byte, wire.Algo) {
+	if len(payload) >= len(samples)*3 {
+		if rawPayload, err := raw.EncodeInt24(samples); err == nil {
+			payload, algo = rawPayload, wire.AlgoNone
+		}
+	}
+	if algo != wire.AlgoNone && algo != wire.AlgoDeltaBitPack && algo != wire.AlgoLZ4 && algo != wire.AlgoZstd {
+		if delta, deltaAlgo, err := EncodeInt32Preferred(samples, wire.AlgoDeltaBitPack, sampleRate, segmentDurationSec); err == nil && len(delta) < len(payload) {
+			payload, algo = delta, deltaAlgo
+		}
+	}
+	return payload, algo
 }
 
 func (s *AdaptiveSelector) preferredBundle(key bundleChoiceKey, profile signalProfile, maxEncodedBytes int) (wire.Algo, bool) {

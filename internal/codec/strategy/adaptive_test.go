@@ -33,18 +33,52 @@ func TestAdaptiveSelectorReusesStableWinnerAndDetectsDrift(t *testing.T) {
 func TestAdaptiveSelectorRecordsActualFallbackAlgorithm(t *testing.T) {
 	selector := NewAdaptiveSelector(1)
 	values := []int16{123}
-	key := uint64(9)
+	key := chunkKey(9, wire.DataTypeADC_RAW_INT16, len(values), 256)
 	selector.chunks[key] = adaptiveChoice{
 		algo:    wire.AlgoLZ4,
 		profile: profileValues(values),
 		uses:    1,
 	}
 
-	result, err := selector.EncodeInt16(key, values, 256)
+	result, err := selector.EncodeInt16(9, values, 256)
 	require.NoError(t, err)
 	require.True(t, result.Reused)
 	require.NotEqual(t, wire.AlgoLZ4, result.Algo)
 	require.Equal(t, wire.Algo(result.Algo), selector.chunks[key].algo)
+}
+
+func TestAdaptiveChunkChoiceIncludesShapeAndRate(t *testing.T) {
+	selector := NewAdaptiveSelector(1)
+	values := make([]int16, 1024)
+	for i := range values {
+		values[i] = int16(i / 8)
+	}
+	_, err := selector.EncodeInt16(7, values, 256)
+	require.NoError(t, err)
+
+	short, err := selector.EncodeInt16(7, values[:512], 256)
+	require.NoError(t, err)
+	require.False(t, short.Reused)
+	differentRate, err := selector.EncodeInt16(7, values, 512)
+	require.NoError(t, err)
+	require.False(t, differentRate.Reused)
+	require.Len(t, selector.chunks, 3)
+}
+
+func TestAdaptiveChunkChoiceCacheIsBounded(t *testing.T) {
+	selector := NewAdaptiveSelector(1)
+	for i := 1; i <= maxChunkChoices+32; i++ {
+		key := chunkKey(uint64(i), wire.DataTypeADC_RAW_INT16, 1, 256)
+		selector.observeChunk(key, signalProfile{}, wire.AlgoNone, false)
+	}
+	require.Len(t, selector.chunks, maxChunkChoices)
+}
+
+func TestCachedPCMUsesRawSafetyBaseline(t *testing.T) {
+	values := []int16{3, 1, 4, 1}
+	payload, algo := enforceInt16Baselines(values, 256, 1, make([]byte, 100), wire.AlgoFLAC)
+	require.Equal(t, wire.AlgoNone, algo)
+	require.Len(t, payload, len(values)*2)
 }
 
 func TestBundleProfileDetectsCrossChannelSimilarity(t *testing.T) {
