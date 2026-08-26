@@ -5,12 +5,14 @@ import (
 	"math/bits"
 
 	"github.com/eegdb/eegdb-codec/internal/codec/block"
+	"github.com/eegdb/eegdb-codec/internal/codec/format/flac"
 	"github.com/eegdb/eegdb-codec/pkg/wire"
 )
 
 // Profile drift already triggers an immediate re-evaluation. Stable streams can
 // therefore audit less frequently without paying all Best candidates each minute.
 const bestExploreInterval = 256
+const negativeBundleExploreInterval = 16
 
 type signalProfile struct {
 	rangeBits, deltaBits                             uint8
@@ -18,9 +20,11 @@ type signalProfile struct {
 }
 
 type adaptiveChoice struct {
-	algo    wire.Algo
-	profile signalProfile
-	uses    uint32
+	algo               wire.Algo
+	profile            signalProfile
+	uses               uint32
+	lastEncodedBytes   int
+	lastReferenceBytes int
 }
 
 type bundleChoiceKey struct {
@@ -114,15 +118,18 @@ func encodeAdaptivePCM32(samples []int32, sampleRate, segmentDurationSec float64
 	return payload, algo, false, err
 }
 
-func (s *AdaptiveSelector) preferredBundle(key bundleChoiceKey, profile signalProfile) (wire.Algo, bool) {
+func (s *AdaptiveSelector) preferredBundle(key bundleChoiceKey, profile signalProfile, maxEncodedBytes int) (wire.Algo, bool) {
 	choice, ok := s.bundles[key]
 	if !ok || choice.uses%bestExploreInterval == 0 || profileDrifted(choice.profile, profile) {
+		return wire.AlgoNone, false
+	}
+	if choice.algo == wire.AlgoNone && (choice.uses%negativeBundleExploreInterval == 0 || referenceBudgetDrifted(choice.lastReferenceBytes, maxEncodedBytes)) {
 		return wire.AlgoNone, false
 	}
 	return choice.algo, true
 }
 
-func (s *AdaptiveSelector) observeBundle(key bundleChoiceKey, profile signalProfile, algo wire.Algo, reused bool) {
+func (s *AdaptiveSelector) observeBundle(key bundleChoiceKey, profile signalProfile, algo wire.Algo, reused bool, encodedBytes, referenceBytes int) {
 	choice := s.bundles[key]
 	choice.uses++
 	if !reused || choice.algo != algo {
@@ -130,53 +137,63 @@ func (s *AdaptiveSelector) observeBundle(key bundleChoiceKey, profile signalProf
 	} else {
 		choice.profile = blendProfile(choice.profile, profile)
 	}
+	choice.lastEncodedBytes = encodedBytes
+	choice.lastReferenceBytes = referenceBytes
 	s.bundles[key] = choice
 }
 
 // TryCachedBundleInt16 uses a stable cached decision without evaluating the
 // separate-channel path. decided is false when the caller must explore.
-func (s *AdaptiveSelector) TryCachedBundleInt16(ids []uint16, channels [][]int16, sampleRate float64) (result BundleEncoding, decided bool, err error) {
-	if len(channels) == 0 || len(ids) != len(channels) {
+func (s *AdaptiveSelector) TryCachedBundleInt16(ids []uint16, channels [][]int16, sampleRate float64, maxEncodedBytes int) (result BundleEncoding, decided bool, err error) {
+	if len(channels) == 0 || len(ids) != len(channels) || maxEncodedBytes <= 0 {
 		return BundleEncoding{}, false, nil
 	}
 	key := bundleKey(wire.DataTypeADC_RAW_INT16, ids, len(channels[0]), sampleRate)
 	profile := profileBundle(channels)
-	preferred, reuse := s.preferredBundle(key, profile)
+	preferred, reuse := s.preferredBundle(key, profile, maxEncodedBytes)
 	if !reuse {
 		return BundleEncoding{}, false, nil
 	}
 	if preferred == wire.AlgoNone {
-		s.observeBundle(key, profile, wire.AlgoNone, true)
+		s.observeBundle(key, profile, wire.AlgoNone, true, 0, maxEncodedBytes)
 		return BundleEncoding{}, true, nil
 	}
 	payload, err := encodeBundleInt16(channels, ids, sampleRate, preferred)
 	if err != nil || len(payload) == 0 {
 		return BundleEncoding{}, false, nil
 	}
-	s.observeBundle(key, profile, preferred, true)
+	encodedBytes := len(payload) + len(ids)*flac.BundleChannelDescSize
+	if encodedBytes >= maxEncodedBytes {
+		return BundleEncoding{}, false, nil
+	}
+	s.observeBundle(key, profile, preferred, true, encodedBytes, maxEncodedBytes)
 	return BundleEncoding{Payload: payload, Algo: preferred, Used: true}, true, nil
 }
 
 // TryCachedBundleInt32 is the INT24-host equivalent.
-func (s *AdaptiveSelector) TryCachedBundleInt32(ids []uint16, channels [][]int32, sampleRate float64) (result BundleEncoding, decided bool, err error) {
-	if len(channels) == 0 || len(ids) != len(channels) {
+func (s *AdaptiveSelector) TryCachedBundleInt32(ids []uint16, channels [][]int32, sampleRate float64, maxEncodedBytes int) (result BundleEncoding, decided bool, err error) {
+	if len(channels) == 0 || len(ids) != len(channels) || maxEncodedBytes <= 0 {
 		return BundleEncoding{}, false, nil
 	}
 	key := bundleKey(wire.DataTypeADC_RAW_INT24, ids, len(channels[0]), sampleRate)
 	profile := profileBundle(channels)
-	preferred, reuse := s.preferredBundle(key, profile)
+	preferred, reuse := s.preferredBundle(key, profile, maxEncodedBytes)
 	if !reuse {
 		return BundleEncoding{}, false, nil
 	}
 	if preferred == wire.AlgoNone {
-		s.observeBundle(key, profile, wire.AlgoNone, true)
+		s.observeBundle(key, profile, wire.AlgoNone, true, 0, maxEncodedBytes)
 		return BundleEncoding{}, true, nil
 	}
 	payload, err := encodeBundleInt24(channels, ids, sampleRate, preferred)
 	if err != nil || len(payload) == 0 {
 		return BundleEncoding{}, false, nil
 	}
-	s.observeBundle(key, profile, preferred, true)
+	encodedBytes := len(payload) + len(ids)*flac.BundleChannelDescSize
+	if encodedBytes >= maxEncodedBytes {
+		return BundleEncoding{}, false, nil
+	}
+	s.observeBundle(key, profile, preferred, true, encodedBytes, maxEncodedBytes)
 	return BundleEncoding{Payload: payload, Algo: preferred, Used: true}, true, nil
 }
 
@@ -190,7 +207,11 @@ func (s *AdaptiveSelector) ExploreBundleInt16(ids []uint16, channels [][]int16, 
 	profile := profileBundle(channels)
 	result, err := EncodeBestBundleInt16(channels, ids, sampleRate, block.BlockCodecBest, wire.AlgoNone, false, maxEncodedBytes)
 	if err == nil {
-		s.observeBundle(key, profile, result.Algo, false)
+		encodedBytes := 0
+		if result.Used {
+			encodedBytes = len(result.Payload) + len(ids)*flac.BundleChannelDescSize
+		}
+		s.observeBundle(key, profile, result.Algo, false, encodedBytes, maxEncodedBytes)
 	}
 	return result, err
 }
@@ -204,9 +225,24 @@ func (s *AdaptiveSelector) ExploreBundleInt32(ids []uint16, channels [][]int32, 
 	profile := profileBundle(channels)
 	result, err := EncodeBestBundleInt24(channels, ids, sampleRate, block.BlockCodecBest, wire.AlgoNone, false, maxEncodedBytes)
 	if err == nil {
-		s.observeBundle(key, profile, result.Algo, false)
+		encodedBytes := 0
+		if result.Used {
+			encodedBytes = len(result.Payload) + len(ids)*flac.BundleChannelDescSize
+		}
+		s.observeBundle(key, profile, result.Algo, false, encodedBytes, maxEncodedBytes)
 	}
 	return result, err
+}
+
+func referenceBudgetDrifted(previous, current int) bool {
+	if previous <= 0 || current <= 0 {
+		return previous != current
+	}
+	delta := previous - current
+	if delta < 0 {
+		delta = -delta
+	}
+	return delta*100 > previous*5
 }
 
 func bundleKey(dataType wire.DataType, ids []uint16, samples int, rate float64) bundleChoiceKey {

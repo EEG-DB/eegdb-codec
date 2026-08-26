@@ -29,13 +29,13 @@ func (s *BestSelector) EncodeInt24(key uint64, values []int32, rate float64) (Ad
 	return AdaptiveEncoding{Payload: result.Payload, Algo: result.Algo, Reused: result.Reused}, err
 }
 
-func (s *BestSelector) TryCachedBundleInt16(ids []uint16, values [][]int16, rate float64) (BundleEncoding, bool, error) {
-	result, decided, err := s.inner.TryCachedBundleInt16(ids, values, rate)
+func (s *BestSelector) TryCachedBundleInt16(ids []uint16, values [][]int16, rate float64, maxEncodedBytes int) (BundleEncoding, bool, error) {
+	result, decided, err := s.inner.TryCachedBundleInt16(ids, values, rate, maxEncodedBytes)
 	return publicBundleEncoding(result), decided, err
 }
 
-func (s *BestSelector) TryCachedBundleInt24(ids []uint16, values [][]int32, rate float64) (BundleEncoding, bool, error) {
-	result, decided, err := s.inner.TryCachedBundleInt32(ids, values, rate)
+func (s *BestSelector) TryCachedBundleInt24(ids []uint16, values [][]int32, rate float64, maxEncodedBytes int) (BundleEncoding, bool, error) {
+	result, decided, err := s.inner.TryCachedBundleInt32(ids, values, rate, maxEncodedBytes)
 	return publicBundleEncoding(result), decided, err
 }
 

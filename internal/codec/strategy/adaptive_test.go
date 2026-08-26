@@ -61,7 +61,7 @@ func TestAdaptiveBundleExploresThenReusesWinner(t *testing.T) {
 	selector := NewAdaptiveSelector(1)
 	ids, channels := correlatedInt16Bundle(4, 4096)
 
-	_, decided, err := selector.TryCachedBundleInt16(ids, channels, 500)
+	_, decided, err := selector.TryCachedBundleInt16(ids, channels, 500, int(^uint(0)>>1))
 	require.NoError(t, err)
 	require.False(t, decided)
 
@@ -73,7 +73,7 @@ func TestAdaptiveBundleExploresThenReusesWinner(t *testing.T) {
 	require.Equal(t, uint32(1), selector.bundles[key].uses)
 	require.Equal(t, wire.Algo(first.Algo), selector.bundles[key].algo)
 
-	cached, decided, err := selector.TryCachedBundleInt16(ids, channels, 500)
+	cached, decided, err := selector.TryCachedBundleInt16(ids, channels, 500, int(^uint(0)>>1))
 	require.NoError(t, err)
 	require.True(t, decided)
 	require.True(t, cached.Used)
@@ -93,11 +93,34 @@ func TestAdaptiveBundleCachesSeparateWinnerWhenSpaceBudgetIsTooSmall(t *testing.
 	key := bundleKey(wire.DataTypeADC_RAW_INT16, ids, len(channels[0]), 250)
 	require.Equal(t, wire.AlgoNone, selector.bundles[key].algo)
 
-	cached, decided, err := selector.TryCachedBundleInt16(ids, channels, 250)
+	cached, decided, err := selector.TryCachedBundleInt16(ids, channels, 250, 1)
 	require.NoError(t, err)
 	require.True(t, decided)
 	require.False(t, cached.Used)
 	require.Equal(t, uint32(2), selector.bundles[key].uses)
+}
+
+func TestAdaptiveBundleRejectsCachedWinnerAgainstCurrentBudget(t *testing.T) {
+	selector := NewAdaptiveSelector(1)
+	ids, channels := correlatedInt16Bundle(4, 2048)
+	first, err := selector.ExploreBundleInt16(ids, channels, 500, int(^uint(0)>>1))
+	require.NoError(t, err)
+	require.True(t, first.Used)
+
+	_, decided, err := selector.TryCachedBundleInt16(ids, channels, 500, len(first.Payload))
+	require.NoError(t, err)
+	require.False(t, decided)
+}
+
+func TestAdaptiveBundleInvalidatesNegativeCacheWhenBudgetDrifts(t *testing.T) {
+	selector := NewAdaptiveSelector(1)
+	ids, channels := correlatedInt16Bundle(4, 1024)
+	_, err := selector.ExploreBundleInt16(ids, channels, 250, 100)
+	require.NoError(t, err)
+
+	_, decided, err := selector.TryCachedBundleInt16(ids, channels, 250, 200)
+	require.NoError(t, err)
+	require.False(t, decided)
 }
 
 func TestAdaptiveBundleFallsBackFromInvalidCachedCodec(t *testing.T) {
@@ -106,7 +129,7 @@ func TestAdaptiveBundleFallsBackFromInvalidCachedCodec(t *testing.T) {
 	key := bundleKey(wire.DataTypeADC_RAW_INT16, ids, len(channels[0]), 1000)
 	selector.bundles[key] = adaptiveChoice{algo: wire.Algo(255), profile: profileBundle(channels), uses: 1}
 
-	_, decided, err := selector.TryCachedBundleInt16(ids, channels, 1000)
+	_, decided, err := selector.TryCachedBundleInt16(ids, channels, 1000, int(^uint(0)>>1))
 	require.NoError(t, err)
 	require.False(t, decided)
 	require.Equal(t, uint32(1), selector.bundles[key].uses)
@@ -124,7 +147,7 @@ func TestAdaptiveBundleAuditsCachedChoicePeriodically(t *testing.T) {
 	key := bundleKey(wire.DataTypeADC_RAW_INT16, ids, len(channels[0]), 200)
 	selector.bundles[key] = adaptiveChoice{algo: wire.AlgoMultiChannelRice, profile: profileBundle(channels), uses: bestExploreInterval}
 
-	_, decided, err := selector.TryCachedBundleInt16(ids, channels, 200)
+	_, decided, err := selector.TryCachedBundleInt16(ids, channels, 200, int(^uint(0)>>1))
 	require.NoError(t, err)
 	require.False(t, decided)
 	require.Equal(t, uint32(bestExploreInterval), selector.bundles[key].uses)
