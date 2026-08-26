@@ -28,7 +28,14 @@ type indexedPCMCandidate struct {
 	err       error
 }
 
-func runBestCandidates(jobs []func() ([]byte, wire.Algo, error)) ([]byte, wire.Algo, error) {
+type bestPCMResult struct {
+	payload       []byte
+	algo          wire.Algo
+	winnerBytes   int
+	runnerUpBytes int
+}
+
+func runBestCandidates(jobs []func() ([]byte, wire.Algo, error)) (bestPCMResult, error) {
 	results := make(chan indexedPCMCandidate, len(jobs))
 	for i, job := range jobs {
 		go func(index int, encode func() ([]byte, wire.Algo, error)) {
@@ -51,12 +58,21 @@ func runBestCandidates(jobs []func() ([]byte, wire.Algo, error)) ([]byte, wire.A
 		}
 	}
 	if len(candidates) == 0 && firstErr != nil {
-		return nil, 0, firstErr
+		return bestPCMResult{}, firstErr
 	}
-	return pickSmallestCandidate(candidates)
+	best, runnerUp, err := pickBestCandidates(candidates)
+	if err != nil {
+		return bestPCMResult{}, err
+	}
+	return bestPCMResult{payload: best.payload, algo: best.algo, winnerBytes: len(best.payload), runnerUpBytes: len(runnerUp.payload)}, nil
 }
 
 func encodeInt16Best(samples []int16, sampleRate, segmentDurationSec float64) ([]byte, wire.Algo, error) {
+	result, err := encodeInt16BestDetailed(samples, sampleRate, segmentDurationSec)
+	return result.payload, result.algo, err
+}
+
+func encodeInt16BestDetailed(samples []int16, sampleRate, segmentDurationSec float64) (bestPCMResult, error) {
 	return runBestCandidates([]func() ([]byte, wire.Algo, error){
 		func() ([]byte, wire.Algo, error) {
 			return raw.EncodeInt16(samples), wire.AlgoNone, nil
@@ -89,6 +105,11 @@ func encodeInt16Best(samples []int16, sampleRate, segmentDurationSec float64) ([
 }
 
 func encodeInt32Best(samples []int32, sampleRate, segmentDurationSec float64) ([]byte, wire.Algo, error) {
+	result, err := encodeInt32BestDetailed(samples, sampleRate, segmentDurationSec)
+	return result.payload, result.algo, err
+}
+
+func encodeInt32BestDetailed(samples []int32, sampleRate, segmentDurationSec float64) (bestPCMResult, error) {
 	return runBestCandidates([]func() ([]byte, wire.Algo, error){
 		func() ([]byte, wire.Algo, error) {
 			payload, err := raw.EncodeInt24(samples)
@@ -190,16 +211,24 @@ func EncodeInt32Preferred(samples []int32, preferred wire.Algo, sampleRate, segm
 }
 
 func pickSmallestCandidate(candidates []pcmCandidate) ([]byte, wire.Algo, error) {
+	best, _, err := pickBestCandidates(candidates)
+	return best.payload, best.algo, err
+}
+
+func pickBestCandidates(candidates []pcmCandidate) (pcmCandidate, pcmCandidate, error) {
 	if len(candidates) == 0 {
-		return nil, 0, fmt.Errorf("no compression candidate produced a payload")
+		return pcmCandidate{}, pcmCandidate{}, fmt.Errorf("no compression candidate produced a payload")
 	}
 	best := candidates[0]
+	runnerUp := candidates[0]
 	for _, c := range candidates[1:] {
 		if len(c.payload) < len(best.payload) {
-			best = c
+			runnerUp, best = best, c
+		} else if runnerUp.algo == best.algo || len(c.payload) < len(runnerUp.payload) {
+			runnerUp = c
 		}
 	}
-	return best.payload, best.algo, nil
+	return best, runnerUp, nil
 }
 
 // EncodeInt16 在启用的 int16 PCM 候选中选择 payload 最短的一种。

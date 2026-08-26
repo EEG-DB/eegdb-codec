@@ -69,7 +69,7 @@ func TestAdaptiveChunkChoiceCacheIsBounded(t *testing.T) {
 	selector := NewAdaptiveSelector(1)
 	for i := 1; i <= maxChunkChoices+32; i++ {
 		key := chunkKey(uint64(i), wire.DataTypeADC_RAW_INT16, 1, 256)
-		selector.observeChunk(key, signalProfile{}, wire.AlgoNone, false)
+		selector.observeChunk(key, signalProfile{}, wire.AlgoNone, false, 2, 4)
 	}
 	require.Len(t, selector.chunks, maxChunkChoices)
 }
@@ -179,12 +179,34 @@ func TestAdaptiveBundleAuditsCachedChoicePeriodically(t *testing.T) {
 	selector := NewAdaptiveSelector(1)
 	ids, channels := correlatedInt16Bundle(2, 1024)
 	key := bundleKey(wire.DataTypeADC_RAW_INT16, ids, len(channels[0]), 200)
-	selector.bundles[key] = adaptiveChoice{algo: wire.AlgoMultiChannelRice, profile: profileBundle(channels), uses: bestExploreInterval}
+	selector.bundles[key] = adaptiveChoice{algo: wire.AlgoMultiChannelRice, profile: profileBundle(channels), uses: 31, nextAudit: 31}
 
 	_, decided, err := selector.TryCachedBundleInt16(ids, channels, 200, int(^uint(0)>>1))
 	require.NoError(t, err)
 	require.False(t, decided)
-	require.Equal(t, uint32(bestExploreInterval), selector.bundles[key].uses)
+	require.Equal(t, uint32(31), selector.bundles[key].uses)
+}
+
+func TestAuditIntervalTracksWinnerMargin(t *testing.T) {
+	require.Equal(t, uint32(16), auditInterval(990, 1000))
+	require.Equal(t, uint32(64), auditInterval(970, 1000))
+	require.Equal(t, uint32(256), auditInterval(900, 1000))
+	require.Equal(t, uint32(1024), auditInterval(800, 1000))
+}
+
+func TestAdaptiveChunkStoresDynamicAuditDeadline(t *testing.T) {
+	selector := NewAdaptiveSelector(1)
+	values := make([]int16, 2048)
+	for i := range values {
+		values[i] = int16(i / 8)
+	}
+	_, err := selector.EncodeInt16(44, values, 512)
+	require.NoError(t, err)
+	key := chunkKey(44, wire.DataTypeADC_RAW_INT16, len(values), 512)
+	choice := selector.chunks[key]
+	require.Greater(t, choice.nextAudit, choice.uses)
+	require.GreaterOrEqual(t, choice.nextAudit-choice.uses, uint32(16))
+	require.LessOrEqual(t, choice.nextAudit-choice.uses, uint32(1152))
 }
 
 func correlatedInt16Bundle(channelCount, sampleCount int) ([]uint16, [][]int16) {
