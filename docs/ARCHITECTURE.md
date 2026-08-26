@@ -52,6 +52,8 @@ pkg/wire                        ← 常量真源（无向上依赖）
 2. 算法实现只放 `internal/codec/*`。
 3. `pkg/codec` 只做门面：转发 encode 到 strategy/各实现，decode 到 registry。
 4. `strategy.AdaptiveSelector` 统一维护 Best winner 缓存与信号漂移判断；SSTable 不维护算法候选表。
+
+Best selector 的 `smallest` 策略保持逐 payload 取最短的归档语义；`balanced` 仅在更高成本候选同时节省至少 5% 和 256 bytes 时升级。候选由默认 3 个本地 worker 执行，并受 `GOMAXPROCS` 大小的进程级令牌限制。稳定缓存按胜出余量使用 16/64/256/1024 块的动态审计周期。
 5. `cmd/eegdb-codec` 不写业务逻辑，只把 C 参数转成 Go 再调 `pkg/codec`。
 
 ## 数据流
