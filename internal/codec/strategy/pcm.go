@@ -2,6 +2,8 @@ package strategy
 
 import (
 	"fmt"
+	"runtime"
+	"sort"
 
 	"github.com/eegdb/eegdb-codec/internal/codec/block"
 	"github.com/eegdb/eegdb-codec/internal/codec/format/flac"
@@ -14,6 +16,8 @@ import (
 	"github.com/eegdb/eegdb-codec/internal/codec/signal/rice"
 	"github.com/eegdb/eegdb-codec/pkg/wire"
 )
+
+var globalCandidateSlots = make(chan struct{}, maxInt(1, runtime.GOMAXPROCS(0)))
 
 // pcmCandidate 是一次编码尝试的结果。
 // BlockCodecBest 会收集多个 candidate，并用 payload 长度选择最小结果。
@@ -35,14 +39,34 @@ type bestPCMResult struct {
 	runnerUpBytes int
 }
 
-func runBestCandidates(jobs []func() ([]byte, wire.Algo, error)) (bestPCMResult, error) {
+func runBestCandidates(jobs []func() ([]byte, wire.Algo, error), policy BestPolicy, maxConcurrency int) (bestPCMResult, error) {
 	results := make(chan indexedPCMCandidate, len(jobs))
-	for i, job := range jobs {
-		go func(index int, encode func() ([]byte, wire.Algo, error)) {
-			payload, algo, err := encode()
-			results <- indexedPCMCandidate{index: index, candidate: pcmCandidate{payload: payload, algo: algo}, err: err}
-		}(i, job)
+	type candidateJob struct {
+		index  int
+		encode func() ([]byte, wire.Algo, error)
 	}
+	queue := make(chan candidateJob, len(jobs))
+	workers := maxConcurrency
+	if workers <= 0 {
+		workers = 3
+	}
+	if workers > len(jobs) {
+		workers = len(jobs)
+	}
+	for range workers {
+		go func() {
+			for job := range queue {
+				globalCandidateSlots <- struct{}{}
+				payload, algo, err := job.encode()
+				<-globalCandidateSlots
+				results <- indexedPCMCandidate{index: job.index, candidate: pcmCandidate{payload: payload, algo: algo}, err: err}
+			}
+		}()
+	}
+	for index, encode := range jobs {
+		queue <- candidateJob{index: index, encode: encode}
+	}
+	close(queue)
 	ordered := make([]indexedPCMCandidate, len(jobs))
 	for range jobs {
 		result := <-results
@@ -60,7 +84,7 @@ func runBestCandidates(jobs []func() ([]byte, wire.Algo, error)) (bestPCMResult,
 	if len(candidates) == 0 && firstErr != nil {
 		return bestPCMResult{}, firstErr
 	}
-	best, runnerUp, err := pickBestCandidates(candidates)
+	best, runnerUp, err := pickBestCandidates(candidates, policy)
 	if err != nil {
 		return bestPCMResult{}, err
 	}
@@ -73,6 +97,10 @@ func encodeInt16Best(samples []int16, sampleRate, segmentDurationSec float64) ([
 }
 
 func encodeInt16BestDetailed(samples []int16, sampleRate, segmentDurationSec float64) (bestPCMResult, error) {
+	return encodeInt16BestDetailedWithOptions(samples, sampleRate, segmentDurationSec, BestPolicySmallest, 0)
+}
+
+func encodeInt16BestDetailedWithOptions(samples []int16, sampleRate, segmentDurationSec float64, policy BestPolicy, maxConcurrency int) (bestPCMResult, error) {
 	return runBestCandidates([]func() ([]byte, wire.Algo, error){
 		func() ([]byte, wire.Algo, error) {
 			return raw.EncodeInt16(samples), wire.AlgoNone, nil
@@ -101,7 +129,7 @@ func encodeInt16BestDetailed(samples []int16, sampleRate, segmentDurationSec flo
 			payload, err := adaptivepcm.EncodeInt16(samples, segment.SamplesForRate(sampleRate, segmentDurationSec))
 			return payload, wire.AlgoAdaptivePCM, err
 		},
-	})
+	}, policy, maxConcurrency)
 }
 
 func encodeInt32Best(samples []int32, sampleRate, segmentDurationSec float64) ([]byte, wire.Algo, error) {
@@ -110,6 +138,10 @@ func encodeInt32Best(samples []int32, sampleRate, segmentDurationSec float64) ([
 }
 
 func encodeInt32BestDetailed(samples []int32, sampleRate, segmentDurationSec float64) (bestPCMResult, error) {
+	return encodeInt32BestDetailedWithOptions(samples, sampleRate, segmentDurationSec, BestPolicySmallest, 0)
+}
+
+func encodeInt32BestDetailedWithOptions(samples []int32, sampleRate, segmentDurationSec float64, policy BestPolicy, maxConcurrency int) (bestPCMResult, error) {
 	return runBestCandidates([]func() ([]byte, wire.Algo, error){
 		func() ([]byte, wire.Algo, error) {
 			payload, err := raw.EncodeInt24(samples)
@@ -143,7 +175,7 @@ func encodeInt32BestDetailed(samples []int32, sampleRate, segmentDurationSec flo
 			payload, err := framebp.FrameBitPackCompressInt32(samples)
 			return payload, wire.AlgoFrameBitPack, err
 		},
-	})
+	}, policy, maxConcurrency)
 }
 
 // EncodeInt16Preferred encodes with a previously selected algorithm. It is
@@ -211,24 +243,48 @@ func EncodeInt32Preferred(samples []int32, preferred wire.Algo, sampleRate, segm
 }
 
 func pickSmallestCandidate(candidates []pcmCandidate) ([]byte, wire.Algo, error) {
-	best, _, err := pickBestCandidates(candidates)
+	best, _, err := pickBestCandidates(candidates, BestPolicySmallest)
 	return best.payload, best.algo, err
 }
 
-func pickBestCandidates(candidates []pcmCandidate) (pcmCandidate, pcmCandidate, error) {
+func pickBestCandidates(candidates []pcmCandidate, policy BestPolicy) (pcmCandidate, pcmCandidate, error) {
 	if len(candidates) == 0 {
 		return pcmCandidate{}, pcmCandidate{}, fmt.Errorf("no compression candidate produced a payload")
 	}
-	best := candidates[0]
-	runnerUp := candidates[0]
-	for _, c := range candidates[1:] {
-		if len(c.payload) < len(best.payload) {
-			runnerUp, best = best, c
-		} else if runnerUp.algo == best.algo || len(c.payload) < len(runnerUp.payload) {
-			runnerUp = c
+	ordered := append([]pcmCandidate(nil), candidates...)
+	if policy == BestPolicyBalanced {
+		sort.SliceStable(ordered, func(i, j int) bool {
+			left, right := candidateCost(ordered[i].algo), candidateCost(ordered[j].algo)
+			if left == right {
+				return len(ordered[i].payload) < len(ordered[j].payload)
+			}
+			return left < right
+		})
+	} else {
+		sort.SliceStable(ordered, func(i, j int) bool { return len(ordered[i].payload) < len(ordered[j].payload) })
+	}
+	best := ordered[0]
+	if policy == BestPolicyBalanced {
+		for _, candidate := range ordered[1:] {
+			if worthwhileUpgrade(len(best.payload), len(candidate.payload)) {
+				best = candidate
+			}
+		}
+	}
+	runnerUp := best
+	for _, candidate := range candidates {
+		if candidate.algo != best.algo && (runnerUp.algo == best.algo || len(candidate.payload) < len(runnerUp.payload)) {
+			runnerUp = candidate
 		}
 	}
 	return best, runnerUp, nil
+}
+
+func maxInt(a, b int) int {
+	if a > b {
+		return a
+	}
+	return b
 }
 
 // EncodeInt16 在启用的 int16 PCM 候选中选择 payload 最短的一种。

@@ -1,6 +1,8 @@
 package codec
 
 import (
+	"fmt"
+
 	"github.com/eegdb/eegdb-codec/internal/codec/strategy"
 	"github.com/eegdb/eegdb-codec/pkg/wire"
 )
@@ -9,8 +11,46 @@ import (
 // concurrent use; a storage writer should own one selector instance.
 type BestSelector struct{ inner *strategy.AdaptiveSelector }
 
+type BestPolicy uint8
+
+const (
+	BestPolicySmallest BestPolicy = iota
+	BestPolicyBalanced
+)
+
+func ParseBestPolicy(value string) (BestPolicy, error) {
+	switch value {
+	case "", "smallest":
+		return BestPolicySmallest, nil
+	case "balanced":
+		return BestPolicyBalanced, nil
+	default:
+		return BestPolicySmallest, fmt.Errorf("unknown best policy %q (want smallest|balanced)", value)
+	}
+}
+
+func (p BestPolicy) String() string {
+	if p == BestPolicyBalanced {
+		return "balanced"
+	}
+	return "smallest"
+}
+
+type BestSelectorOptions struct {
+	Policy                  BestPolicy
+	MaxCandidateConcurrency int
+}
+
 func NewBestSelector(segmentDurationSec float64) *BestSelector {
-	return &BestSelector{inner: strategy.NewAdaptiveSelector(segmentDurationSec)}
+	return NewBestSelectorWithOptions(segmentDurationSec, BestSelectorOptions{Policy: BestPolicySmallest})
+}
+
+func NewBestSelectorWithOptions(segmentDurationSec float64, options BestSelectorOptions) *BestSelector {
+	policy := strategy.BestPolicySmallest
+	if options.Policy == BestPolicyBalanced {
+		policy = strategy.BestPolicyBalanced
+	}
+	return &BestSelector{inner: strategy.NewAdaptiveSelectorWithOptions(segmentDurationSec, policy, options.MaxCandidateConcurrency)}
 }
 
 type AdaptiveEncoding struct {
