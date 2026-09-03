@@ -20,12 +20,26 @@ func IntegerizeFloat32Exact(samples []float32, step, offset float64) (int, []int
 func IntegerizeFloat64Exact(samples []float64, step, offset float64) (int, []int16, []int32, error) {
 	return lossy.IntegerizeFloat64Exact(samples, step, offset)
 }
+func IntegerizeFloat32Lossy(samples []float32, maxAbsError float64) (float64, float64, int, []int16, []int32, error) {
+	return lossy.IntegerizeFloat32Lossy(samples, maxAbsError)
+}
+func IntegerizeFloat64Lossy(samples []float64, maxAbsError float64) (float64, float64, int, []int16, []int32, error) {
+	return lossy.IntegerizeFloat64Lossy(samples, maxAbsError)
+}
 func EncodeFloat32IntegerizedExact(samples []float32, step, offset float64, codec BlockCodec, rate, segmentDurationSec float64) ([]byte, wire.Algo, error) {
 	payload, algo, err := lossy.EncodeFloat32IntegerizedExact(samples, step, offset, internalBlockCodec(codec), rate, segmentDurationSec)
 	return payload, wire.Algo(algo), err
 }
 func EncodeFloat64IntegerizedExact(samples []float64, step, offset float64, codec BlockCodec, rate, segmentDurationSec float64) ([]byte, wire.Algo, error) {
 	payload, algo, err := lossy.EncodeFloat64IntegerizedExact(samples, step, offset, internalBlockCodec(codec), rate, segmentDurationSec)
+	return payload, wire.Algo(algo), err
+}
+func EncodeFloat32IntegerizedLossy(samples []float32, maxAbsError float64, codec BlockCodec, rate, segmentDurationSec float64) ([]byte, wire.Algo, error) {
+	payload, algo, err := lossy.EncodeFloat32IntegerizedLossy(samples, maxAbsError, internalBlockCodec(codec), rate, segmentDurationSec)
+	return payload, wire.Algo(algo), err
+}
+func EncodeFloat64IntegerizedLossy(samples []float64, maxAbsError float64, codec BlockCodec, rate, segmentDurationSec float64) ([]byte, wire.Algo, error) {
+	payload, algo, err := lossy.EncodeFloat64IntegerizedLossy(samples, maxAbsError, internalBlockCodec(codec), rate, segmentDurationSec)
 	return payload, wire.Algo(algo), err
 }
 func EncodeFloat32Quantized(samples []float32, step float64, codec BlockCodec, rate, segmentDurationSec float64) ([]byte, wire.Algo, error) {

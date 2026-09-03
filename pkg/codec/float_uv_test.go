@@ -57,6 +57,38 @@ func TestExactIntegerizationRejectsInexactMapping(t *testing.T) {
 	require.Error(t, err)
 }
 
+func TestFloat32LossyIntegerizationHonorsMaximumError(t *testing.T) {
+	samples := make([]float32, 4096)
+	for index := range samples {
+		samples[index] = float32(1_000_000 + 20*math.Sin(2*math.Pi*float64(index)/256))
+	}
+	const maxError = 0.1
+	payload, algo, err := EncodeFloat32IntegerizedLossy(samples, maxError, BlockCodecBest, 256, wire.DefaultSegmentDurationSec)
+	require.NoError(t, err)
+	require.Equal(t, wire.AlgoUVQuantize, algo)
+	decoded, err := DecodeFloat32Quantized(payload, len(samples))
+	require.NoError(t, err)
+	for index := range samples {
+		require.LessOrEqual(t, math.Abs(float64(decoded[index])-float64(samples[index])), maxError, "sample %d", index)
+	}
+}
+
+func TestLossyIntegerizationCentersLargeDCOffsetIntoInt16(t *testing.T) {
+	samples := []float64{1_000_000.0, 1_000_000.25, 999_999.75}
+	step, offset, bits, i16, i24, err := IntegerizeFloat64Lossy(samples, 0.01)
+	require.NoError(t, err)
+	require.Equal(t, 16, bits)
+	require.NotZero(t, step)
+	require.InDelta(t, 1_000_000.0, offset, 0.01)
+	require.Len(t, i16, len(samples))
+	require.Nil(t, i24)
+}
+
+func TestLossyIntegerizationRejectsUnrepresentableRange(t *testing.T) {
+	_, _, _, _, _, err := IntegerizeFloat64Lossy([]float64{-1e9, 1e9}, 1e-6)
+	require.Error(t, err)
+}
+
 func TestDecodeLegacyUVQ1Payload(t *testing.T) {
 	samples := []float32{-1.25, 0, 2.5}
 	v2, _, err := EncodeFloat32Quantized(samples, 0.25, BlockCodecBest, 256, wire.DefaultSegmentDurationSec)

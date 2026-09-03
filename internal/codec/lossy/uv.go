@@ -183,6 +183,82 @@ func narrowIntegerized(values []int32, fitsInt16 bool) (int, []int16, []int32, e
 	return 24, nil, values, nil
 }
 
+// IntegerizeFloat32Lossy chooses the largest affine quantization step whose
+// reconstructed FLOAT32 values satisfy maxAbsError, then selects INT16/INT24.
+func IntegerizeFloat32Lossy(samples []float32, maxAbsError float64) (step, offset float64, bits int, i16 []int16, i32 []int32, err error) {
+	values := make([]float64, len(samples))
+	for index, sample := range samples {
+		values[index] = float64(sample)
+	}
+	step, offset, integers, fitsInt16, err := integerizeLossy(values, maxAbsError, func(value float64) float64 {
+		return float64(float32(value))
+	})
+	if err != nil {
+		return 0, 0, 0, nil, nil, err
+	}
+	bits, i16, i32, err = narrowIntegerized(integers, fitsInt16)
+	return step, offset, bits, i16, i32, err
+}
+
+// IntegerizeFloat64Lossy is the FLOAT64 counterpart of IntegerizeFloat32Lossy.
+func IntegerizeFloat64Lossy(samples []float64, maxAbsError float64) (step, offset float64, bits int, i16 []int16, i32 []int32, err error) {
+	step, offset, integers, fitsInt16, err := integerizeLossy(samples, maxAbsError, func(value float64) float64 { return value })
+	if err != nil {
+		return 0, 0, 0, nil, nil, err
+	}
+	bits, i16, i32, err = narrowIntegerized(integers, fitsInt16)
+	return step, offset, bits, i16, i32, err
+}
+
+func integerizeLossy(samples []float64, maxAbsError float64, storedPrecision func(float64) float64) (float64, float64, []int32, bool, error) {
+	if len(samples) == 0 {
+		return 0, 0, nil, false, fmt.Errorf("uvq: empty samples")
+	}
+	if maxAbsError <= 0 || math.IsNaN(maxAbsError) || math.IsInf(maxAbsError, 0) {
+		return 0, 0, nil, false, fmt.Errorf("uvq: invalid maximum absolute error %v", maxAbsError)
+	}
+	minimum, maximum := samples[0], samples[0]
+	for index, sample := range samples {
+		if math.IsNaN(sample) || math.IsInf(sample, 0) {
+			return 0, 0, nil, false, fmt.Errorf("uvq: non-finite sample at %d", index)
+		}
+		if sample < minimum {
+			minimum = sample
+		}
+		if sample > maximum {
+			maximum = sample
+		}
+	}
+	offset := storedPrecision(minimum/2 + maximum/2)
+	for _, step := range []float64{math.Nextafter(2*maxAbsError, 0), maxAbsError} {
+		if step <= 0 || math.IsInf(step, 0) {
+			continue
+		}
+		integers := make([]int32, len(samples))
+		fitsInt16, valid := true, true
+		for index, sample := range samples {
+			integer := math.Round((sample - offset) / step)
+			if integer < uvqInt24Min || integer > uvqInt24Max {
+				valid = false
+				break
+			}
+			reconstructed := storedPrecision(offset + integer*step)
+			if math.Abs(reconstructed-sample) > maxAbsError {
+				valid = false
+				break
+			}
+			integers[index] = int32(integer)
+			if integer < -32768 || integer > 32767 {
+				fitsInt16 = false
+			}
+		}
+		if valid {
+			return step, offset, integers, fitsInt16, nil
+		}
+	}
+	return 0, 0, nil, false, fmt.Errorf("uvq: samples cannot be integerized within maximum absolute error %v and int24 range", maxAbsError)
+}
+
 func EncodeFloat32IntegerizedExact(samples []float32, step, offset float64, blockCodec block.BlockCodec, sampleRate, segmentDurationSec float64) ([]byte, uint8, error) {
 	if len(samples) == 0 {
 		return nil, 0, fmt.Errorf("uvq: empty samples")
@@ -203,6 +279,22 @@ func EncodeFloat64IntegerizedExact(samples []float64, step, offset float64, bloc
 		return nil, 0, err
 	}
 	return encodeIntegerizedInts(bits, i16, i32, step, offset, uvqFlagExact, blockCodec, sampleRate, segmentDurationSec)
+}
+
+func EncodeFloat32IntegerizedLossy(samples []float32, maxAbsError float64, blockCodec block.BlockCodec, sampleRate, segmentDurationSec float64) ([]byte, uint8, error) {
+	step, offset, bits, i16, i32, err := IntegerizeFloat32Lossy(samples, maxAbsError)
+	if err != nil {
+		return nil, 0, err
+	}
+	return encodeIntegerizedInts(bits, i16, i32, step, offset, 0, blockCodec, sampleRate, segmentDurationSec)
+}
+
+func EncodeFloat64IntegerizedLossy(samples []float64, maxAbsError float64, blockCodec block.BlockCodec, sampleRate, segmentDurationSec float64) ([]byte, uint8, error) {
+	step, offset, bits, i16, i32, err := IntegerizeFloat64Lossy(samples, maxAbsError)
+	if err != nil {
+		return nil, 0, err
+	}
+	return encodeIntegerizedInts(bits, i16, i32, step, offset, 0, blockCodec, sampleRate, segmentDurationSec)
 }
 
 // EncodeFloat32Quantized lossily compresses float32 by fixed-step quantize to int16/int24 PCM codecs.
