@@ -5,6 +5,7 @@ import (
 	"testing"
 
 	"github.com/eegdb/eegdb-codec/internal/codec/signal/gorilla"
+	"github.com/eegdb/eegdb-codec/pkg/wire"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
@@ -42,4 +43,53 @@ func TestEncodeFloat32SamplesRoundTrip(t *testing.T) {
 	part, err := DecodeFloat32SamplesRange(payload, algo, len(samples), 100, 120)
 	require.NoError(t, err)
 	assert.Equal(t, samples[100:120], part)
+}
+
+func TestFloat32AutoUsesExactChannelMapping(t *testing.T) {
+	const scale, offset = 0.1, -100.25
+	samples := make([]float32, 2048)
+	for index := range samples {
+		samples[index] = float32(offset + float64(index%401-200)*scale)
+	}
+	payload, algo, err := EncodeFloat32SamplesAuto(samples, FloatEncodingOptions{
+		BlockCodec: BlockCodecBest, SampleRate: 256, SegmentDurationSec: 1,
+		Scale: scale, Offset: offset,
+	})
+	require.NoError(t, err)
+	require.Equal(t, wire.AlgoUVQuantize, algo)
+	decoded, err := DecodeFloat32Samples(payload, algo, len(samples))
+	require.NoError(t, err)
+	for index := range samples {
+		require.Equal(t, math.Float32bits(samples[index]), math.Float32bits(decoded[index]))
+	}
+}
+
+func TestFloat64BestAutomaticallyIntegerizesIntegerValues(t *testing.T) {
+	samples := make([]float64, 2048)
+	for index := range samples {
+		samples[index] = float64(index / 8)
+	}
+	payload, algo, err := EncodeFloat64SamplesWithCodec(samples, BlockCodecBest)
+	require.NoError(t, err)
+	require.Equal(t, wire.AlgoUVQuantize, algo)
+	decoded, err := DecodeFloat64SamplesRange(payload, algo, len(samples), 100, 200)
+	require.NoError(t, err)
+	require.Equal(t, samples[100:200], decoded)
+}
+
+func TestFloat32AutoLossyHonorsConfiguredError(t *testing.T) {
+	samples := make([]float32, 2048)
+	for index := range samples {
+		samples[index] = float32(50e-6 * math.Sin(2*math.Pi*float64(index)/256))
+	}
+	payload, algo, err := EncodeFloat32SamplesAuto(samples, FloatEncodingOptions{
+		BlockCodec: BlockCodecBest, SampleRate: 256, SegmentDurationSec: 1, MaxAbsError: 0.05e-6,
+	})
+	require.NoError(t, err)
+	require.Equal(t, wire.AlgoUVQuantize, algo)
+	decoded, err := DecodeFloat32Samples(payload, algo, len(samples))
+	require.NoError(t, err)
+	for index := range samples {
+		require.LessOrEqual(t, math.Abs(float64(samples[index])-float64(decoded[index])), 0.05e-6)
+	}
 }
