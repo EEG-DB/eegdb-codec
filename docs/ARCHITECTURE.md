@@ -23,7 +23,7 @@ internal/codec/        算法实现（外部不可 import）
   format/              容器级算法（FLAC、WavPack）
   strategy/            编码时候选算法择优（Best）
   registry/            解码路由表（按 algo 注册）
-  lossy/               DWT / DCT / µV 定步长量化实现
+  lossy/               DWT / DCT / 浮点仿射整数化与误差约束量化
   multichannel/        MultiChannel Rice / Graph Rice bundle 实现
 cmd/eegdb-codec/       C ABI 共享库（c-shared，只读解码）
 api/                   生成的 C 头文件
@@ -77,7 +77,7 @@ Best selector 对每个当前 chunk 只计算一次有界信号画像（最多�
 
 多通道 Best 使用相同流程，并把跨通道预测残差加入画像；估算 bundle 不能优于已经编码的独立通道预算时，不执行多通道编码器。
 
-浮点则是 Gorilla XOR → 可选 LZ4/Zstd；事件则是 dict/RLE → 可选块压缩。
+浮点在 Best 模式下优先检查 `offset + integer × step` 是否能逐位还原。通道提供有效缩放参数时优先使用该映射，否则尝试整数值映射；成立且载荷有收益时写为 UVQ2+整数 PCM，不成立时回退 Gorilla XOR → 可选 LZ4/Zstd。有损 UV 模式根据配置精度的二分之一作为最大绝对误差，自动确定居中偏移、量化步长和 INT16/INT24 位宽，并在编码前验证误差上界。事件仍是 dict/RLE → 可选块压缩。
 
 ### 解码（读路径）
 
@@ -118,7 +118,7 @@ FLAC / WavPack 是**自包含格式**，一般不再套 LZ4/Zstd。
 | 文件 | 作用 |
 |------|------|
 | `pcm.go` | int16/int32 有损/无损 PCM 编解码入口 |
-| `gorilla.go` | float32/float64 |
+| `gorilla.go` | float32/float64 自动整数化与 Gorilla 回退 |
 | `simple8b.go` | int64（delta-of-delta + simple8b） |
 | `framebp.go` | int32 Frame BitPack |
 | `events.go` | 事件编解码 |
@@ -127,7 +127,7 @@ FLAC / WavPack 是**自包含格式**，一般不再套 LZ4/Zstd。
 | `bundle.go` / `multichannel.go` | 多通道 FLAC/Rice/GraphRice 稳定门面 |
 | `best_selector.go` / `best_bundle.go` | Best 自适应选择门面 |
 | `lossy_codec.go` / `lossy_policy.go` | 有损策略与稳定门面 |
-| `float_uv.go` | µV 量化门面 |
+| `float_uv.go` | 浮点无损/有损仿射整数化门面 |
 | `quality.go` | 重建质量指标（RMSE/SNR/频带误差） |
 | `cabi.go` | C ABI 状态码与 `DecodeRaw` |
 

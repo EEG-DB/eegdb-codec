@@ -91,7 +91,8 @@ strategy 比谁最短 → 落盘 (payload, algo)
 ### 2.3 其它信号算法（简要）
 
 - **Predictive Rice（0x17）**：用前值/线性等预测，对残差做自适应 Rice；Best 模式下常作为 deltabp 的竞品候选，通常**不**再套 block。
-- **Gorilla XOR（0x03）**：浮点时间序列经典算法；常再套 LZ4/Zstd。
+- **UVQ2 仿射整数化（0x1A）**：浮点先尝试表示为 `offset + integer × step`；无损候选必须逐位验证，有损候选必须逐样本验证最大绝对误差，再把整数交给 PCM Best。
+- **Gorilla XOR（0x03）**：不能从整数化获益时使用的浮点无损回退；常再套 LZ4/Zstd。
 - **Simple8b（0x02）**：面向 int64 计数/时间戳类序列。
 - **Frame BitPack（0x05）**：适合值域较窄的 int32 块。
 - **Events dict（0x04）**：事件字符串字典化，可再套块压缩。
