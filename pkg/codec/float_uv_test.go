@@ -1,12 +1,78 @@
 package codec
 
 import (
+	"encoding/binary"
 	"github.com/eegdb/eegdb-codec/pkg/wire"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	"math"
 	"testing"
 )
+
+func TestFloat32ExactIntegerizationBitRoundTrip(t *testing.T) {
+	const step, offset = 0.1, -100.25
+	samples := make([]float32, 2048)
+	for index := range samples {
+		samples[index] = float32(offset + float64(index%401-200)*step)
+	}
+
+	bits, i16, i24, err := IntegerizeFloat32Exact(samples, step, offset)
+	require.NoError(t, err)
+	require.Equal(t, 16, bits)
+	require.Len(t, i16, len(samples))
+	require.Nil(t, i24)
+
+	payload, algo, err := EncodeFloat32IntegerizedExact(samples, step, offset, BlockCodecBest, 256, wire.DefaultSegmentDurationSec)
+	require.NoError(t, err)
+	require.Equal(t, wire.AlgoUVQuantize, algo)
+	require.Equal(t, "UVQ2", string(payload[:4]))
+	decoded, err := DecodeFloat32Quantized(payload, len(samples))
+	require.NoError(t, err)
+	for index := range samples {
+		require.Equal(t, math.Float32bits(samples[index]), math.Float32bits(decoded[index]), "sample %d", index)
+	}
+}
+
+func TestFloat64ExactIntegerizationBitRoundTrip(t *testing.T) {
+	const step, offset = 0.125, 4096.5
+	samples := make([]float64, 1024)
+	for index := range samples {
+		samples[index] = offset + float64(index-512)*step
+	}
+
+	payload, algo, err := EncodeFloat64IntegerizedExact(samples, step, offset, BlockCodecBest, 512, wire.DefaultSegmentDurationSec)
+	require.NoError(t, err)
+	require.Equal(t, wire.AlgoUVQuantize, algo)
+	decoded, err := DecodeFloat64QuantizedRange(payload, len(samples), 100, 200)
+	require.NoError(t, err)
+	for index := range decoded {
+		require.Equal(t, math.Float64bits(samples[index+100]), math.Float64bits(decoded[index]))
+	}
+}
+
+func TestExactIntegerizationRejectsInexactMapping(t *testing.T) {
+	_, _, _, err := IntegerizeFloat32Exact([]float32{0, 0.15}, 0.1, 0)
+	require.Error(t, err)
+	_, _, _, err = IntegerizeFloat64Exact([]float64{0, math.Pi}, 0.1, 0)
+	require.Error(t, err)
+}
+
+func TestDecodeLegacyUVQ1Payload(t *testing.T) {
+	samples := []float32{-1.25, 0, 2.5}
+	v2, _, err := EncodeFloat32Quantized(samples, 0.25, BlockCodecBest, 256, wire.DefaultSegmentDurationSec)
+	require.NoError(t, err)
+	inner := v2[28:]
+	v1 := make([]byte, 18+len(inner))
+	copy(v1[:4], "UVQ1")
+	copy(v1[4:12], v2[4:12])
+	v1[12], v1[13] = v2[20], v2[21]
+	binary.LittleEndian.PutUint32(v1[14:18], uint32(len(inner)))
+	copy(v1[18:], inner)
+
+	decoded, err := DecodeFloat32Quantized(v1, len(samples))
+	require.NoError(t, err)
+	require.Equal(t, samples, decoded)
+}
 
 func TestStepPhysFromUVPrecision(t *testing.T) {
 	step, err := StepPhysFromUVPrecision(1.0, "V")
