@@ -2,7 +2,6 @@ package strategy
 
 import (
 	"fmt"
-	"runtime"
 	"sort"
 
 	"github.com/eegdb/eegdb-codec/internal/codec/block"
@@ -17,19 +16,10 @@ import (
 	"github.com/eegdb/eegdb-codec/pkg/wire"
 )
 
-var globalCandidateSlots = make(chan struct{}, maxInt(1, runtime.GOMAXPROCS(0)))
-
 // pcmCandidate 是一次编码尝试的结果。
-// BlockCodecBest 会收集多个 candidate，并用 payload 长度选择最小结果。
 type pcmCandidate struct {
 	payload []byte
 	algo    wire.Algo
-}
-
-type indexedPCMCandidate struct {
-	index     int
-	candidate pcmCandidate
-	err       error
 }
 
 type bestPCMResult struct {
@@ -37,58 +27,6 @@ type bestPCMResult struct {
 	algo          wire.Algo
 	winnerBytes   int
 	runnerUpBytes int
-}
-
-func runBestCandidates(jobs []func() ([]byte, wire.Algo, error), policy BestPolicy, maxConcurrency int) (bestPCMResult, error) {
-	results := make(chan indexedPCMCandidate, len(jobs))
-	type candidateJob struct {
-		index  int
-		encode func() ([]byte, wire.Algo, error)
-	}
-	queue := make(chan candidateJob, len(jobs))
-	workers := maxConcurrency
-	if workers <= 0 {
-		workers = 3
-	}
-	if workers > len(jobs) {
-		workers = len(jobs)
-	}
-	for range workers {
-		go func() {
-			for job := range queue {
-				globalCandidateSlots <- struct{}{}
-				payload, algo, err := job.encode()
-				<-globalCandidateSlots
-				results <- indexedPCMCandidate{index: job.index, candidate: pcmCandidate{payload: payload, algo: algo}, err: err}
-			}
-		}()
-	}
-	for index, encode := range jobs {
-		queue <- candidateJob{index: index, encode: encode}
-	}
-	close(queue)
-	ordered := make([]indexedPCMCandidate, len(jobs))
-	for range jobs {
-		result := <-results
-		ordered[result.index] = result
-	}
-	candidates := make([]pcmCandidate, 0, len(ordered))
-	var firstErr error
-	for _, result := range ordered {
-		if result.err == nil {
-			candidates = append(candidates, result.candidate)
-		} else if firstErr == nil {
-			firstErr = result.err
-		}
-	}
-	if len(candidates) == 0 && firstErr != nil {
-		return bestPCMResult{}, firstErr
-	}
-	best, runnerUp, err := pickBestCandidates(candidates, policy)
-	if err != nil {
-		return bestPCMResult{}, err
-	}
-	return bestPCMResult{payload: best.payload, algo: best.algo, winnerBytes: len(best.payload), runnerUpBytes: len(runnerUp.payload)}, nil
 }
 
 func encodeInt16Best(samples []int16, sampleRate, segmentDurationSec float64) ([]byte, wire.Algo, error) {
@@ -101,35 +39,7 @@ func encodeInt16BestDetailed(samples []int16, sampleRate, segmentDurationSec flo
 }
 
 func encodeInt16BestDetailedWithOptions(samples []int16, sampleRate, segmentDurationSec float64, policy BestPolicy, maxConcurrency int) (bestPCMResult, error) {
-	return runBestCandidates([]func() ([]byte, wire.Algo, error){
-		func() ([]byte, wire.Algo, error) {
-			return raw.EncodeInt16(samples), wire.AlgoNone, nil
-		},
-		func() ([]byte, wire.Algo, error) {
-			segmentSize := segment.SamplesForRate(sampleRate, segmentDurationSec)
-			delta, err := deltabp.EncodeSegmentedInt16(samples, segmentSize)
-			if err != nil {
-				return nil, 0, err
-			}
-			return block.Wrap(delta, wire.AlgoDeltaBitPack, block.BlockCodecBest)
-		},
-		func() ([]byte, wire.Algo, error) {
-			payload, err := rice.EncodePredictiveRiceInt16(samples)
-			return payload, wire.AlgoPredictiveRice, err
-		},
-		func() ([]byte, wire.Algo, error) {
-			payload, err := flac.EncodeInt16(samples, sampleRate)
-			return payload, wire.AlgoFLAC, err
-		},
-		func() ([]byte, wire.Algo, error) {
-			payload, err := wavpack.EncodeInt16(samples, sampleRate)
-			return payload, wire.AlgoWavPack, err
-		},
-		func() ([]byte, wire.Algo, error) {
-			payload, err := adaptivepcm.EncodeInt16(samples, segment.SamplesForRate(sampleRate, segmentDurationSec))
-			return payload, wire.AlgoAdaptivePCM, err
-		},
-	}, policy, maxConcurrency)
+	return encodeInt16BestEstimated(samples, sampleRate, segmentDurationSec, profileValues(samples), policy, wire.AlgoNone)
 }
 
 func encodeInt32Best(samples []int32, sampleRate, segmentDurationSec float64) ([]byte, wire.Algo, error) {
@@ -142,45 +52,157 @@ func encodeInt32BestDetailed(samples []int32, sampleRate, segmentDurationSec flo
 }
 
 func encodeInt32BestDetailedWithOptions(samples []int32, sampleRate, segmentDurationSec float64, policy BestPolicy, maxConcurrency int) (bestPCMResult, error) {
-	return runBestCandidates([]func() ([]byte, wire.Algo, error){
-		func() ([]byte, wire.Algo, error) {
-			payload, err := raw.EncodeInt24(samples)
-			return payload, wire.AlgoNone, err
-		},
-		func() ([]byte, wire.Algo, error) {
-			segmentSize := segment.SamplesForRate(sampleRate, segmentDurationSec)
-			delta, err := deltabp.EncodeSegmentedInt32(samples, segmentSize)
-			if err != nil {
-				return nil, 0, err
-			}
-			return block.Wrap(delta, wire.AlgoDeltaBitPack, block.BlockCodecBest)
-		},
-		func() ([]byte, wire.Algo, error) {
-			payload, err := rice.EncodePredictiveRiceInt32(samples)
-			return payload, wire.AlgoPredictiveRice, err
-		},
-		func() ([]byte, wire.Algo, error) {
-			payload, err := flac.EncodeInt24(samples, sampleRate)
-			return payload, wire.AlgoFLAC, err
-		},
-		func() ([]byte, wire.Algo, error) {
-			payload, err := wavpack.EncodeInt24(samples, sampleRate)
-			return payload, wire.AlgoWavPack, err
-		},
-		func() ([]byte, wire.Algo, error) {
-			payload, err := adaptivepcm.EncodeInt32(samples, segment.SamplesForRate(sampleRate, segmentDurationSec))
-			return payload, wire.AlgoAdaptivePCM, err
-		},
-		func() ([]byte, wire.Algo, error) {
-			payload, err := framebp.FrameBitPackCompressInt32(samples)
-			return payload, wire.AlgoFrameBitPack, err
-		},
-	}, policy, maxConcurrency)
+	return encodeInt32BestEstimated(samples, sampleRate, segmentDurationSec, profileValues(samples), policy, wire.AlgoNone)
 }
 
-// EncodeInt16Preferred encodes with a previously selected algorithm. It is
-// used by storage writers that periodically run the exhaustive selector and
-// reuse its winner while the signal profile remains stable.
+type estimatedPCMPlan struct {
+	payloadEstimate
+	encode func() ([]byte, wire.Algo, error)
+}
+
+func encodeInt16BestEstimated(samples []int16, sampleRate, segmentDurationSec float64, profile signalProfile, policy BestPolicy, preferred wire.Algo) (bestPCMResult, error) {
+	segmentSize := segment.SamplesForRate(sampleRate, segmentDurationSec)
+	estimates := estimateInt16Candidates(profile, len(samples), segmentSize)
+	plans := make([]estimatedPCMPlan, 0, len(estimates))
+	for _, estimate := range estimates {
+		plan := estimatedPCMPlan{payloadEstimate: estimate}
+		switch estimate.algo {
+		case wire.AlgoNone:
+			plan.encode = func() ([]byte, wire.Algo, error) { return raw.EncodeInt16(samples), wire.AlgoNone, nil }
+		case wire.AlgoDeltaBitPack:
+			plan.encode = func() ([]byte, wire.Algo, error) {
+				delta, err := deltabp.EncodeSegmentedInt16(samples, segmentSize)
+				if err != nil {
+					return nil, 0, err
+				}
+				return block.Wrap(delta, wire.AlgoDeltaBitPack, block.BlockCodecBest)
+			}
+		case wire.AlgoPredictiveRice:
+			plan.encode = func() ([]byte, wire.Algo, error) {
+				payload, err := rice.EncodePredictiveRiceInt16(samples)
+				return payload, wire.AlgoPredictiveRice, err
+			}
+		case wire.AlgoFLAC:
+			plan.encode = func() ([]byte, wire.Algo, error) {
+				payload, err := flac.EncodeInt16(samples, sampleRate)
+				return payload, wire.AlgoFLAC, err
+			}
+		case wire.AlgoWavPack:
+			plan.encode = func() ([]byte, wire.Algo, error) {
+				payload, err := wavpack.EncodeInt16(samples, sampleRate)
+				return payload, wire.AlgoWavPack, err
+			}
+		case wire.AlgoAdaptivePCM:
+			plan.encode = func() ([]byte, wire.Algo, error) {
+				payload, err := adaptivepcm.EncodeInt16(samples, segmentSize)
+				return payload, wire.AlgoAdaptivePCM, err
+			}
+		}
+		if plan.encode != nil {
+			plans = append(plans, plan)
+		}
+	}
+	return encodeEstimatedPCMPlans(plans, policy, preferred)
+}
+
+func encodeInt32BestEstimated(samples []int32, sampleRate, segmentDurationSec float64, profile signalProfile, policy BestPolicy, preferred wire.Algo) (bestPCMResult, error) {
+	segmentSize := segment.SamplesForRate(sampleRate, segmentDurationSec)
+	estimates := estimateInt32Candidates(profile, len(samples), segmentSize)
+	plans := make([]estimatedPCMPlan, 0, len(estimates))
+	for _, estimate := range estimates {
+		plan := estimatedPCMPlan{payloadEstimate: estimate}
+		switch estimate.algo {
+		case wire.AlgoNone:
+			plan.encode = func() ([]byte, wire.Algo, error) {
+				payload, err := raw.EncodeInt24(samples)
+				return payload, wire.AlgoNone, err
+			}
+		case wire.AlgoDeltaBitPack:
+			plan.encode = func() ([]byte, wire.Algo, error) {
+				delta, err := deltabp.EncodeSegmentedInt32(samples, segmentSize)
+				if err != nil {
+					return nil, 0, err
+				}
+				return block.Wrap(delta, wire.AlgoDeltaBitPack, block.BlockCodecBest)
+			}
+		case wire.AlgoPredictiveRice:
+			plan.encode = func() ([]byte, wire.Algo, error) {
+				payload, err := rice.EncodePredictiveRiceInt32(samples)
+				return payload, wire.AlgoPredictiveRice, err
+			}
+		case wire.AlgoFLAC:
+			plan.encode = func() ([]byte, wire.Algo, error) {
+				payload, err := flac.EncodeInt24(samples, sampleRate)
+				return payload, wire.AlgoFLAC, err
+			}
+		case wire.AlgoWavPack:
+			plan.encode = func() ([]byte, wire.Algo, error) {
+				payload, err := wavpack.EncodeInt24(samples, sampleRate)
+				return payload, wire.AlgoWavPack, err
+			}
+		case wire.AlgoAdaptivePCM:
+			plan.encode = func() ([]byte, wire.Algo, error) {
+				payload, err := adaptivepcm.EncodeInt32(samples, segmentSize)
+				return payload, wire.AlgoAdaptivePCM, err
+			}
+		case wire.AlgoFrameBitPack:
+			plan.encode = func() ([]byte, wire.Algo, error) {
+				payload, err := framebp.FrameBitPackCompressInt32(samples)
+				return payload, wire.AlgoFrameBitPack, err
+			}
+		}
+		if plan.encode != nil {
+			plans = append(plans, plan)
+		}
+	}
+	return encodeEstimatedPCMPlans(plans, policy, preferred)
+}
+
+func encodeEstimatedPCMPlans(plans []estimatedPCMPlan, policy BestPolicy, preferred wire.Algo) (bestPCMResult, error) {
+	if len(plans) == 0 {
+		return bestPCMResult{}, fmt.Errorf("no compression candidate available")
+	}
+	estimates := make([]payloadEstimate, len(plans))
+	byAlgorithm := make(map[wire.Algo]estimatedPCMPlan, len(plans))
+	for i, plan := range plans {
+		estimates[i] = plan.payloadEstimate
+		byAlgorithm[plan.algo] = plan
+	}
+	ranked := rankPayloadEstimates(estimates, policy, preferred)
+	var firstErr error
+	for index, estimate := range ranked {
+		plan := byAlgorithm[estimate.algo]
+		payload, algo, err := plan.encode()
+		if err != nil {
+			if firstErr == nil {
+				firstErr = err
+			}
+			continue
+		}
+		runnerUpBytes := estimate.bytes
+		if len(ranked) > 1 {
+			runnerUpBytes = ranked[(index+1)%len(ranked)].bytes
+		}
+		if estimate.algo != wire.AlgoNone {
+			rawPlan, ok := byAlgorithm[wire.AlgoNone]
+			if ok && len(payload) >= rawPlan.bytes {
+				rawPayload, rawAlgo, rawErr := rawPlan.encode()
+				if rawErr == nil {
+					return bestPCMResult{payload: rawPayload, algo: rawAlgo, winnerBytes: len(rawPayload), runnerUpBytes: len(payload)}, nil
+				}
+			}
+		}
+		return bestPCMResult{payload: payload, algo: algo, winnerBytes: len(payload), runnerUpBytes: runnerUpBytes}, nil
+	}
+	if firstErr != nil {
+		return bestPCMResult{}, firstErr
+	}
+	return bestPCMResult{}, fmt.Errorf("no compression candidate produced a payload")
+}
+
+// EncodeInt16Preferred forces a previously selected algorithm. New storage
+// writers should use AdaptiveSelector so each segment is planned from its own
+// profile and the previous winner is only a tie-break hint.
 func EncodeInt16Preferred(samples []int16, preferred wire.Algo, sampleRate, segmentDurationSec float64) ([]byte, wire.Algo, error) {
 	switch preferred {
 	case wire.AlgoNone:

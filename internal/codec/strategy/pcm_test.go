@@ -2,18 +2,18 @@ package strategy
 
 import (
 	"errors"
-	"sync/atomic"
+	"math"
 	"testing"
-	"time"
 
 	"github.com/eegdb/eegdb-codec/pkg/wire"
 )
 
-func TestRunBestCandidatesUsesSuccessfulFallback(t *testing.T) {
-	result, err := runBestCandidates([]func() ([]byte, wire.Algo, error){
-		func() ([]byte, wire.Algo, error) { return nil, 0, errors.New("baseline failed") },
-		func() ([]byte, wire.Algo, error) { return []byte{1, 2}, wire.AlgoPredictiveRice, nil },
-	}, BestPolicySmallest, 2)
+func TestEstimatedPlanUsesSuccessfulFallback(t *testing.T) {
+	plans := []estimatedPCMPlan{
+		{payloadEstimate: payloadEstimate{algo: wire.AlgoDeltaBitPack, bytes: 1}, encode: func() ([]byte, wire.Algo, error) { return nil, 0, errors.New("candidate failed") }},
+		{payloadEstimate: payloadEstimate{algo: wire.AlgoPredictiveRice, bytes: 2}, encode: func() ([]byte, wire.Algo, error) { return []byte{1, 2}, wire.AlgoPredictiveRice, nil }},
+	}
+	result, err := encodeEstimatedPCMPlans(plans, BestPolicySmallest, wire.AlgoNone)
 	if err != nil {
 		t.Fatalf("run candidates: %v", err)
 	}
@@ -44,27 +44,67 @@ func TestBalancedPolicyRequiresMaterialSavings(t *testing.T) {
 	}
 }
 
-func TestCandidateWorkersRespectLocalConcurrency(t *testing.T) {
-	var active, peak atomic.Int32
-	jobs := make([]func() ([]byte, wire.Algo, error), 8)
-	for i := range jobs {
-		jobs[i] = func() ([]byte, wire.Algo, error) {
-			current := active.Add(1)
-			for {
-				old := peak.Load()
-				if current <= old || peak.CompareAndSwap(old, current) {
-					break
-				}
-			}
-			time.Sleep(time.Millisecond)
-			active.Add(-1)
-			return []byte{1}, wire.AlgoNone, nil
-		}
+func TestEstimatedPlanEncodesOnlySelectedCandidate(t *testing.T) {
+	encoded := make(map[wire.Algo]int)
+	plans := []estimatedPCMPlan{
+		{payloadEstimate: payloadEstimate{algo: wire.AlgoNone, bytes: 2000}, encode: countingEncoder(encoded, wire.AlgoNone, 2000)},
+		{payloadEstimate: payloadEstimate{algo: wire.AlgoDeltaBitPack, bytes: 900}, encode: countingEncoder(encoded, wire.AlgoDeltaBitPack, 920)},
+		{payloadEstimate: payloadEstimate{algo: wire.AlgoPredictiveRice, bytes: 1000}, encode: countingEncoder(encoded, wire.AlgoPredictiveRice, 950)},
 	}
-	if _, err := runBestCandidates(jobs, BestPolicySmallest, 2); err != nil {
+
+	result, err := encodeEstimatedPCMPlans(plans, BestPolicySmallest, wire.AlgoNone)
+	if err != nil {
 		t.Fatal(err)
 	}
-	if peak.Load() > 2 {
-		t.Fatalf("peak concurrency = %d", peak.Load())
+	if result.algo != wire.AlgoDeltaBitPack {
+		t.Fatalf("selected %s", result.algo)
+	}
+	if encoded[wire.AlgoDeltaBitPack] != 1 || encoded[wire.AlgoPredictiveRice] != 0 || encoded[wire.AlgoNone] != 0 {
+		t.Fatalf("encoder calls = %#v", encoded)
+	}
+}
+
+func TestEstimatedPlanFallsBackToRawWhenCompressionLoses(t *testing.T) {
+	encoded := make(map[wire.Algo]int)
+	plans := []estimatedPCMPlan{
+		{payloadEstimate: payloadEstimate{algo: wire.AlgoNone, bytes: 100}, encode: countingEncoder(encoded, wire.AlgoNone, 100)},
+		{payloadEstimate: payloadEstimate{algo: wire.AlgoPredictiveRice, bytes: 80}, encode: countingEncoder(encoded, wire.AlgoPredictiveRice, 120)},
+	}
+
+	result, err := encodeEstimatedPCMPlans(plans, BestPolicySmallest, wire.AlgoNone)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if result.algo != wire.AlgoNone || len(result.payload) != 100 {
+		t.Fatalf("fallback = %s/%d", result.algo, len(result.payload))
+	}
+	if encoded[wire.AlgoPredictiveRice] != 1 || encoded[wire.AlgoNone] != 1 {
+		t.Fatalf("encoder calls = %#v", encoded)
+	}
+}
+
+func TestEstimatedSelectorRecognizesSmoothEEG(t *testing.T) {
+	values := make([]int16, 4096)
+	for i := range values {
+		base := 500*math.Sin(2*math.Pi*10*float64(i)/256) + 100*math.Sin(2*math.Pi*2*float64(i)/256)
+		values[i] = int16(base + float64((i*17)%13-6))
+	}
+
+	result, err := encodeInt16BestDetailed(values, 256, 1)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if result.algo != wire.AlgoZstd && result.algo != wire.AlgoLZ4 && result.algo != wire.AlgoDeltaBitPack {
+		t.Fatalf("selected %s", result.algo)
+	}
+	if len(result.payload) >= len(values) {
+		t.Fatalf("payload = %d bytes", len(result.payload))
+	}
+}
+
+func countingEncoder(calls map[wire.Algo]int, algo wire.Algo, size int) func() ([]byte, wire.Algo, error) {
+	return func() ([]byte, wire.Algo, error) {
+		calls[algo]++
+		return make([]byte, size), algo, nil
 	}
 }

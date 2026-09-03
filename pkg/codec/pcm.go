@@ -6,7 +6,7 @@ import (
 	"github.com/eegdb/eegdb-codec/pkg/wire"
 )
 
-// EncodeInt16Samples 压缩 int16 采样：默认 BlockCodecBest（在候选算法中取最短 payload）。
+// EncodeInt16Samples 压缩 int16 采样：默认 BlockCodecBest（画像估算后只编码入选方案）。
 // 返回的 algo 需与 payload 一并持久化，解码时传入。
 func EncodeInt16Samples(samples []int16) (payload []byte, algo wire.Algo, err error) {
 	return EncodeInt16SamplesWithCodec(samples, BlockCodecBest, 0, wire.DefaultSegmentDurationSec)
@@ -19,8 +19,8 @@ func EncodeInt16SamplesWithCodec(samples []int16, blockCodec BlockCodec, sampleR
 	return p, a, err
 }
 
-// EncodeInt16SamplesPreferred reuses an algorithm selected by an earlier
-// exhaustive block. The payload and algorithm identifiers are unchanged.
+// EncodeInt16SamplesPreferred forces an algorithm selected for an earlier
+// block. Prefer BestSelector when current-block replanning is required.
 func EncodeInt16SamplesPreferred(samples []int16, preferred wire.Algo, sampleRate, segmentDurationSec float64) (payload []byte, algo wire.Algo, err error) {
 	return strategy.EncodeInt16Preferred(samples, preferred, sampleRate, segmentDurationSec)
 }

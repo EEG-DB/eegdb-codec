@@ -37,7 +37,9 @@ func (p BestPolicy) String() string {
 }
 
 type BestSelectorOptions struct {
-	Policy                  BestPolicy
+	Policy BestPolicy
+	// MaxCandidateConcurrency is retained for source compatibility. Best now
+	// encodes one estimated winner, so candidate concurrency is not used.
 	MaxCandidateConcurrency int
 }
 

@@ -58,7 +58,7 @@ func TestBalancedEstimateRequiresMaterialSavings(t *testing.T) {
 	}
 
 	ranked := rankPayloadEstimates(estimates, BestPolicyBalanced, wire.AlgoNone)
-	require.Equal(t, wire.AlgoDeltaBitPack, ranked[0].algo)
+	require.Equal(t, wire.AlgoZstd, ranked[0].algo)
 }
 
 func TestPreviousWinnerOnlyBreaksEqualEstimate(t *testing.T) {
@@ -69,4 +69,30 @@ func TestPreviousWinnerOnlyBreaksEqualEstimate(t *testing.T) {
 
 	ranked := rankPayloadEstimates(estimates, BestPolicySmallest, wire.AlgoDeltaBitPack)
 	require.Equal(t, wire.AlgoDeltaBitPack, ranked[0].algo)
+}
+
+func TestBundleEstimateRejectsCandidatesAboveSeparateBudget(t *testing.T) {
+	profile := signalProfile{deltaP90Bits: 12, secondP90Bits: 11, crossPermille: 1000}
+	estimates := estimateBundleCandidates(profile, 8, 4096, 2, 1000, true)
+
+	require.Equal(t, []payloadEstimate{{algo: wire.AlgoNone, bytes: 1000}}, estimates)
+}
+
+func TestBundleEstimateUsesCrossChannelResidual(t *testing.T) {
+	closeProfile := signalProfile{deltaP90Bits: 8, secondP90Bits: 7, crossPermille: 50}
+	farProfile := closeProfile
+	farProfile.crossPermille = 1000
+	closeEstimates := estimateBundleCandidates(closeProfile, 4, 4096, 2, 1_000_000, true)
+	farEstimates := estimateBundleCandidates(farProfile, 4, 4096, 2, 1_000_000, true)
+
+	require.Less(t, estimateBytesFor(closeEstimates, wire.AlgoGraphRice), estimateBytesFor(farEstimates, wire.AlgoGraphRice))
+}
+
+func estimateBytesFor(estimates []payloadEstimate, algo wire.Algo) int {
+	for _, estimate := range estimates {
+		if estimate.algo == algo {
+			return estimate.bytes
+		}
+	}
+	return 0
 }

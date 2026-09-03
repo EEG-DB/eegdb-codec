@@ -28,6 +28,22 @@ func estimateInt32Candidates(profile signalProfile, sampleCount, segmentSamples 
 	return estimatePCMCandidates(profile, sampleCount, segmentSamples, 3, true)
 }
 
+func estimateBundleCandidates(profile signalProfile, channelCount, sampleCount, sampleBytes, maxEncodedBytes int, allowFLAC bool) []payloadEstimate {
+	if channelCount < 2 || sampleCount <= 0 || maxEncodedBytes <= 0 {
+		return nil
+	}
+	estimates := []payloadEstimate{{algo: wire.AlgoNone, bytes: maxEncodedBytes}}
+	perChannel := estimatePredictivePayload(profile, sampleCount, sampleBytes)
+	independent := saturatingMultiply(perChannel, channelCount)
+	if allowFLAC && channelCount <= 8 {
+		estimates = appendIfCompetitive(estimates, wire.AlgoMultiChannelFLAC, 128+independent*105/100, maxEncodedBytes, 1000)
+	}
+	estimates = appendIfCompetitive(estimates, wire.AlgoMultiChannelRice, 64+independent*70/100, maxEncodedBytes, 1000)
+	graphFactorPermille := minInt(1100, 520+int(profile.crossPermille)/2)
+	estimates = appendIfCompetitive(estimates, wire.AlgoGraphRice, 96+independent*graphFactorPermille/1000, maxEncodedBytes, 1000)
+	return estimates
+}
+
 func estimatePCMCandidates(profile signalProfile, sampleCount, segmentSamples, sampleBytes int, int24 bool) []payloadEstimate {
 	if sampleCount <= 0 {
 		return nil
@@ -82,6 +98,11 @@ func estimateDeltaPayload(profile signalProfile, sampleCount, segmentSamples, sa
 	// Repeated deltas make the bit-packed stream cheap for the existing LZ4/Zstd
 	// wrapper. Cap the discount so an estimate cannot collapse to zero.
 	discountPermille := minInt(350, int(profile.zeroPermille)*35/100)
+	// A low second/first-difference ratio means adjacent deltas evolve smoothly.
+	// The resulting bit-packed byte stream usually has long repeated structure,
+	// which the existing Best block wrapper compresses well.
+	smoothDiscountPermille := maxInt(0, 1000-int(profile.secondRatioPermille)) * 13 / 10
+	discountPermille = minInt(780, discountPermille+smoothDiscountPermille)
 	return maxInt(overhead, payload*(1000-discountPermille)/1000)
 }
 
@@ -113,7 +134,20 @@ func estimateAdaptivePayload(deltaBytes, predictiveBytes, sampleCount, frameSamp
 }
 
 func appendIfCompetitive(estimates []payloadEstimate, algo wire.Algo, bytes, rawBytes, maxPermille int) []payloadEstimate {
-	if bytes > 0 && int64(bytes)*1000 <= int64(rawBytes)*int64(maxPermille) {
+	limit := rawBytes
+	if maxPermille > 1000 {
+		extraPermille := maxPermille - 1000
+		extra := rawBytes / 1000 * extraPermille
+		if remainder := rawBytes % 1000; remainder > 0 {
+			extra += remainder * extraPermille / 1000
+		}
+		if extra > math.MaxInt-rawBytes {
+			limit = math.MaxInt
+		} else {
+			limit += extra
+		}
+	}
+	if bytes > 0 && bytes <= limit {
 		return append(estimates, payloadEstimate{algo: algo, bytes: bytes})
 	}
 	return estimates
@@ -123,7 +157,7 @@ func rankPayloadEstimates(estimates []payloadEstimate, policy BestPolicy, prefer
 	ranked := append([]payloadEstimate(nil), estimates...)
 	sort.SliceStable(ranked, func(i, j int) bool {
 		if policy == BestPolicyBalanced {
-			leftCost, rightCost := candidateCost(ranked[i].algo), candidateCost(ranked[j].algo)
+			leftCost, rightCost := estimateCandidateCost(ranked[i].algo), estimateCandidateCost(ranked[j].algo)
 			if leftCost != rightCost {
 				return leftCost < rightCost
 			}
@@ -148,6 +182,15 @@ func rankPayloadEstimates(estimates []payloadEstimate, policy BestPolicy, prefer
 		}
 	}
 	return ranked
+}
+
+func estimateCandidateCost(algo wire.Algo) int {
+	if algo == wire.AlgoDeltaBitPack {
+		// The estimated Delta family invokes BlockCodecBest and may therefore
+		// execute and return Zstd. Balanced treats it conservatively as that cost.
+		return candidateCost(wire.AlgoZstd)
+	}
+	return candidateCost(algo)
 }
 
 func estimateMatchesPreferred(estimated, preferred wire.Algo) bool {

@@ -16,7 +16,7 @@ func benchmarkEEGInt16() []int16 {
 	return values
 }
 
-func BenchmarkBestInt16Exhaustive(b *testing.B) {
+func BenchmarkBestInt16Estimated(b *testing.B) {
 	values := benchmarkEEGInt16()
 	b.SetBytes(int64(len(values) * 2))
 	b.ReportAllocs()
