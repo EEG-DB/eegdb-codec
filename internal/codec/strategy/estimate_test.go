@@ -1,0 +1,72 @@
+package strategy
+
+import (
+	"testing"
+
+	"github.com/eegdb/eegdb-codec/pkg/wire"
+	"github.com/stretchr/testify/require"
+)
+
+func TestCandidateEstimatesAlwaysIncludeExactRawPayload(t *testing.T) {
+	estimates16 := estimateInt16Candidates(signalProfile{}, 123, 256)
+	estimates24 := estimateInt32Candidates(signalProfile{}, 123, 256)
+
+	require.Equal(t, payloadEstimate{algo: wire.AlgoNone, bytes: 246}, estimates16[0])
+	require.Equal(t, payloadEstimate{algo: wire.AlgoNone, bytes: 369}, estimates24[0])
+}
+
+func TestCandidatePreFilterDropsExpensiveCodecsForTinySegments(t *testing.T) {
+	estimates := estimateInt16Candidates(profileValues([]int16{1, 2, 3, 4}), 4, 256)
+
+	require.Len(t, estimates, 1)
+	require.Equal(t, wire.AlgoNone, estimates[0].algo)
+}
+
+func TestSmoothSignalEstimatePrefersPredictiveCompression(t *testing.T) {
+	values := make([]int16, 4096)
+	for i := range values {
+		values[i] = int16(i / 8)
+	}
+	estimates := estimateInt16Candidates(profileValues(values), len(values), 512)
+	ranked := rankPayloadEstimates(estimates, BestPolicySmallest, wire.AlgoNone)
+
+	require.NotEqual(t, wire.AlgoNone, ranked[0].algo)
+	require.Less(t, ranked[0].bytes, len(values)*2)
+}
+
+func TestInt24FrameEstimateUsesExactRangeBitWidth(t *testing.T) {
+	values := make([]int32, 1000)
+	for i := range values {
+		values[i] = 100_000 + int32(i%16)
+	}
+	estimates := estimateInt32Candidates(profileValues(values), len(values), 1000)
+
+	var frame payloadEstimate
+	for _, estimate := range estimates {
+		if estimate.algo == wire.AlgoFrameBitPack {
+			frame = estimate
+		}
+	}
+	require.Equal(t, 5+(len(values)*4+7)/8, frame.bytes)
+}
+
+func TestBalancedEstimateRequiresMaterialSavings(t *testing.T) {
+	estimates := []payloadEstimate{
+		{algo: wire.AlgoNone, bytes: 10_000},
+		{algo: wire.AlgoDeltaBitPack, bytes: 8_000},
+		{algo: wire.AlgoZstd, bytes: 7_700},
+	}
+
+	ranked := rankPayloadEstimates(estimates, BestPolicyBalanced, wire.AlgoNone)
+	require.Equal(t, wire.AlgoDeltaBitPack, ranked[0].algo)
+}
+
+func TestPreviousWinnerOnlyBreaksEqualEstimate(t *testing.T) {
+	estimates := []payloadEstimate{
+		{algo: wire.AlgoPredictiveRice, bytes: 1000},
+		{algo: wire.AlgoDeltaBitPack, bytes: 1000},
+	}
+
+	ranked := rankPayloadEstimates(estimates, BestPolicySmallest, wire.AlgoDeltaBitPack)
+	require.Equal(t, wire.AlgoDeltaBitPack, ranked[0].algo)
+}

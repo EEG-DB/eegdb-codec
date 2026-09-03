@@ -1,0 +1,193 @@
+package strategy
+
+import (
+	"math"
+	"sort"
+
+	"github.com/eegdb/eegdb-codec/pkg/wire"
+)
+
+const (
+	minPredictiveSamples = 64
+	minAdaptiveSamples   = 512
+	minContainerSamples  = 1024
+)
+
+// payloadEstimate describes an encoding family without running its encoder.
+// Bytes is the estimated compressed payload only; storage headers are excluded.
+type payloadEstimate struct {
+	algo  wire.Algo
+	bytes int
+}
+
+func estimateInt16Candidates(profile signalProfile, sampleCount, segmentSamples int) []payloadEstimate {
+	return estimatePCMCandidates(profile, sampleCount, segmentSamples, 2, false)
+}
+
+func estimateInt32Candidates(profile signalProfile, sampleCount, segmentSamples int) []payloadEstimate {
+	return estimatePCMCandidates(profile, sampleCount, segmentSamples, 3, true)
+}
+
+func estimatePCMCandidates(profile signalProfile, sampleCount, segmentSamples, sampleBytes int, int24 bool) []payloadEstimate {
+	if sampleCount <= 0 {
+		return nil
+	}
+	rawBytes := saturatingMultiply(sampleCount, sampleBytes)
+	estimates := []payloadEstimate{{algo: wire.AlgoNone, bytes: rawBytes}}
+	if sampleCount < 2 {
+		return estimates
+	}
+	if segmentSamples < 2 {
+		segmentSamples = sampleCount
+	}
+
+	deltaBytes := estimateDeltaPayload(profile, sampleCount, segmentSamples, sampleBytes)
+	estimates = appendIfCompetitive(estimates, wire.AlgoDeltaBitPack, deltaBytes, rawBytes, 1100)
+
+	if sampleCount >= minPredictiveSamples {
+		predictiveBytes := estimatePredictivePayload(profile, sampleCount, sampleBytes)
+		estimates = appendIfCompetitive(estimates, wire.AlgoPredictiveRice, predictiveBytes, rawBytes, 1050)
+
+		if int24 {
+			frameBytes := 5 + packedBytes(sampleCount, int(profile.rangeBits))
+			estimates = appendIfCompetitive(estimates, wire.AlgoFrameBitPack, frameBytes, rawBytes, 1050)
+		}
+
+		outlierSpread := maxInt(int(profile.deltaBits)-int(profile.deltaP90Bits), int(profile.secondBits)-int(profile.secondP90Bits))
+		if sampleCount >= minAdaptiveSamples && outlierSpread >= 4 {
+			adaptiveBytes := estimateAdaptivePayload(deltaBytes, predictiveBytes, sampleCount, segmentSamples)
+			estimates = appendIfCompetitive(estimates, wire.AlgoAdaptivePCM, adaptiveBytes, rawBytes, 1050)
+		}
+
+		if sampleCount >= minContainerSamples && minInt(int(profile.deltaP90Bits), int(profile.secondP90Bits))+1 < sampleBytes*8-2 {
+			flacBytes := 128 + predictiveBytes*95/100
+			wavPackBytes := 192 + predictiveBytes*93/100
+			estimates = appendIfCompetitive(estimates, wire.AlgoFLAC, flacBytes, rawBytes, 1000)
+			estimates = appendIfCompetitive(estimates, wire.AlgoWavPack, wavPackBytes, rawBytes, 1000)
+		}
+	}
+	return estimates
+}
+
+func estimateDeltaPayload(profile signalProfile, sampleCount, segmentSamples, sampleBytes int) int {
+	typical := int(profile.deltaP90Bits) + 1
+	worst := int(profile.deltaBits) + 1
+	effectiveBits := typical + maxInt(0, worst-typical)/8
+	if effectiveBits > sampleBytes*8+1 {
+		effectiveBits = sampleBytes*8 + 1
+	}
+	segments := (sampleCount + segmentSamples - 1) / segmentSamples
+	overhead := 8 + segments*(sampleBytes+9)
+	payload := overhead + packedBytes(maxInt(0, sampleCount-segments), effectiveBits)
+	// Repeated deltas make the bit-packed stream cheap for the existing LZ4/Zstd
+	// wrapper. Cap the discount so an estimate cannot collapse to zero.
+	discountPermille := minInt(350, int(profile.zeroPermille)*35/100)
+	return maxInt(overhead, payload*(1000-discountPermille)/1000)
+}
+
+func estimatePredictivePayload(profile signalProfile, sampleCount, sampleBytes int) int {
+	deltaTypical := int(profile.deltaP90Bits)
+	secondTypical := int(profile.secondP90Bits)
+	typical := minInt(deltaTypical, secondTypical) + 1
+	worst := minInt(int(profile.deltaBits), int(profile.secondBits)) + 1
+	effectiveBits := typical + maxInt(0, worst-typical)/10
+	if effectiveBits > sampleBytes*8+1 {
+		effectiveBits = sampleBytes*8 + 1
+	}
+	partitions := (sampleCount + 2047) / 2048
+	overhead := 16 + partitions*12 + partitions*sampleBytes
+	payload := overhead + packedBytes(maxInt(0, sampleCount-partitions), effectiveBits+1)
+	discountPermille := minInt(250, int(profile.zeroPermille)/4)
+	return maxInt(overhead, payload*(1000-discountPermille)/1000)
+}
+
+func estimateAdaptivePayload(deltaBytes, predictiveBytes, sampleCount, frameSamples int) int {
+	if frameSamples < 256 {
+		frameSamples = 256
+	}
+	if frameSamples > 2048 {
+		frameSamples = 2048
+	}
+	frames := (sampleCount + frameSamples - 1) / frameSamples
+	return 12 + frames*12 + minInt(deltaBytes, predictiveBytes)*94/100
+}
+
+func appendIfCompetitive(estimates []payloadEstimate, algo wire.Algo, bytes, rawBytes, maxPermille int) []payloadEstimate {
+	if bytes > 0 && int64(bytes)*1000 <= int64(rawBytes)*int64(maxPermille) {
+		return append(estimates, payloadEstimate{algo: algo, bytes: bytes})
+	}
+	return estimates
+}
+
+func rankPayloadEstimates(estimates []payloadEstimate, policy BestPolicy, preferred wire.Algo) []payloadEstimate {
+	ranked := append([]payloadEstimate(nil), estimates...)
+	sort.SliceStable(ranked, func(i, j int) bool {
+		if policy == BestPolicyBalanced {
+			leftCost, rightCost := candidateCost(ranked[i].algo), candidateCost(ranked[j].algo)
+			if leftCost != rightCost {
+				return leftCost < rightCost
+			}
+		}
+		if ranked[i].bytes != ranked[j].bytes {
+			return ranked[i].bytes < ranked[j].bytes
+		}
+		return estimateMatchesPreferred(ranked[i].algo, preferred) && !estimateMatchesPreferred(ranked[j].algo, preferred)
+	})
+	if policy == BestPolicyBalanced && len(ranked) > 1 {
+		selected := ranked[0]
+		for _, estimate := range ranked[1:] {
+			if worthwhileUpgrade(selected.bytes, estimate.bytes) {
+				selected = estimate
+			}
+		}
+		for i := range ranked {
+			if ranked[i].algo == selected.algo {
+				ranked[0], ranked[i] = ranked[i], ranked[0]
+				break
+			}
+		}
+	}
+	return ranked
+}
+
+func estimateMatchesPreferred(estimated, preferred wire.Algo) bool {
+	if estimated == preferred {
+		return true
+	}
+	return estimated == wire.AlgoDeltaBitPack && (preferred == wire.AlgoLZ4 || preferred == wire.AlgoZstd)
+}
+
+func packedBytes(samples, bitsPerSample int) int {
+	if samples <= 0 || bitsPerSample <= 0 {
+		return 0
+	}
+	if uint64(samples) > math.MaxUint64/uint64(bitsPerSample) {
+		return math.MaxInt
+	}
+	bits := uint64(samples) * uint64(bitsPerSample)
+	bytes := bits / 8
+	if bits%8 != 0 {
+		bytes++
+	}
+	if bytes > uint64(math.MaxInt) {
+		return math.MaxInt
+	}
+	return int(bytes)
+}
+
+func saturatingMultiply(a, b int) int {
+	if a <= 0 || b <= 0 {
+		return 0
+	}
+	if a > math.MaxInt/b {
+		return math.MaxInt
+	}
+	return a * b
+}
+
+func minInt(a, b int) int {
+	if a < b {
+		return a
+	}
+	return b
+}
