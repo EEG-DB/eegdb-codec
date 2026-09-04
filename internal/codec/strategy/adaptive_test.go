@@ -80,6 +80,15 @@ func TestAdaptiveChunkChoiceCacheIsBounded(t *testing.T) {
 	require.Len(t, selector.chunks, maxChunkChoices)
 }
 
+func TestAdaptiveBundleChoiceCacheIsBounded(t *testing.T) {
+	selector := NewAdaptiveSelector(1)
+	for i := 1; i <= maxBundleChoices+32; i++ {
+		key := bundleChoiceKey{dataType: wire.DataTypeADC_RAW_INT16, count: 2, samples: i, channelHash: uint64(i)}
+		selector.observeBundle(key, signalProfile{}, wire.AlgoNone, false, 0, 100)
+	}
+	require.Len(t, selector.bundles, maxBundleChoices)
+}
+
 func TestCachedPCMUsesRawSafetyBaseline(t *testing.T) {
 	values := []int16{3, 1, 4, 1}
 	payload, algo := enforceInt16Baselines(values, 256, 1, make([]byte, 100), wire.AlgoFLAC)

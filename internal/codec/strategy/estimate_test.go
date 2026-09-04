@@ -111,8 +111,13 @@ func TestPayloadEstimateCalibrationUsesBoundedEMA(t *testing.T) {
 }
 
 func TestBundleEstimateRejectsCandidatesAboveSeparateBudget(t *testing.T) {
-	profile := signalProfile{deltaP90Bits: 12, secondP90Bits: 11, crossPermille: 1000}
-	estimates := estimateBundleCandidates(profile, 8, 4096, 2, 1000, true)
+	profile := signalProfile{
+		deltaP90Bits: 12, secondP90Bits: 11, crossPermille: 1000,
+		bundleIndependentRiceBitsPermille: 12000,
+		bundleReferenceRiceBitsPermille:   12000,
+		bundleGraphRiceBitsPermille:       12000,
+	}
+	estimates := estimateBundleCandidates(profile, 8, 4096, 1000, 512, true)
 
 	require.Equal(t, []payloadEstimate{{algo: wire.AlgoNone, bytes: 1000}}, estimates)
 }
@@ -121,8 +126,10 @@ func TestBundleEstimateUsesCrossChannelResidual(t *testing.T) {
 	closeProfile := signalProfile{deltaP90Bits: 8, secondP90Bits: 7, crossPermille: 50}
 	farProfile := closeProfile
 	farProfile.crossPermille = 1000
-	closeEstimates := estimateBundleCandidates(closeProfile, 4, 4096, 2, 1_000_000, true)
-	farEstimates := estimateBundleCandidates(farProfile, 4, 4096, 2, 1_000_000, true)
+	closeProfile.bundleGraphRiceBitsPermille = 2000
+	farProfile.bundleGraphRiceBitsPermille = 12000
+	closeEstimates := estimateBundleCandidates(closeProfile, 4, 4096, 1_000_000, 512, true)
+	farEstimates := estimateBundleCandidates(farProfile, 4, 4096, 1_000_000, 512, true)
 
 	require.Less(t, estimateBytesFor(closeEstimates, wire.AlgoGraphRice), estimateBytesFor(farEstimates, wire.AlgoGraphRice))
 }

@@ -1,6 +1,7 @@
 package strategy
 
 import (
+	"math"
 	"testing"
 
 	"github.com/stretchr/testify/require"
@@ -82,4 +83,31 @@ func TestBlendProfileIncludesEstimatorFeatures(t *testing.T) {
 	blended := blendProfile(a, b)
 	require.Equal(t, uint8(5), blended.deltaP90Bits)
 	require.Equal(t, uint8(9), blended.secondP90Bits)
+}
+
+func TestBundleProfileAggregatesEveryChannel(t *testing.T) {
+	smooth := make([]int16, 4096)
+	noisy := make([]int16, 4096)
+	for i := range smooth {
+		smooth[i] = int16(i / 8)
+		noisy[i] = int16((i*7919)%65535 - 32768)
+	}
+
+	firstOnly := profileValues(smooth, len(smooth))
+	bundle := profileBundle([][]int16{smooth, noisy})
+	require.Greater(t, bundle.bundleIndependentRiceBitsPermille, firstOnly.riceBitsPermille)
+	require.NotZero(t, bundle.bundleReferenceRiceBitsPermille)
+	require.NotZero(t, bundle.bundleGraphRiceBitsPermille)
+}
+
+func TestBundleProfilePricesReferenceResiduals(t *testing.T) {
+	base := make([]int16, 4096)
+	close := make([]int16, 4096)
+	for i := range base {
+		base[i] = int16(5000 * math.Sin(float64(i)*0.03))
+		close[i] = base[i] + int16(i%5-2)
+	}
+
+	bundle := profileBundle([][]int16{base, close})
+	require.Less(t, bundle.bundleReferenceRiceBitsPermille, bundle.bundleIndependentRiceBitsPermille)
 }

@@ -5,6 +5,7 @@ import (
 	"sort"
 
 	"github.com/eegdb/eegdb-codec/internal/codec/block"
+	"github.com/eegdb/eegdb-codec/internal/codec/format/flac"
 	"github.com/eegdb/eegdb-codec/pkg/wire"
 )
 
@@ -54,20 +55,54 @@ func estimateInt32Candidates(profile signalProfile, sampleCount, segmentSamples 
 	return estimatePCMCandidates(profile, sampleCount, segmentSamples, 3, true)
 }
 
-func estimateBundleCandidates(profile signalProfile, channelCount, sampleCount, sampleBytes, maxEncodedBytes int, allowFLAC bool) []payloadEstimate {
+func estimateBundleCandidates(profile signalProfile, channelCount, sampleCount, maxEncodedBytes int, sampleRate float64, allowFLAC bool) []payloadEstimate {
 	if channelCount < 2 || sampleCount <= 0 || maxEncodedBytes <= 0 {
 		return nil
 	}
 	estimates := []payloadEstimate{{algo: wire.AlgoNone, bytes: maxEncodedBytes}}
-	perChannel := estimatePredictivePayload(profile, sampleCount, sampleBytes)
+	descriptors := saturatingMultiply(channelCount, flac.BundleChannelDescSize)
+	perChannel := estimateRiceStreamPayload(profile.bundleIndependentRiceBitsPermille, sampleCount, 4)
 	independent := saturatingMultiply(perChannel, channelCount)
 	if allowFLAC && channelCount <= 8 {
-		estimates = appendIfCompetitive(estimates, wire.AlgoMultiChannelFLAC, 128+independent*105/100, maxEncodedBytes, 1000)
+		estimates = appendIfCompetitive(estimates, wire.AlgoMultiChannelFLAC, descriptors+128+independent*105/100, maxEncodedBytes, 1000)
 	}
-	estimates = appendIfCompetitive(estimates, wire.AlgoMultiChannelRice, 64+independent*70/100, maxEncodedBytes, 1000)
-	graphFactorPermille := minInt(1100, 520+int(profile.crossPermille)/2)
-	estimates = appendIfCompetitive(estimates, wire.AlgoGraphRice, 96+independent*graphFactorPermille/1000, maxEncodedBytes, 1000)
+	referenceStreams := estimateRiceStreamsPayload(profile.bundleReferenceRiceBitsPermille, channelCount, sampleCount, 4)
+	estimates = appendIfCompetitive(estimates, wire.AlgoMultiChannelRice, descriptors+24+channelCount*12+referenceStreams, maxEncodedBytes, 1000)
+	graphBytes := descriptors + estimateGraphRicePayload(profile.bundleGraphRiceBitsPermille, channelCount, sampleCount, sampleRate)
+	estimates = appendIfCompetitive(estimates, wire.AlgoGraphRice, graphBytes, maxEncodedBytes, 1000)
 	return estimates
+}
+
+func estimateRiceStreamPayload(bitsPermille uint32, sampleCount, sampleBytes int) int {
+	partitions := (sampleCount + 2047) / 2048
+	overhead := 16 + partitions*(12+sampleBytes)
+	bits := saturatingMultiply(maxInt(0, sampleCount-partitions), int(bitsPermille))
+	if bits == math.MaxInt {
+		return math.MaxInt
+	}
+	return overhead + (bits+7999)/8000
+}
+
+func estimateRiceStreamsPayload(bitsPermille uint32, streams, sampleCount, sampleBytes int) int {
+	return saturatingMultiply(estimateRiceStreamPayload(bitsPermille, sampleCount, sampleBytes), streams)
+}
+
+func estimateGraphRicePayload(bitsPermille uint32, channelCount, sampleCount int, sampleRate float64) int {
+	frameSamples := int(math.Round(sampleRate))
+	if frameSamples < 256 {
+		frameSamples = 256
+	}
+	if frameSamples > 2048 {
+		frameSamples = 2048
+	}
+	frames := (sampleCount + frameSamples - 1) / frameSamples
+	fixed := 20 + frames*8 + frames*(24+channelCount*48)
+	residuals := saturatingMultiply(maxInt(0, sampleCount-frames), channelCount)
+	bits := saturatingMultiply(residuals, int(bitsPermille))
+	if bits == math.MaxInt {
+		return math.MaxInt
+	}
+	return fixed + (bits+7999)/8000
 }
 
 func estimatePCMCandidates(profile signalProfile, sampleCount, segmentSamples, sampleBytes int, int24 bool) []payloadEstimate {

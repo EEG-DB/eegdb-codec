@@ -12,6 +12,7 @@ import (
 
 const negativeBundleExploreInterval = 16
 const maxChunkChoices = 4096
+const maxBundleChoices = 1024
 
 type adaptiveChoice struct {
 	algo               wire.Algo
@@ -207,8 +208,13 @@ func (s *AdaptiveSelector) preferredBundle(key bundleChoiceKey, profile signalPr
 }
 
 func (s *AdaptiveSelector) observeBundle(key bundleChoiceKey, profile signalProfile, algo wire.Algo, reused bool, encodedBytes, referenceBytes int) {
-	choice := s.bundles[key]
+	choice, exists := s.bundles[key]
+	if !exists && len(s.bundles) >= maxBundleChoices {
+		s.evictOldestBundleChoice()
+	}
+	s.clock++
 	choice.uses++
+	choice.lastUse = s.clock
 	if !reused || choice.algo != algo {
 		choice.algo, choice.profile = algo, profile
 	} else {
@@ -224,6 +230,20 @@ func (s *AdaptiveSelector) observeBundle(key bundleChoiceKey, profile signalProf
 		choice.nextAudit = choice.uses + interval
 	}
 	s.bundles[key] = choice
+}
+
+func (s *AdaptiveSelector) evictOldestBundleChoice() {
+	var oldestKey bundleChoiceKey
+	var oldestUse uint64
+	first := true
+	for key, choice := range s.bundles {
+		if first || choice.lastUse < oldestUse {
+			oldestKey, oldestUse, first = key, choice.lastUse, false
+		}
+	}
+	if !first {
+		delete(s.bundles, oldestKey)
+	}
 }
 
 // TryCachedBundleInt16 replans from the current bundle profile when a cache

@@ -31,7 +31,7 @@ func encodeBestBundleInt16WithProfile(channels [][]int16, ids []uint16, sampleRa
 	if len(channels) == 0 {
 		return BundleEncoding{}, nil
 	}
-	estimates := estimateBundleCandidates(profile, len(ids), len(channels[0]), 2, maxEncodedBytes, policy == block.BlockCodecBest || policy == block.BlockCodecFLAC)
+	estimates := estimateBundleCandidates(profile, len(ids), len(channels[0]), maxEncodedBytes, sampleRate, policy == block.BlockCodecBest || policy == block.BlockCodecFLAC)
 	return chooseBundle(policy, preferred, len(ids), maxEncodedBytes, bestPolicy, estimates,
 		func(algo wire.Algo) ([]byte, error) { return encodeBundleInt16(channels, ids, sampleRate, algo) })
 }
@@ -50,7 +50,7 @@ func encodeBestBundleInt24WithProfile(channels [][]int32, ids []uint16, sampleRa
 	if len(channels) == 0 {
 		return BundleEncoding{}, nil
 	}
-	estimates := estimateBundleCandidates(profile, len(ids), len(channels[0]), 3, maxEncodedBytes, policy == block.BlockCodecBest || policy == block.BlockCodecFLAC)
+	estimates := estimateBundleCandidates(profile, len(ids), len(channels[0]), maxEncodedBytes, sampleRate, policy == block.BlockCodecBest || policy == block.BlockCodecFLAC)
 	return chooseBundle(policy, preferred, len(ids), maxEncodedBytes, bestPolicy, estimates,
 		func(algo wire.Algo) ([]byte, error) { return encodeBundleInt24(channels, ids, sampleRate, algo) })
 }

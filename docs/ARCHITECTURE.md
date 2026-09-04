@@ -75,7 +75,7 @@ Best selector 对每个当前 chunk 只计算一次有界信号画像：数据�
 5. 编码估算首选；在估值接近或首选实测偏差较大时验证一个挑战者，失败或实际载荷不如 raw 时回退，返回 `(payload, algo)`
 6. 上层把 `algo` 与 chunk 元数据一起写入 EEGDB
 
-多通道 Best 使用相同流程，并把跨通道预测残差加入画像；估算 bundle 不能优于已经编码的独立通道预算时，不执行多通道编码器。
+多通道 Best 使用相同流程。画像聚合组内全部通道，并按实际编码器的候选父通道集合抽样计算 reference/graph residual 的 Rice 码长；估值包含 bundle 线格式头部、分帧头部和 SSTable channel descriptor。估算 bundle 不能优于已经编码的独立通道预算时，不执行多通道编码器。chunk 与 bundle 历史表都采用有界 LRU 淘汰。
 
 浮点在 Best 模式下优先检查 `offset + integer × step` 是否能逐位还原。通道提供有效缩放参数时优先使用该映射，否则尝试整数值映射；成立且载荷有收益时写为 UVQ2+整数 PCM，不成立时回退 Gorilla XOR → 可选 LZ4/Zstd。有损 UV 模式根据配置精度的二分之一作为最大绝对误差，自动确定居中偏移、量化步长和 INT16/INT24 位宽，并在编码前验证误差上界。事件仍是 dict/RLE → 可选块压缩。
 
