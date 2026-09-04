@@ -84,7 +84,7 @@ func observeInt24Oracle(t *testing.T, testCase oracleCase, metrics *oracleMetric
 		values[index] = int32(value) * 64
 	}
 	segmentSize := segment.SamplesForRate(oracleSampleRate, segment.DefaultDurationSec)
-	estimates := estimateInt32Candidates(profileValues(values), len(values), segmentSize)
+	estimates := estimateInt32Candidates(profileValues(values, segmentSize), len(values), segmentSize)
 	ranked := rankPayloadEstimates(estimates, BestPolicySmallest, wire.AlgoNone)
 	require.NotEmpty(t, ranked)
 
@@ -96,7 +96,7 @@ func observeInt16Oracle(t *testing.T, testCase oracleCase, metrics *oracleMetric
 	t.Helper()
 	values := testCase.values
 	segmentSize := segment.SamplesForRate(oracleSampleRate, segment.DefaultDurationSec)
-	estimates := estimateInt16Candidates(profileValues(values), len(values), segmentSize)
+	estimates := estimateInt16Candidates(profileValues(values, segmentSize), len(values), segmentSize)
 	ranked := rankPayloadEstimates(estimates, BestPolicySmallest, wire.AlgoNone)
 	require.NotEmpty(t, ranked)
 

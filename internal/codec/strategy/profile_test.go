@@ -13,7 +13,7 @@ func TestSignalProfileCapturesTypicalAndWorstCaseWidths(t *testing.T) {
 	}
 	values[len(values)-1] += 1000
 
-	profile := profileValues(values)
+	profile := profileValues(values, 512)
 	require.Greater(t, profile.deltaBits, profile.deltaP90Bits)
 	require.Greater(t, profile.secondBits, profile.secondP90Bits)
 	require.Greater(t, profile.zeroPermille, uint16(500))
@@ -25,9 +25,43 @@ func TestSignalProfileSamplingCostIsBounded(t *testing.T) {
 		values[i] = int32(i)
 	}
 
-	profile := profileValues(values)
-	require.LessOrEqual(t, profile.deltaP90Bits, uint8(10))
+	profile := profileValues(values, 512)
+	require.Equal(t, uint8(1), profile.deltaP90Bits)
 	require.LessOrEqual(t, profile.secondP90Bits, uint8(1))
+}
+
+func TestSignalProfileSamplesAdjacentTransitionsWithoutAliasing(t *testing.T) {
+	values := make([]int16, 4096)
+	for i := range values {
+		values[i] = int16((i*7919)%65535 - 32768)
+	}
+
+	profile := profileValues(values, 512)
+	require.GreaterOrEqual(t, profile.deltaP90Bits, uint8(13))
+	require.GreaterOrEqual(t, profile.segmentDeltaMeanBits, uint8(14))
+}
+
+func TestSignalProfileDoesNotCreateSecondDifferencesAcrossWindows(t *testing.T) {
+	values := make([]int32, 100_000)
+	for i := range values {
+		values[i] = int32(i * 7)
+	}
+
+	profile := profileValues(values, 1000)
+	require.Equal(t, uint8(0), profile.secondBits)
+	require.Equal(t, uint8(0), profile.secondP90Bits)
+}
+
+func TestSignalProfileExcludesDeltaAcrossSegmentBoundaries(t *testing.T) {
+	values := make([]int16, 1024)
+	for i := range values {
+		values[i] = int16(i % 512)
+	}
+
+	profile := profileValues(values, 512)
+	require.Equal(t, uint8(1), profile.segmentDeltaMeanBits)
+	require.Equal(t, uint8(1), profile.segmentDeltaP90Bits)
+	require.Greater(t, profile.deltaBits, profile.segmentDeltaP90Bits)
 }
 
 func TestSignalProfileDetectsDistributionDrift(t *testing.T) {
@@ -38,7 +72,7 @@ func TestSignalProfileDetectsDistributionDrift(t *testing.T) {
 		noisy[i] = int16((i*7919)%65535 - 32768)
 	}
 
-	require.True(t, profileDrifted(profileValues(stable), profileValues(noisy)))
+	require.True(t, profileDrifted(profileValues(stable, 512), profileValues(noisy, 512)))
 }
 
 func TestBlendProfileIncludesEstimatorFeatures(t *testing.T) {

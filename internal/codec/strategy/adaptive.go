@@ -5,6 +5,7 @@ import (
 
 	"github.com/eegdb/eegdb-codec/internal/codec/block"
 	"github.com/eegdb/eegdb-codec/internal/codec/format/flac"
+	"github.com/eegdb/eegdb-codec/internal/codec/segment"
 	"github.com/eegdb/eegdb-codec/internal/codec/signal/raw"
 	"github.com/eegdb/eegdb-codec/pkg/wire"
 )
@@ -97,7 +98,7 @@ func (s *AdaptiveSelector) observeChunk(key chunkChoiceKey, profile signalProfil
 // EncodeInt16 selects, encodes, and records a winner as one operation.
 func (s *AdaptiveSelector) EncodeInt16(streamKey uint64, samples []int16, sampleRate float64) (AdaptiveEncoding, error) {
 	key := chunkKey(streamKey, wire.DataTypeADC_RAW_INT16, len(samples), sampleRate)
-	profile := profileValues(samples)
+	profile := profileValues(samples, segment.SamplesForRate(sampleRate, s.segmentDurationSec))
 	preferred, reuse := s.preferredChunk(key, profile)
 	payload, algo, reused, winnerBytes, runnerUpBytes, err := encodeAdaptivePCM16(samples, sampleRate, s.segmentDurationSec, profile, preferred, reuse, s.policy)
 	if err != nil {
@@ -110,7 +111,7 @@ func (s *AdaptiveSelector) EncodeInt16(streamKey uint64, samples []int16, sample
 // EncodeInt32 is the INT24-host equivalent of EncodeInt16.
 func (s *AdaptiveSelector) EncodeInt32(streamKey uint64, samples []int32, sampleRate float64) (AdaptiveEncoding, error) {
 	key := chunkKey(streamKey, wire.DataTypeADC_RAW_INT24, len(samples), sampleRate)
-	profile := profileValues(samples)
+	profile := profileValues(samples, segment.SamplesForRate(sampleRate, s.segmentDurationSec))
 	preferred, reuse := s.preferredChunk(key, profile)
 	payload, algo, reused, winnerBytes, runnerUpBytes, err := encodeAdaptivePCM32(samples, sampleRate, s.segmentDurationSec, profile, preferred, reuse, s.policy)
 	if err != nil {

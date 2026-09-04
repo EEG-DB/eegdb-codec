@@ -16,7 +16,7 @@ func TestCandidateEstimatesAlwaysIncludeExactRawPayload(t *testing.T) {
 }
 
 func TestCandidatePreFilterDropsExpensiveCodecsForTinySegments(t *testing.T) {
-	estimates := estimateInt16Candidates(profileValues([]int16{1, 2, 3, 4}), 4, 256)
+	estimates := estimateInt16Candidates(profileValues([]int16{1, 2, 3, 4}, 256), 4, 256)
 
 	require.Len(t, estimates, 1)
 	require.Equal(t, wire.AlgoNone, estimates[0].algo)
@@ -27,7 +27,7 @@ func TestSmoothSignalEstimatePrefersPredictiveCompression(t *testing.T) {
 	for i := range values {
 		values[i] = int16(i / 8)
 	}
-	estimates := estimateInt16Candidates(profileValues(values), len(values), 512)
+	estimates := estimateInt16Candidates(profileValues(values, 512), len(values), 512)
 	ranked := rankPayloadEstimates(estimates, BestPolicySmallest, wire.AlgoNone)
 
 	require.NotEqual(t, wire.AlgoNone, ranked[0].algo)
@@ -39,7 +39,7 @@ func TestInt24FrameEstimateUsesExactRangeBitWidth(t *testing.T) {
 	for i := range values {
 		values[i] = 100_000 + int32(i%16)
 	}
-	estimates := estimateInt32Candidates(profileValues(values), len(values), 1000)
+	estimates := estimateInt32Candidates(profileValues(values, 1000), len(values), 1000)
 
 	var frame payloadEstimate
 	for _, estimate := range estimates {

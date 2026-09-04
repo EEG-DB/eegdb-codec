@@ -36,7 +36,7 @@ func TestAdaptiveSelectorReplansWhenCachedAlgorithmIsNotEligible(t *testing.T) {
 	key := chunkKey(9, wire.DataTypeADC_RAW_INT16, len(values), 256)
 	selector.chunks[key] = adaptiveChoice{
 		algo:    wire.AlgoLZ4,
-		profile: profileValues(values),
+		profile: profileValues(values, len(values)),
 		uses:    1,
 	}
 
