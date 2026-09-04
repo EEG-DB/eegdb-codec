@@ -93,3 +93,47 @@ func TestFloat32AutoLossyHonorsConfiguredError(t *testing.T) {
 		require.LessOrEqual(t, math.Abs(float64(samples[index])-float64(decoded[index])), 0.05e-6)
 	}
 }
+
+func TestFloat32AutoChoosesSmallestExactCandidate(t *testing.T) {
+	samples := make([]float32, 4096)
+	for index := range samples {
+		samples[index] = float32(index / 8)
+	}
+	options := FloatEncodingOptions{
+		BlockCodec: BlockCodecBest, SampleRate: 512, SegmentDurationSec: 1,
+		Scale: 0.5,
+	}
+	autoPayload, autoAlgo, err := EncodeFloat32SamplesAuto(samples, options)
+	require.NoError(t, err)
+
+	gorillaPayload, _, err := encodeFloat32Gorilla(samples, BlockCodecBest)
+	require.NoError(t, err)
+	metadataUV, _, err := EncodeFloat32IntegerizedExact(samples, 0.5, 0, BlockCodecBest, 512, 1)
+	require.NoError(t, err)
+	integerUV, _, err := EncodeFloat32IntegerizedExact(samples, 1, 0, BlockCodecBest, 512, 1)
+	require.NoError(t, err)
+	wantBytes := min(len(gorillaPayload), min(len(metadataUV), len(integerUV)))
+	require.Len(t, autoPayload, wantBytes)
+
+	decoded, err := DecodeFloat32Samples(autoPayload, autoAlgo, len(samples))
+	require.NoError(t, err)
+	require.Equal(t, samples, decoded)
+}
+
+func TestFloat32AutoComparesLossyIntegerizationWithGorilla(t *testing.T) {
+	samples := make([]float32, 2048)
+	for index := range samples {
+		samples[index] = float32(1000 + 0.01*math.Sin(float64(index)*0.07))
+	}
+	options := FloatEncodingOptions{
+		BlockCodec: BlockCodecBest, SampleRate: 256, SegmentDurationSec: 1,
+		MaxAbsError: 0.001,
+	}
+	autoPayload, _, err := EncodeFloat32SamplesAuto(samples, options)
+	require.NoError(t, err)
+	lossyPayload, _, err := EncodeFloat32IntegerizedLossy(samples, options.MaxAbsError, BlockCodecBest, 256, 1)
+	require.NoError(t, err)
+	gorillaPayload, _, err := encodeFloat32Gorilla(samples, BlockCodecBest)
+	require.NoError(t, err)
+	require.Len(t, autoPayload, min(len(lossyPayload), len(gorillaPayload)))
+}

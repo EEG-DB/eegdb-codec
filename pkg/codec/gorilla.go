@@ -35,7 +35,8 @@ func EncodeFloat32SamplesWithCodec(samples []float32, blockCodec BlockCodec) (pa
 	return EncodeFloat32SamplesAuto(samples, FloatEncodingOptions{BlockCodec: blockCodec, SegmentDurationSec: wire.DefaultSegmentDurationSec})
 }
 
-// EncodeFloat32SamplesAuto prioritizes valid affine integerization under Best.
+// EncodeFloat32SamplesAuto compares every valid affine integerization with the
+// Gorilla/raw path and returns the smallest payload satisfying the options.
 func EncodeFloat32SamplesAuto(samples []float32, options FloatEncodingOptions) (payload []byte, algo wire.Algo, err error) {
 	if len(samples) == 0 {
 		return nil, 0, fmt.Errorf("empty float32 samples")
@@ -43,20 +44,25 @@ func EncodeFloat32SamplesAuto(samples []float32, options FloatEncodingOptions) (
 	if options.SegmentDurationSec <= 0 {
 		options.SegmentDurationSec = wire.DefaultSegmentDurationSec
 	}
+	candidates := make([]floatEncodingCandidate, 0, 3)
 	if options.MaxAbsError > 0 {
 		integerized, integerAlgo, integerErr := lossy.EncodeFloat32IntegerizedLossy(samples, options.MaxAbsError, internalBlockCodec(options.BlockCodec), options.SampleRate, options.SegmentDurationSec)
-		if integerErr == nil && len(integerized) < len(samples)*4 {
-			return integerized, wire.Algo(integerAlgo), nil
+		if integerErr == nil {
+			candidates = append(candidates, floatEncodingCandidate{payload: integerized, algo: wire.Algo(integerAlgo)})
 		}
 	} else if options.BlockCodec == BlockCodecBest {
 		for _, mapping := range exactFloatMappings(options.Scale, options.Offset) {
 			integerized, integerAlgo, integerErr := lossy.EncodeFloat32IntegerizedExact(samples, mapping.step, mapping.offset, internalBlockCodec(options.BlockCodec), options.SampleRate, options.SegmentDurationSec)
-			if integerErr == nil && len(integerized) < len(samples)*4 {
-				return integerized, wire.Algo(integerAlgo), nil
+			if integerErr == nil {
+				candidates = append(candidates, floatEncodingCandidate{payload: integerized, algo: wire.Algo(integerAlgo)})
 			}
 		}
 	}
-	return encodeFloat32Gorilla(samples, options.BlockCodec)
+	gorillaPayload, gorillaAlgo, gorillaErr := encodeFloat32Gorilla(samples, options.BlockCodec)
+	if gorillaErr == nil {
+		candidates = append(candidates, floatEncodingCandidate{payload: gorillaPayload, algo: gorillaAlgo})
+	}
+	return smallestFloatEncoding(candidates, gorillaErr)
 }
 
 func encodeFloat32Gorilla(samples []float32, blockCodec BlockCodec) (payload []byte, algo wire.Algo, err error) {
@@ -107,20 +113,46 @@ func EncodeFloat64SamplesAuto(samples []float64, options FloatEncodingOptions) (
 	if options.SegmentDurationSec <= 0 {
 		options.SegmentDurationSec = wire.DefaultSegmentDurationSec
 	}
+	candidates := make([]floatEncodingCandidate, 0, 3)
 	if options.MaxAbsError > 0 {
 		integerized, integerAlgo, integerErr := lossy.EncodeFloat64IntegerizedLossy(samples, options.MaxAbsError, internalBlockCodec(options.BlockCodec), options.SampleRate, options.SegmentDurationSec)
-		if integerErr == nil && len(integerized) < len(samples)*8 {
-			return integerized, wire.Algo(integerAlgo), nil
+		if integerErr == nil {
+			candidates = append(candidates, floatEncodingCandidate{payload: integerized, algo: wire.Algo(integerAlgo)})
 		}
 	} else if options.BlockCodec == BlockCodecBest {
 		for _, mapping := range exactFloatMappings(options.Scale, options.Offset) {
 			integerized, integerAlgo, integerErr := lossy.EncodeFloat64IntegerizedExact(samples, mapping.step, mapping.offset, internalBlockCodec(options.BlockCodec), options.SampleRate, options.SegmentDurationSec)
-			if integerErr == nil && len(integerized) < len(samples)*8 {
-				return integerized, wire.Algo(integerAlgo), nil
+			if integerErr == nil {
+				candidates = append(candidates, floatEncodingCandidate{payload: integerized, algo: wire.Algo(integerAlgo)})
 			}
 		}
 	}
-	return encodeFloat64Gorilla(samples, options.BlockCodec)
+	gorillaPayload, gorillaAlgo, gorillaErr := encodeFloat64Gorilla(samples, options.BlockCodec)
+	if gorillaErr == nil {
+		candidates = append(candidates, floatEncodingCandidate{payload: gorillaPayload, algo: gorillaAlgo})
+	}
+	return smallestFloatEncoding(candidates, gorillaErr)
+}
+
+type floatEncodingCandidate struct {
+	payload []byte
+	algo    wire.Algo
+}
+
+func smallestFloatEncoding(candidates []floatEncodingCandidate, fallbackErr error) ([]byte, wire.Algo, error) {
+	if len(candidates) == 0 {
+		if fallbackErr != nil {
+			return nil, 0, fallbackErr
+		}
+		return nil, 0, fmt.Errorf("no float compression candidate available")
+	}
+	best := candidates[0]
+	for _, candidate := range candidates[1:] {
+		if len(candidate.payload) < len(best.payload) {
+			best = candidate
+		}
+	}
+	return best.payload, best.algo, nil
 }
 
 func encodeFloat64Gorilla(samples []float64, blockCodec BlockCodec) (payload []byte, algo wire.Algo, err error) {
