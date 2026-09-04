@@ -37,11 +37,7 @@ func encodeInt16Best(samples []int16, sampleRate, segmentDurationSec float64) ([
 }
 
 func encodeInt16BestDetailed(samples []int16, sampleRate, segmentDurationSec float64) (bestPCMResult, error) {
-	return encodeInt16BestDetailedWithOptions(samples, sampleRate, segmentDurationSec, BestPolicySmallest, 0)
-}
-
-func encodeInt16BestDetailedWithOptions(samples []int16, sampleRate, segmentDurationSec float64, policy BestPolicy, maxConcurrency int) (bestPCMResult, error) {
-	return encodeInt16BestEstimated(samples, sampleRate, segmentDurationSec, profileValues(samples, segment.SamplesForRate(sampleRate, segmentDurationSec)), policy, wire.AlgoNone, estimateScales{})
+	return encodeInt16BestEstimated(samples, sampleRate, segmentDurationSec, profileValues(samples, segment.SamplesForRate(sampleRate, segmentDurationSec)), BestPolicySmallest, wire.AlgoNone, estimateScales{})
 }
 
 func encodeInt32Best(samples []int32, sampleRate, segmentDurationSec float64) ([]byte, wire.Algo, error) {
@@ -50,11 +46,7 @@ func encodeInt32Best(samples []int32, sampleRate, segmentDurationSec float64) ([
 }
 
 func encodeInt32BestDetailed(samples []int32, sampleRate, segmentDurationSec float64) (bestPCMResult, error) {
-	return encodeInt32BestDetailedWithOptions(samples, sampleRate, segmentDurationSec, BestPolicySmallest, 0)
-}
-
-func encodeInt32BestDetailedWithOptions(samples []int32, sampleRate, segmentDurationSec float64, policy BestPolicy, maxConcurrency int) (bestPCMResult, error) {
-	return encodeInt32BestEstimated(samples, sampleRate, segmentDurationSec, profileValues(samples, segment.SamplesForRate(sampleRate, segmentDurationSec)), policy, wire.AlgoNone, estimateScales{})
+	return encodeInt32BestEstimated(samples, sampleRate, segmentDurationSec, profileValues(samples, segment.SamplesForRate(sampleRate, segmentDurationSec)), BestPolicySmallest, wire.AlgoNone, estimateScales{})
 }
 
 type estimatedPCMPlan struct {

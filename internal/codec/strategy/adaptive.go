@@ -59,10 +59,10 @@ type AdaptiveEncoding struct {
 }
 
 func NewAdaptiveSelector(segmentDurationSec float64) *AdaptiveSelector {
-	return NewAdaptiveSelectorWithOptions(segmentDurationSec, BestPolicySmallest, 0)
+	return NewAdaptiveSelectorWithOptions(segmentDurationSec, BestPolicySmallest)
 }
 
-func NewAdaptiveSelectorWithOptions(segmentDurationSec float64, policy BestPolicy, maxConcurrency int) *AdaptiveSelector {
+func NewAdaptiveSelectorWithOptions(segmentDurationSec float64, policy BestPolicy) *AdaptiveSelector {
 	return &AdaptiveSelector{chunks: make(map[chunkChoiceKey]adaptiveChoice), bundles: make(map[bundleChoiceKey]adaptiveChoice), segmentDurationSec: segmentDurationSec, policy: policy}
 }
 

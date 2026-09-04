@@ -18,7 +18,7 @@ func TestParseBestPolicy(t *testing.T) {
 
 func TestBalancedSelectorRoundTrip(t *testing.T) {
 	values := benchmarkEEGInt16()
-	selector := NewBestSelectorWithOptions(wire.DefaultSegmentDurationSec, BestSelectorOptions{Policy: BestPolicyBalanced, MaxCandidateConcurrency: 2})
+	selector := NewBestSelectorWithOptions(wire.DefaultSegmentDurationSec, BestSelectorOptions{Policy: BestPolicyBalanced})
 	encoded, err := selector.EncodeInt16(1, values, 512)
 	require.NoError(t, err)
 	decoded, err := DecodeInt16Samples(encoded.Payload, encoded.Algo, len(values))

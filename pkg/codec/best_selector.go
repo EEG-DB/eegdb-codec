@@ -38,9 +38,6 @@ func (p BestPolicy) String() string {
 
 type BestSelectorOptions struct {
 	Policy BestPolicy
-	// MaxCandidateConcurrency is retained for source compatibility. Best now
-	// encodes one estimated winner, so candidate concurrency is not used.
-	MaxCandidateConcurrency int
 }
 
 func NewBestSelector(segmentDurationSec float64) *BestSelector {
@@ -52,7 +49,7 @@ func NewBestSelectorWithOptions(segmentDurationSec float64, options BestSelector
 	if options.Policy == BestPolicyBalanced {
 		policy = strategy.BestPolicyBalanced
 	}
-	return &BestSelector{inner: strategy.NewAdaptiveSelectorWithOptions(segmentDurationSec, policy, options.MaxCandidateConcurrency)}
+	return &BestSelector{inner: strategy.NewAdaptiveSelectorWithOptions(segmentDurationSec, policy)}
 }
 
 type AdaptiveEncoding struct {
