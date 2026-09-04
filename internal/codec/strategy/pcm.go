@@ -258,7 +258,7 @@ func chooseEncodedPCMPlan(plans []encodedPCMPlan, policy BestPolicy) int {
 	if secondCost < firstCost {
 		cheap, expensive = 1, 0
 	}
-	if worthwhileUpgrade(len(plans[cheap].candidate.payload), len(plans[expensive].candidate.payload)) {
+	if worthwhileUpgrade(len(plans[cheap].candidate.payload), len(plans[expensive].candidate.payload), candidateCost(plans[cheap].candidate.algo), candidateCost(plans[expensive].candidate.algo)) {
 		return expensive
 	}
 	return cheap
@@ -352,7 +352,7 @@ func pickBestCandidates(candidates []pcmCandidate, policy BestPolicy) (pcmCandid
 	best := ordered[0]
 	if policy == BestPolicyBalanced {
 		for _, candidate := range ordered[1:] {
-			if worthwhileUpgrade(len(best.payload), len(candidate.payload)) {
+			if worthwhileUpgrade(len(best.payload), len(candidate.payload), candidateCost(best.algo), candidateCost(candidate.algo)) {
 				best = candidate
 			}
 		}

@@ -106,7 +106,7 @@ func chooseBundle(policy block.BlockCodec, preferred wire.Algo, channelCount, ma
 		return BundleEncoding{}, nil
 	}
 	encodedBytes := len(payload) + channelCount*flac.BundleChannelDescSize
-	if encodedBytes >= maxEncodedBytes || (bestPolicy == BestPolicyBalanced && !worthwhileUpgrade(maxEncodedBytes, encodedBytes)) {
+	if encodedBytes >= maxEncodedBytes || (bestPolicy == BestPolicyBalanced && !worthwhileUpgrade(maxEncodedBytes, encodedBytes, candidateCost(wire.AlgoNone), candidateCost(ranked[0].algo))) {
 		return BundleEncoding{}, nil
 	}
 	return BundleEncoding{Payload: payload, Algo: ranked[0].algo, Used: true}, nil

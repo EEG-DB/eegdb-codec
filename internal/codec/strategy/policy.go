@@ -10,8 +10,8 @@ const (
 )
 
 const (
-	balancedMinSavingsBytes    = 256
-	balancedMinSavingsPermille = 50
+	balancedStartupBytesPerCost  = 32
+	balancedBytesPermillePerCost = 10
 )
 
 func candidateCost(algo wire.Algo) int {
@@ -37,10 +37,16 @@ func candidateCost(algo wire.Algo) int {
 	}
 }
 
-func worthwhileUpgrade(currentBytes, candidateBytes int) bool {
+func worthwhileUpgrade(currentBytes, candidateBytes, currentCost, candidateCost int) bool {
 	if candidateBytes >= currentBytes {
 		return false
 	}
-	savings := currentBytes - candidateBytes
-	return savings >= balancedMinSavingsBytes && savings*1000 >= currentBytes*balancedMinSavingsPermille
+	costIncrease := candidateCost - currentCost
+	if costIncrease <= 0 {
+		return true
+	}
+	savings := int64(currentBytes - candidateBytes)
+	required := int64(costIncrease*balancedStartupBytesPerCost) +
+		int64(currentBytes)*int64(costIncrease*balancedBytesPermillePerCost)/1000
+	return savings >= required
 }

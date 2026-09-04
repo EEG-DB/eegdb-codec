@@ -89,6 +89,13 @@ func TestBalancedEstimateRequiresMaterialSavings(t *testing.T) {
 	require.Equal(t, wire.AlgoZstd, ranked[0].algo)
 }
 
+func TestBalancedUpgradeSavingsScaleWithPayload(t *testing.T) {
+	require.True(t, worthwhileUpgrade(10_000, 9_850, 0, 1))
+	require.False(t, worthwhileUpgrade(100_000, 99_850, 0, 1))
+	require.False(t, worthwhileUpgrade(1_000, 980, 0, 1))
+	require.True(t, worthwhileUpgrade(1_000, 999, 2, 1))
+}
+
 func TestPreviousWinnerOnlyBreaksEqualEstimate(t *testing.T) {
 	estimates := []payloadEstimate{
 		{algo: wire.AlgoPredictiveRice, bytes: 1000},

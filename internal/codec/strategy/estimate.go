@@ -231,7 +231,7 @@ func rankPayloadEstimates(estimates []payloadEstimate, policy BestPolicy, prefer
 	if policy == BestPolicyBalanced && len(ranked) > 1 {
 		selected := ranked[0]
 		for _, estimate := range ranked[1:] {
-			if worthwhileUpgrade(selected.bytes, estimate.bytes) {
+			if worthwhileUpgrade(selected.bytes, estimate.bytes, estimateCandidateCost(selected.algo), estimateCandidateCost(estimate.algo)) {
 				selected = estimate
 			}
 		}
