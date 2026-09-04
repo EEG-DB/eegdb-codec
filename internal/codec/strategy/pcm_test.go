@@ -5,6 +5,7 @@ import (
 	"math"
 	"testing"
 
+	"github.com/eegdb/eegdb-codec/internal/codec/segment"
 	"github.com/eegdb/eegdb-codec/pkg/wire"
 )
 
@@ -99,6 +100,34 @@ func TestEstimatedSelectorRecognizesSmoothEEG(t *testing.T) {
 	}
 	if len(result.payload) >= len(values) {
 		t.Fatalf("payload = %d bytes", len(result.payload))
+	}
+}
+
+func TestEstimatedPlanValidatesLargePredictionError(t *testing.T) {
+	values := make([]int32, 4096)
+	for i := range values {
+		values[i] = int32(i/32-64) * 64
+		if i%521 == 0 {
+			values[i] = int32(30000-i) * 64
+		}
+	}
+	segmentSize := segment.SamplesForRate(512, segment.DefaultDurationSec)
+	profile := profileValues(values, segmentSize)
+	estimates := estimateInt32Candidates(profile, len(values), segmentSize)
+	ranked := rankPayloadEstimates(estimates, BestPolicySmallest, wire.AlgoNone)
+	if ranked[0].algo != wire.AlgoAdaptivePCM {
+		t.Fatalf("estimated first = %s", ranked[0].algo)
+	}
+
+	result, err := encodeInt32BestEstimated(values, 512, segment.DefaultDurationSec, profile, BestPolicySmallest, wire.AlgoNone, estimateScales{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if result.plannedAlgo == wire.AlgoAdaptivePCM {
+		t.Fatalf("validation retained inaccurate %s estimate", result.plannedAlgo)
+	}
+	if result.winnerBytes >= 500 {
+		t.Fatalf("validated payload = %d bytes", result.winnerBytes)
 	}
 }
 

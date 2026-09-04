@@ -21,6 +21,7 @@ type adaptiveChoice struct {
 	lastReferenceBytes int
 	lastUse            uint64
 	nextAudit          uint32
+	estimateScales     estimateScales
 }
 
 type chunkChoiceKey struct {
@@ -39,8 +40,8 @@ type bundleChoiceKey struct {
 }
 
 // AdaptiveSelector estimates every eligible Best candidate from the current
-// segment profile. A cached winner is only a tie-break hint while that profile
-// remains stable; it never bypasses current-segment planning.
+// segment profile. Stable-stream observations calibrate candidate estimates,
+// while the cached winner remains a tie-break hint and never bypasses planning.
 type AdaptiveSelector struct {
 	chunks             map[chunkChoiceKey]adaptiveChoice
 	bundles            map[bundleChoiceKey]adaptiveChoice
@@ -64,15 +65,18 @@ func NewAdaptiveSelectorWithOptions(segmentDurationSec float64, policy BestPolic
 	return &AdaptiveSelector{chunks: make(map[chunkChoiceKey]adaptiveChoice), bundles: make(map[bundleChoiceKey]adaptiveChoice), segmentDurationSec: segmentDurationSec, policy: policy}
 }
 
-func (s *AdaptiveSelector) preferredChunk(key chunkChoiceKey, profile signalProfile) (wire.Algo, bool) {
+func (s *AdaptiveSelector) preferredChunk(key chunkChoiceKey, profile signalProfile) (wire.Algo, estimateScales, bool) {
 	choice, ok := s.chunks[key]
-	if !ok || (choice.nextAudit > 0 && choice.uses >= choice.nextAudit) || profileDrifted(choice.profile, profile) {
-		return wire.AlgoNone, false
+	if !ok || profileDrifted(choice.profile, profile) {
+		return wire.AlgoNone, estimateScales{}, false
 	}
-	return choice.algo, true
+	if choice.nextAudit > 0 && choice.uses >= choice.nextAudit {
+		return wire.AlgoNone, choice.estimateScales, false
+	}
+	return choice.algo, choice.estimateScales, true
 }
 
-func (s *AdaptiveSelector) observeChunk(key chunkChoiceKey, profile signalProfile, algo wire.Algo, reused bool, winnerBytes, runnerUpBytes int) {
+func (s *AdaptiveSelector) observeChunk(key chunkChoiceKey, profile signalProfile, algo, plannedAlgo wire.Algo, reused bool, winnerBytes, winnerEstimate, runnerUpBytes int) {
 	choice, exists := s.chunks[key]
 	if !exists && len(s.chunks) >= maxChunkChoices {
 		s.evictOldestChunkChoice()
@@ -80,6 +84,7 @@ func (s *AdaptiveSelector) observeChunk(key chunkChoiceKey, profile signalProfil
 	s.clock++
 	choice.uses++
 	choice.lastUse = s.clock
+	choice.estimateScales = observeEstimateScale(choice.estimateScales, plannedAlgo, winnerBytes, winnerEstimate)
 	algorithmChanged := exists && choice.algo != algo
 	if !reused || algorithmChanged {
 		choice.algo, choice.profile = algo, profile
@@ -99,36 +104,51 @@ func (s *AdaptiveSelector) observeChunk(key chunkChoiceKey, profile signalProfil
 func (s *AdaptiveSelector) EncodeInt16(streamKey uint64, samples []int16, sampleRate float64) (AdaptiveEncoding, error) {
 	key := chunkKey(streamKey, wire.DataTypeADC_RAW_INT16, len(samples), sampleRate)
 	profile := profileValues(samples, segment.SamplesForRate(sampleRate, s.segmentDurationSec))
-	preferred, reuse := s.preferredChunk(key, profile)
-	payload, algo, reused, winnerBytes, runnerUpBytes, err := encodeAdaptivePCM16(samples, sampleRate, s.segmentDurationSec, profile, preferred, reuse, s.policy)
+	preferred, scales, reuse := s.preferredChunk(key, profile)
+	result, err := encodeAdaptivePCM16(samples, sampleRate, s.segmentDurationSec, profile, preferred, scales, s.policy)
 	if err != nil {
 		return AdaptiveEncoding{}, err
 	}
-	s.observeChunk(key, profile, algo, reused, winnerBytes, runnerUpBytes)
-	return AdaptiveEncoding{Payload: payload, Algo: algo, Reused: reused}, nil
+	reused := reuse && result.algo == preferred
+	s.observeChunk(key, profile, result.algo, result.plannedAlgo, reused, result.winnerBytes, result.winnerEstimate, result.runnerUpBytes)
+	return AdaptiveEncoding{Payload: result.payload, Algo: result.algo, Reused: reused}, nil
 }
 
 // EncodeInt32 is the INT24-host equivalent of EncodeInt16.
 func (s *AdaptiveSelector) EncodeInt32(streamKey uint64, samples []int32, sampleRate float64) (AdaptiveEncoding, error) {
 	key := chunkKey(streamKey, wire.DataTypeADC_RAW_INT24, len(samples), sampleRate)
 	profile := profileValues(samples, segment.SamplesForRate(sampleRate, s.segmentDurationSec))
-	preferred, reuse := s.preferredChunk(key, profile)
-	payload, algo, reused, winnerBytes, runnerUpBytes, err := encodeAdaptivePCM32(samples, sampleRate, s.segmentDurationSec, profile, preferred, reuse, s.policy)
+	preferred, scales, reuse := s.preferredChunk(key, profile)
+	result, err := encodeAdaptivePCM32(samples, sampleRate, s.segmentDurationSec, profile, preferred, scales, s.policy)
 	if err != nil {
 		return AdaptiveEncoding{}, err
 	}
-	s.observeChunk(key, profile, algo, reused, winnerBytes, runnerUpBytes)
-	return AdaptiveEncoding{Payload: payload, Algo: algo, Reused: reused}, nil
+	reused := reuse && result.algo == preferred
+	s.observeChunk(key, profile, result.algo, result.plannedAlgo, reused, result.winnerBytes, result.winnerEstimate, result.runnerUpBytes)
+	return AdaptiveEncoding{Payload: result.payload, Algo: result.algo, Reused: reused}, nil
 }
 
-func encodeAdaptivePCM16(samples []int16, sampleRate, segmentDurationSec float64, profile signalProfile, preferred wire.Algo, reuse bool, policy BestPolicy) ([]byte, wire.Algo, bool, int, int, error) {
-	result, err := encodeInt16BestEstimated(samples, sampleRate, segmentDurationSec, profile, policy, preferred)
-	return result.payload, result.algo, reuse && result.algo == preferred, result.winnerBytes, result.runnerUpBytes, err
+func encodeAdaptivePCM16(samples []int16, sampleRate, segmentDurationSec float64, profile signalProfile, preferred wire.Algo, scales estimateScales, policy BestPolicy) (bestPCMResult, error) {
+	return encodeInt16BestEstimated(samples, sampleRate, segmentDurationSec, profile, policy, preferred, scales)
 }
 
-func encodeAdaptivePCM32(samples []int32, sampleRate, segmentDurationSec float64, profile signalProfile, preferred wire.Algo, reuse bool, policy BestPolicy) ([]byte, wire.Algo, bool, int, int, error) {
-	result, err := encodeInt32BestEstimated(samples, sampleRate, segmentDurationSec, profile, policy, preferred)
-	return result.payload, result.algo, reuse && result.algo == preferred, result.winnerBytes, result.runnerUpBytes, err
+func encodeAdaptivePCM32(samples []int32, sampleRate, segmentDurationSec float64, profile signalProfile, preferred wire.Algo, scales estimateScales, policy BestPolicy) (bestPCMResult, error) {
+	return encodeInt32BestEstimated(samples, sampleRate, segmentDurationSec, profile, policy, preferred, scales)
+}
+
+func observeEstimateScale(scales estimateScales, algo wire.Algo, actualBytes, estimatedBytes int) estimateScales {
+	slot := int(algo)
+	if slot < 0 || slot >= len(scales) || actualBytes <= 0 || estimatedBytes <= 0 {
+		return scales
+	}
+	ratio := actualBytes * 1000 / estimatedBytes
+	ratio = minInt(4000, maxInt(250, ratio))
+	if scales[slot] == 0 {
+		scales[slot] = uint16(ratio)
+	} else {
+		scales[slot] = uint16((3*int(scales[slot]) + ratio) / 4)
+	}
+	return scales
 }
 
 func chunkKey(streamKey uint64, dataType wire.DataType, samples int, sampleRate float64) chunkChoiceKey {

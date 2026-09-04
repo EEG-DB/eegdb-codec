@@ -53,7 +53,7 @@ pkg/wire                        ← 常量真源（无向上依赖）
 3. `pkg/codec` 只做门面：转发 encode 到 strategy/各实现，decode 到 registry。
 4. `strategy.AdaptiveSelector` 统一维护 Best 历史选择与信号漂移判断；SSTable 不维护算法候选表。
 
-Best selector 对每个当前 chunk 只计算一次有界信号画像：数据较短时扫描全部相邻转移，较长时在首尾及中间位置抽取最多 32 个连续窗口，总计不超过 2048 个真实相邻转移。画像同时记录 segment 内最大差分位宽，且不把跨 segment 的跳变计入 Delta BitPack 统计。随后 selector 预筛候选并估算压缩载荷。`smallest` 选择估算载荷最小的方案；`balanced` 从低成本方案开始，仅在更高成本方案预计同时节省至少 5% 和 256 bytes 时升级。选择器只执行入选编码器；编码失败或实际载荷不如原始/独立通道载荷时回退。历史赢家只在当前估值相同的时候打破平局，不能替代当前 chunk 的重新估算。
+Best selector 对每个当前 chunk 只计算一次有界信号画像：数据较短时扫描全部相邻转移，较长时在首尾及中间位置抽取最多 32 个连续窗口，总计不超过 2048 个真实相邻转移。画像同时记录 segment 内最大差分位宽，且不把跨 segment 的跳变计入 Delta BitPack 统计。随后 selector 预筛候选并估算压缩载荷。`smallest` 选择估算载荷最小的方案；`balanced` 从低成本方案开始，仅在更高成本方案预计同时节省至少 5% 和 256 bytes 时升级。通常只执行估算首选；当首选和挑战者接近、实际载荷明显偏离估值或不如 raw 时，最多再执行一个挑战者。稳定 stream 会以实际/估算比例的有界 EMA 校正后续估值；历史赢家仍只在当前校正估值相同时打破平局，不能替代当前 chunk 的重新规划。
 
 本阶段不改变 wire/SSTable 格式，也不在一个 chunk 内增加动态段目录。当前多通道候选仍以调用方给出的对齐通道组为边界；相关通道子组和动态压缩段属于后续阶段。
 5. `cmd/eegdb-codec` 不写业务逻辑，只把 C 参数转成 Go 再调 `pkg/codec`。
@@ -72,7 +72,7 @@ Best selector 对每个当前 chunk 只计算一次有界信号画像：数据�
    - FLAC / WavPack（指定或 Best 时）
    - INT24 还包括 FrameBitPack
 4. 预筛不具备收益的候选，按 `smallest` 或 `balanced` 对估算结果排序
-5. 只编码入选方案；失败或实际载荷不如 raw 时回退，返回 `(payload, algo)`
+5. 编码估算首选；在估值接近或首选实测偏差较大时验证一个挑战者，失败或实际载荷不如 raw 时回退，返回 `(payload, algo)`
 6. 上层把 `algo` 与 chunk 元数据一起写入 EEGDB
 
 多通道 Best 使用相同流程，并把跨通道预测残差加入画像；估算 bundle 不能优于已经编码的独立通道预算时，不执行多通道编码器。

@@ -16,6 +16,12 @@ func TestAdaptiveSelectorReusesStableWinnerAndDetectsDrift(t *testing.T) {
 	first, err := selector.EncodeInt16(3, stable, 1000)
 	require.NoError(t, err)
 	require.False(t, first.Reused)
+	key := chunkKey(3, wire.DataTypeADC_RAW_INT16, len(stable), 1000)
+	planned := first.Algo
+	if planned == wire.AlgoLZ4 || planned == wire.AlgoZstd {
+		planned = wire.AlgoDeltaBitPack
+	}
+	require.NotZero(t, selector.chunks[key].estimateScales[planned])
 	second, err := selector.EncodeInt16(3, stable, 1000)
 	require.NoError(t, err)
 	require.True(t, second.Reused)
@@ -69,7 +75,7 @@ func TestAdaptiveChunkChoiceCacheIsBounded(t *testing.T) {
 	selector := NewAdaptiveSelector(1)
 	for i := 1; i <= maxChunkChoices+32; i++ {
 		key := chunkKey(uint64(i), wire.DataTypeADC_RAW_INT16, 1, 256)
-		selector.observeChunk(key, signalProfile{}, wire.AlgoNone, false, 2, 4)
+		selector.observeChunk(key, signalProfile{}, wire.AlgoNone, wire.AlgoNone, false, 2, 2, 4)
 	}
 	require.Len(t, selector.chunks, maxChunkChoices)
 }

@@ -23,10 +23,12 @@ type pcmCandidate struct {
 }
 
 type bestPCMResult struct {
-	payload       []byte
-	algo          wire.Algo
-	winnerBytes   int
-	runnerUpBytes int
+	payload        []byte
+	algo           wire.Algo
+	plannedAlgo    wire.Algo
+	winnerBytes    int
+	winnerEstimate int
+	runnerUpBytes  int
 }
 
 func encodeInt16Best(samples []int16, sampleRate, segmentDurationSec float64) ([]byte, wire.Algo, error) {
@@ -39,7 +41,7 @@ func encodeInt16BestDetailed(samples []int16, sampleRate, segmentDurationSec flo
 }
 
 func encodeInt16BestDetailedWithOptions(samples []int16, sampleRate, segmentDurationSec float64, policy BestPolicy, maxConcurrency int) (bestPCMResult, error) {
-	return encodeInt16BestEstimated(samples, sampleRate, segmentDurationSec, profileValues(samples, segment.SamplesForRate(sampleRate, segmentDurationSec)), policy, wire.AlgoNone)
+	return encodeInt16BestEstimated(samples, sampleRate, segmentDurationSec, profileValues(samples, segment.SamplesForRate(sampleRate, segmentDurationSec)), policy, wire.AlgoNone, estimateScales{})
 }
 
 func encodeInt32Best(samples []int32, sampleRate, segmentDurationSec float64) ([]byte, wire.Algo, error) {
@@ -52,7 +54,7 @@ func encodeInt32BestDetailed(samples []int32, sampleRate, segmentDurationSec flo
 }
 
 func encodeInt32BestDetailedWithOptions(samples []int32, sampleRate, segmentDurationSec float64, policy BestPolicy, maxConcurrency int) (bestPCMResult, error) {
-	return encodeInt32BestEstimated(samples, sampleRate, segmentDurationSec, profileValues(samples, segment.SamplesForRate(sampleRate, segmentDurationSec)), policy, wire.AlgoNone)
+	return encodeInt32BestEstimated(samples, sampleRate, segmentDurationSec, profileValues(samples, segment.SamplesForRate(sampleRate, segmentDurationSec)), policy, wire.AlgoNone, estimateScales{})
 }
 
 type estimatedPCMPlan struct {
@@ -60,9 +62,15 @@ type estimatedPCMPlan struct {
 	encode func() ([]byte, wire.Algo, error)
 }
 
-func encodeInt16BestEstimated(samples []int16, sampleRate, segmentDurationSec float64, profile signalProfile, policy BestPolicy, preferred wire.Algo) (bestPCMResult, error) {
+type encodedPCMPlan struct {
+	candidate pcmCandidate
+	planned   wire.Algo
+	estimate  int
+}
+
+func encodeInt16BestEstimated(samples []int16, sampleRate, segmentDurationSec float64, profile signalProfile, policy BestPolicy, preferred wire.Algo, scales estimateScales) (bestPCMResult, error) {
 	segmentSize := segment.SamplesForRate(sampleRate, segmentDurationSec)
-	estimates := estimateInt16Candidates(profile, len(samples), segmentSize)
+	estimates := calibratePayloadEstimates(estimateInt16Candidates(profile, len(samples), segmentSize), scales)
 	plans := make([]estimatedPCMPlan, 0, len(estimates))
 	for _, estimate := range estimates {
 		plan := estimatedPCMPlan{payloadEstimate: estimate}
@@ -105,9 +113,9 @@ func encodeInt16BestEstimated(samples []int16, sampleRate, segmentDurationSec fl
 	return encodeEstimatedPCMPlans(plans, policy, preferred)
 }
 
-func encodeInt32BestEstimated(samples []int32, sampleRate, segmentDurationSec float64, profile signalProfile, policy BestPolicy, preferred wire.Algo) (bestPCMResult, error) {
+func encodeInt32BestEstimated(samples []int32, sampleRate, segmentDurationSec float64, profile signalProfile, policy BestPolicy, preferred wire.Algo, scales estimateScales) (bestPCMResult, error) {
 	segmentSize := segment.SamplesForRate(sampleRate, segmentDurationSec)
-	estimates := estimateInt32Candidates(profile, len(samples), segmentSize)
+	estimates := calibratePayloadEstimates(estimateInt32Candidates(profile, len(samples), segmentSize), scales)
 	plans := make([]estimatedPCMPlan, 0, len(estimates))
 	for _, estimate := range estimates {
 		plan := estimatedPCMPlan{payloadEstimate: estimate}
@@ -170,6 +178,8 @@ func encodeEstimatedPCMPlans(plans []estimatedPCMPlan, policy BestPolicy, prefer
 	}
 	ranked := rankPayloadEstimates(estimates, policy, preferred)
 	var firstErr error
+	var encoded []encodedPCMPlan
+	primaryRank := -1
 	for index, estimate := range ranked {
 		plan := byAlgorithm[estimate.algo]
 		payload, algo, err := plan.encode()
@@ -179,25 +189,79 @@ func encodeEstimatedPCMPlans(plans []estimatedPCMPlan, policy BestPolicy, prefer
 			}
 			continue
 		}
-		runnerUpBytes := estimate.bytes
-		if len(ranked) > 1 {
-			runnerUpBytes = ranked[(index+1)%len(ranked)].bytes
+		encoded = append(encoded, encodedPCMPlan{candidate: pcmCandidate{payload: payload, algo: algo}, planned: estimate.algo, estimate: estimate.bytes})
+		if primaryRank < 0 {
+			primaryRank = index
+			if !shouldValidatePCMChallenger(ranked, index, len(payload), byAlgorithm[wire.AlgoNone].bytes) {
+				break
+			}
+			continue
 		}
-		if estimate.algo != wire.AlgoNone {
+		break
+	}
+	if len(encoded) > 0 {
+		winnerIndex := chooseEncodedPCMPlan(encoded, policy)
+		winner := encoded[winnerIndex]
+		runnerUpBytes := winner.estimate
+		if len(encoded) > 1 {
+			runnerUpBytes = len(encoded[1-winnerIndex].candidate.payload)
+		} else if primaryRank+1 < len(ranked) {
+			runnerUpBytes = ranked[primaryRank+1].bytes
+		}
+		if winner.planned != wire.AlgoNone {
 			rawPlan, ok := byAlgorithm[wire.AlgoNone]
-			if ok && len(payload) >= rawPlan.bytes {
+			if ok && len(winner.candidate.payload) >= rawPlan.bytes {
 				rawPayload, rawAlgo, rawErr := rawPlan.encode()
 				if rawErr == nil {
-					return bestPCMResult{payload: rawPayload, algo: rawAlgo, winnerBytes: len(rawPayload), runnerUpBytes: len(payload)}, nil
+					return bestPCMResult{payload: rawPayload, algo: rawAlgo, plannedAlgo: wire.AlgoNone, winnerBytes: len(rawPayload), winnerEstimate: rawPlan.bytes, runnerUpBytes: len(winner.candidate.payload)}, nil
 				}
 			}
 		}
-		return bestPCMResult{payload: payload, algo: algo, winnerBytes: len(payload), runnerUpBytes: runnerUpBytes}, nil
+		return bestPCMResult{payload: winner.candidate.payload, algo: winner.candidate.algo, plannedAlgo: winner.planned, winnerBytes: len(winner.candidate.payload), winnerEstimate: winner.estimate, runnerUpBytes: runnerUpBytes}, nil
 	}
 	if firstErr != nil {
 		return bestPCMResult{}, firstErr
 	}
 	return bestPCMResult{}, fmt.Errorf("no compression candidate produced a payload")
+}
+
+const (
+	challengerEstimateGapPermille = 100
+	challengerErrorPermille       = 250
+)
+
+func shouldValidatePCMChallenger(ranked []payloadEstimate, winnerIndex, actualBytes, rawBytes int) bool {
+	if winnerIndex+1 >= len(ranked) {
+		return false
+	}
+	winnerEstimate := ranked[winnerIndex].bytes
+	runnerEstimate := ranked[winnerIndex+1].bytes
+	closeEstimate := runnerEstimate <= winnerEstimate+winnerEstimate*challengerEstimateGapPermille/1000
+	errorBytes := absInt(actualBytes - winnerEstimate)
+	largeError := errorBytes*1000 >= maxInt(1, winnerEstimate)*challengerErrorPermille
+	return closeEstimate || largeError || actualBytes >= rawBytes
+}
+
+func chooseEncodedPCMPlan(plans []encodedPCMPlan, policy BestPolicy) int {
+	if len(plans) < 2 {
+		return 0
+	}
+	if policy == BestPolicySmallest {
+		if len(plans[1].candidate.payload) < len(plans[0].candidate.payload) {
+			return 1
+		}
+		return 0
+	}
+	firstCost := candidateCost(plans[0].candidate.algo)
+	secondCost := candidateCost(plans[1].candidate.algo)
+	cheap, expensive := 0, 1
+	if secondCost < firstCost {
+		cheap, expensive = 1, 0
+	}
+	if worthwhileUpgrade(len(plans[cheap].candidate.payload), len(plans[expensive].candidate.payload)) {
+		return expensive
+	}
+	return cheap
 }
 
 // EncodeInt16Preferred forces a previously selected algorithm. New storage

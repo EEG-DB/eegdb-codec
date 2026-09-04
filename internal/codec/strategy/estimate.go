@@ -12,6 +12,7 @@ const (
 	minPredictiveSamples = 64
 	minAdaptiveSamples   = 512
 	minContainerSamples  = 1024
+	estimateScaleSlots   = 32
 )
 
 // payloadEstimate describes an encoding family without running its encoder.
@@ -19,6 +20,30 @@ const (
 type payloadEstimate struct {
 	algo  wire.Algo
 	bytes int
+}
+
+type estimateScales [estimateScaleSlots]uint16
+
+func calibratePayloadEstimates(estimates []payloadEstimate, scales estimateScales) []payloadEstimate {
+	calibrated := append([]payloadEstimate(nil), estimates...)
+	for index := range calibrated {
+		slot := int(calibrated[index].algo)
+		if slot < 0 || slot >= len(scales) || scales[slot] == 0 {
+			continue
+		}
+		calibrated[index].bytes = scaledBytes(calibrated[index].bytes, int(scales[slot]))
+	}
+	return calibrated
+}
+
+func scaledBytes(bytes, permille int) int {
+	if bytes <= 0 || permille <= 0 {
+		return bytes
+	}
+	if bytes > math.MaxInt/permille {
+		return math.MaxInt
+	}
+	return maxInt(1, (bytes*permille+500)/1000)
 }
 
 func estimateInt16Candidates(profile signalProfile, sampleCount, segmentSamples int) []payloadEstimate {

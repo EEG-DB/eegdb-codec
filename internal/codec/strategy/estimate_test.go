@@ -99,6 +99,17 @@ func TestPreviousWinnerOnlyBreaksEqualEstimate(t *testing.T) {
 	require.Equal(t, wire.AlgoDeltaBitPack, ranked[0].algo)
 }
 
+func TestPayloadEstimateCalibrationUsesBoundedEMA(t *testing.T) {
+	var scales estimateScales
+	scales = observeEstimateScale(scales, wire.AlgoPredictiveRice, 500, 1000)
+	require.Equal(t, uint16(500), scales[wire.AlgoPredictiveRice])
+
+	scales = observeEstimateScale(scales, wire.AlgoPredictiveRice, 1500, 1000)
+	require.Equal(t, uint16(750), scales[wire.AlgoPredictiveRice])
+	calibrated := calibratePayloadEstimates([]payloadEstimate{{algo: wire.AlgoPredictiveRice, bytes: 2000}}, scales)
+	require.Equal(t, 1500, calibrated[0].bytes)
+}
+
 func TestBundleEstimateRejectsCandidatesAboveSeparateBudget(t *testing.T) {
 	profile := signalProfile{deltaP90Bits: 12, secondP90Bits: 11, crossPermille: 1000}
 	estimates := estimateBundleCandidates(profile, 8, 4096, 2, 1000, true)

@@ -25,12 +25,16 @@ type oracleCase struct {
 }
 
 type oracleMetrics struct {
-	cases         int
-	topOneMatches int
-	totalRegret   float64
-	maxRegret     float64
-	maxRegretCase string
-	estimateError map[wire.Algo]oracleEstimateError
+	cases                int
+	topOneMatches        int
+	totalRegret          float64
+	maxRegret            float64
+	maxRegretCase        string
+	validatedMatches     int
+	validatedTotalRegret float64
+	validatedMaxRegret   float64
+	validatedMaxCase     string
+	estimateError        map[wire.Algo]oracleEstimateError
 }
 
 type oracleEstimateError struct {
@@ -67,6 +71,9 @@ func reportOracleMetrics(t *testing.T, dataType string, metrics oracleMetrics, e
 	t.Logf("%s estimator oracle: cases=%d top1=%d/%d mean_regret=%.2f%% max_regret=%.2f%% case=%s",
 		dataType, metrics.cases, metrics.topOneMatches, metrics.cases,
 		100*metrics.totalRegret/float64(metrics.cases), 100*metrics.maxRegret, metrics.maxRegretCase)
+	t.Logf("%s validated selector: oracle_matches=%d/%d mean_regret=%.2f%% max_regret=%.2f%% case=%s",
+		dataType, metrics.validatedMatches, metrics.cases,
+		100*metrics.validatedTotalRegret/float64(metrics.cases), 100*metrics.validatedMaxRegret, metrics.validatedMaxCase)
 	for _, algo := range []wire.Algo{wire.AlgoDeltaBitPack, wire.AlgoPredictiveRice, wire.AlgoFrameBitPack, wire.AlgoAdaptivePCM, wire.AlgoFLAC, wire.AlgoWavPack} {
 		error := metrics.estimateError[algo]
 		if error.observations == 0 {
@@ -84,24 +91,30 @@ func observeInt24Oracle(t *testing.T, testCase oracleCase, metrics *oracleMetric
 		values[index] = int32(value) * 64
 	}
 	segmentSize := segment.SamplesForRate(oracleSampleRate, segment.DefaultDurationSec)
-	estimates := estimateInt32Candidates(profileValues(values, segmentSize), len(values), segmentSize)
+	profile := profileValues(values, segmentSize)
+	estimates := estimateInt32Candidates(profile, len(values), segmentSize)
 	ranked := rankPayloadEstimates(estimates, BestPolicySmallest, wire.AlgoNone)
 	require.NotEmpty(t, ranked)
 
 	actual := exhaustiveInt24PayloadSizes(t, values, segmentSize)
-	observeOracleResult(t, testCase.name, estimates, ranked, actual, metrics)
+	result, err := encodeInt32BestEstimated(values, oracleSampleRate, segment.DefaultDurationSec, profile, BestPolicySmallest, wire.AlgoNone, estimateScales{})
+	require.NoError(t, err)
+	observeOracleResult(t, testCase.name, estimates, ranked, actual, result, metrics)
 }
 
 func observeInt16Oracle(t *testing.T, testCase oracleCase, metrics *oracleMetrics) {
 	t.Helper()
 	values := testCase.values
 	segmentSize := segment.SamplesForRate(oracleSampleRate, segment.DefaultDurationSec)
-	estimates := estimateInt16Candidates(profileValues(values, segmentSize), len(values), segmentSize)
+	profile := profileValues(values, segmentSize)
+	estimates := estimateInt16Candidates(profile, len(values), segmentSize)
 	ranked := rankPayloadEstimates(estimates, BestPolicySmallest, wire.AlgoNone)
 	require.NotEmpty(t, ranked)
 
 	actual := exhaustiveInt16PayloadSizes(t, values, segmentSize)
-	observeOracleResult(t, testCase.name, estimates, ranked, actual, metrics)
+	result, err := encodeInt16BestEstimated(values, oracleSampleRate, segment.DefaultDurationSec, profile, BestPolicySmallest, wire.AlgoNone, estimateScales{})
+	require.NoError(t, err)
+	observeOracleResult(t, testCase.name, estimates, ranked, actual, result, metrics)
 }
 
 func exhaustiveInt24PayloadSizes(t *testing.T, values []int32, segmentSize int) map[wire.Algo]int {
@@ -140,7 +153,7 @@ func exhaustiveInt24PayloadSizes(t *testing.T, values []int32, segmentSize int) 
 	return sizes
 }
 
-func observeOracleResult(t *testing.T, caseName string, estimates, ranked []payloadEstimate, actual map[wire.Algo]int, metrics *oracleMetrics) {
+func observeOracleResult(t *testing.T, caseName string, estimates, ranked []payloadEstimate, actual map[wire.Algo]int, validated bestPCMResult, metrics *oracleMetrics) {
 	t.Helper()
 	oracleAlgo, oracleBytes := smallestOraclePayload(actual)
 	selectedBytes, ok := actual[ranked[0].algo]
@@ -156,6 +169,14 @@ func observeOracleResult(t *testing.T, caseName string, estimates, ranked []payl
 	if regret > metrics.maxRegret {
 		metrics.maxRegret, metrics.maxRegretCase = regret, caseName
 	}
+	validatedRegret := float64(validated.winnerBytes-oracleBytes) / float64(oracleBytes)
+	metrics.validatedTotalRegret += validatedRegret
+	if validated.plannedAlgo == oracleAlgo {
+		metrics.validatedMatches++
+	}
+	if validatedRegret > metrics.validatedMaxRegret {
+		metrics.validatedMaxRegret, metrics.validatedMaxCase = validatedRegret, caseName
+	}
 	for _, estimate := range estimates {
 		actualBytes, exists := actual[estimate.algo]
 		if !exists || actualBytes == 0 {
@@ -170,7 +191,8 @@ func observeOracleResult(t *testing.T, caseName string, estimates, ranked []payl
 		}
 		metrics.estimateError[estimate.algo] = error
 	}
-	t.Logf("selected=%s/%d oracle=%s/%d regret=%.2f%%", ranked[0].algo, selectedBytes, oracleAlgo, oracleBytes, 100*regret)
+	t.Logf("estimated=%s/%d validated=%s/%d oracle=%s/%d regret=%.2f%% validated_regret=%.2f%%",
+		ranked[0].algo, selectedBytes, validated.plannedAlgo, validated.winnerBytes, oracleAlgo, oracleBytes, 100*regret, 100*validatedRegret)
 }
 
 func exhaustiveInt16PayloadSizes(t *testing.T, values []int16, segmentSize int) map[wire.Algo]int {
