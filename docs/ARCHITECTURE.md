@@ -156,7 +156,7 @@ FLAC / WavPack 是**自包含格式**，一般不再套 LZ4/Zstd。
 
 ### `internal/codec/block` — 二级块压缩
 
-`Wrap`：信号 payload → 尝试 LZ4/Zstd（Best 时比大小）。  
+`Wrap`：信号 payload → 尝试 LZ4/Zstd；Best 对小 payload 精确比较，对大 payload 用首、中、尾的 4 KiB probe 选择一个算法完整编码，避免同时物化两份大块结果。
 `Unwrap`：按 algo 解出内层信号 payload。
 
 ### `internal/codec/segment` — 分段

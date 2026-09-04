@@ -6,6 +6,7 @@ package adaptivepcm
 import (
 	"encoding/binary"
 	"fmt"
+	"math/bits"
 
 	"github.com/eegdb/eegdb-codec/internal/codec/signal/deltabp"
 	"github.com/eegdb/eegdb-codec/internal/codec/signal/rice"
@@ -48,23 +49,15 @@ func EncodeInt16(samples []int16, frameSize int) ([]byte, error) {
 	for start := 0; start < len(samples); start += frameSize {
 		end := min(start+frameSize, len(samples))
 		part := samples[start:end]
-		delta, err := deltabp.DeltaBitPackCompress(part)
+		riceSize, err := rice.PredictiveRiceInt16Size(part)
 		if err != nil {
 			return nil, err
 		}
-		ricePayload, err := rice.EncodePredictiveRiceInt16(part)
+		kind := smallestFrameKind(deltaFrameSize(part, 2), riceSize, patchedFrameSizeInt16(part, 17))
+		best, err := encodeInt16Frame(part, kind)
 		if err != nil {
 			return nil, err
 		}
-		values := make([]int32, len(part))
-		for i, v := range part {
-			values[i] = int32(v)
-		}
-		best := smallestFrame(
-			frameCandidate{kind: frameDelta, payload: delta},
-			frameCandidate{kind: frameRice, payload: ricePayload},
-			frameCandidate{kind: framePatched, payload: encodePatched(values, 17)},
-		)
 		out = appendFrame(out, best, len(part))
 	}
 	return out, nil
@@ -80,19 +73,15 @@ func EncodeInt32(samples []int32, frameSize int) ([]byte, error) {
 	for start := 0; start < len(samples); start += frameSize {
 		end := min(start+frameSize, len(samples))
 		part := samples[start:end]
-		delta, err := deltabp.DeltaBitPackCompressInt32(part)
+		riceSize, err := rice.PredictiveRiceInt32Size(part)
 		if err != nil {
 			return nil, err
 		}
-		ricePayload, err := rice.EncodePredictiveRiceInt32(part)
+		kind := smallestFrameKind(deltaFrameSize(part, 4), riceSize, patchedFrameSizeInt32(part, 25))
+		best, err := encodeInt32Frame(part, kind)
 		if err != nil {
 			return nil, err
 		}
-		best := smallestFrame(
-			frameCandidate{kind: frameDelta, payload: delta},
-			frameCandidate{kind: frameRice, payload: ricePayload},
-			frameCandidate{kind: framePatched, payload: encodePatched(part, 25)},
-		)
 		out = appendFrame(out, best, len(part))
 	}
 	return out, nil
@@ -106,14 +95,45 @@ func newContainer(magic string, samples, frames int) []byte {
 	return out
 }
 
-func smallestFrame(candidates ...frameCandidate) frameCandidate {
-	best := candidates[0]
-	for _, candidate := range candidates[1:] {
-		if len(candidate.payload) < len(best.payload) {
-			best = candidate
-		}
+func smallestFrameKind(deltaSize, riceSize, patchedSize int) byte {
+	kind, size := byte(frameDelta), deltaSize
+	if riceSize < size {
+		kind, size = frameRice, riceSize
 	}
-	return best
+	if patchedSize < size {
+		kind = framePatched
+	}
+	return kind
+}
+
+func encodeInt16Frame(samples []int16, kind byte) (frameCandidate, error) {
+	switch kind {
+	case frameDelta:
+		payload, err := deltabp.DeltaBitPackCompress(samples)
+		return frameCandidate{kind: kind, payload: payload}, err
+	case frameRice:
+		payload, err := rice.EncodePredictiveRiceInt16(samples)
+		return frameCandidate{kind: kind, payload: payload}, err
+	default:
+		values := make([]int32, len(samples))
+		for index, value := range samples {
+			values[index] = int32(value)
+		}
+		return frameCandidate{kind: framePatched, payload: encodePatched(values, 17)}, nil
+	}
+}
+
+func encodeInt32Frame(samples []int32, kind byte) (frameCandidate, error) {
+	switch kind {
+	case frameDelta:
+		payload, err := deltabp.DeltaBitPackCompressInt32(samples)
+		return frameCandidate{kind: kind, payload: payload}, err
+	case frameRice:
+		payload, err := rice.EncodePredictiveRiceInt32(samples)
+		return frameCandidate{kind: kind, payload: payload}, err
+	default:
+		return frameCandidate{kind: framePatched, payload: encodePatched(samples, 25)}, nil
+	}
 }
 
 func appendFrame(out []byte, candidate frameCandidate, count int) []byte {
@@ -219,6 +239,54 @@ func int16ToInt32(values []int16) []int32 {
 		out[i] = int32(value)
 	}
 	return out
+}
+
+func deltaFrameSize[T ~int16 | ~int32](samples []T, sampleBytes int) int {
+	var maximum uint64
+	for index := 1; index < len(samples); index++ {
+		delta := int64(samples[index]) - int64(samples[index-1])
+		if delta < 0 {
+			delta = -delta
+		}
+		if uint64(delta) > maximum {
+			maximum = uint64(delta)
+		}
+	}
+	width := bits.Len64(maximum)
+	if width > 0 {
+		width++
+	}
+	return sampleBytes + 1 + (max(0, len(samples)-1)*width+7)/8
+}
+
+func patchedFrameSizeInt16(samples []int16, maxWidth int) int {
+	return patchedFrameSize(len(samples), maxWidth, func(index int) int64 {
+		return int64(samples[index]) - int64(samples[index-1])
+	})
+}
+
+func patchedFrameSizeInt32(samples []int32, maxWidth int) int {
+	return patchedFrameSize(len(samples), maxWidth, func(index int) int64 {
+		return int64(samples[index]) - int64(samples[index-1])
+	})
+}
+
+func patchedFrameSize(sampleCount, maxWidth int, deltaAt func(int) int64) int {
+	deltas := max(0, sampleCount-1)
+	bestCost := 8 + (deltas*maxWidth+7)/8
+	for width := 0; width <= maxWidth; width++ {
+		exceptions := 0
+		for index := 1; index < sampleCount; index++ {
+			if !fitsSigned(deltaAt(index), width) {
+				exceptions++
+			}
+		}
+		cost := 8 + (deltas*width+7)/8 + exceptions*6
+		if cost < bestCost {
+			bestCost = cost
+		}
+	}
+	return bestCost
 }
 
 // Patched bit-pack uses a small common width and stores sparse large deltas in

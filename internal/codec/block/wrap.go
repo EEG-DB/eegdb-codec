@@ -16,6 +16,11 @@ var (
 	zstdOnce sync.Once
 )
 
+const (
+	bestExactLimit = 16 * 1024
+	bestProbeSize  = 4 * 1024
+)
+
 func initZstd() {
 	zstdOnce.Do(func() {
 		var err error
@@ -42,48 +47,95 @@ func Wrap(inner []byte, signalAlgo wire.Algo, blockCodec BlockCodec) ([]byte, wi
 	case BlockCodecZstd:
 		return wrapZstd(inner, signalAlgo)
 	case BlockCodecBest:
-		bestPayload := inner
-		bestAlgo := signalAlgo
-
-		if lz4Payload, lz4Algo, err := wrapLZ4(inner, signalAlgo); err == nil && len(lz4Payload) < len(bestPayload) {
-			bestPayload, bestAlgo = lz4Payload, lz4Algo
-		}
-		if zstdPayload, zstdAlgo, err := wrapZstd(inner, signalAlgo); err == nil && len(zstdPayload) < len(bestPayload) {
-			bestPayload, bestAlgo = zstdPayload, zstdAlgo
-		}
-		return bestPayload, bestAlgo, nil
+		return wrapBest(inner, signalAlgo)
 	default:
 		return inner, signalAlgo, nil
 	}
 }
 
+func wrapBest(inner []byte, signalAlgo wire.Algo) ([]byte, wire.Algo, error) {
+	if len(inner) <= bestExactLimit {
+		bestPayload := inner
+		bestAlgo := signalAlgo
+		if payload, algo, err := wrapLZ4(inner, signalAlgo); err == nil && len(payload) < len(bestPayload) {
+			bestPayload, bestAlgo = payload, algo
+		}
+		if payload, algo, err := wrapZstd(inner, signalAlgo); err == nil && len(payload) < len(bestPayload) {
+			bestPayload, bestAlgo = payload, algo
+		}
+		return bestPayload, bestAlgo, nil
+	}
+
+	probe := bestBlockProbe(inner)
+	lz4Probe, lz4OK, err := compressLZ4(probe, signalAlgo)
+	if err != nil {
+		lz4OK = false
+	}
+	zstdProbe := compressZstd(probe, signalAlgo)
+	if !lz4OK || len(zstdProbe) < len(lz4Probe) {
+		return wrapZstd(inner, signalAlgo)
+	}
+	return wrapLZ4(inner, signalAlgo)
+}
+
+func bestBlockProbe(inner []byte) []byte {
+	if len(inner) <= bestProbeSize {
+		return inner
+	}
+	probe := make([]byte, 0, bestProbeSize)
+	firstSize := bestProbeSize / 3
+	middleSize := bestProbeSize / 3
+	lastSize := bestProbeSize - firstSize - middleSize
+	middleStart := (len(inner) - middleSize) / 2
+	probe = append(probe, inner[:firstSize]...)
+	probe = append(probe, inner[middleStart:middleStart+middleSize]...)
+	probe = append(probe, inner[len(inner)-lastSize:]...)
+	return probe
+}
+
 func wrapLZ4(inner []byte, signalAlgo wire.Algo) ([]byte, wire.Algo, error) {
+	out, ok, err := compressLZ4(inner, signalAlgo)
+	if err != nil {
+		return nil, 0, err
+	}
+	if ok && len(out) < len(inner) {
+		return out, wire.AlgoLZ4, nil
+	}
+	return inner, signalAlgo, nil
+}
+
+func compressLZ4(inner []byte, signalAlgo wire.Algo) ([]byte, bool, error) {
 	lz4Bound := lz4.CompressBlockBound(len(inner))
 	buf := make([]byte, HeaderSize+lz4Bound)
 	buf[0] = byte(signalAlgo)
 	binary.LittleEndian.PutUint32(buf[1:HeaderSize], uint32(len(inner)))
 	n, err := lz4.CompressBlock(inner, buf[HeaderSize:], nil)
 	if err != nil {
-		return nil, 0, fmt.Errorf("lz4 compress: %w", err)
+		return nil, false, fmt.Errorf("lz4 compress: %w", err)
+	}
+	if n == 0 {
+		return nil, false, nil
 	}
 	out := append([]byte(nil), buf[:HeaderSize+n]...)
+	return out, true, nil
+}
+
+func wrapZstd(inner []byte, signalAlgo wire.Algo) ([]byte, wire.Algo, error) {
+	out := compressZstd(inner, signalAlgo)
 	if len(out) < len(inner) {
-		return out, wire.AlgoLZ4, nil
+		return out, wire.AlgoZstd, nil
 	}
 	return inner, signalAlgo, nil
 }
 
-func wrapZstd(inner []byte, signalAlgo wire.Algo) ([]byte, wire.Algo, error) {
+func compressZstd(inner []byte, signalAlgo wire.Algo) []byte {
 	initZstd()
 	compressed := zstdEnc.EncodeAll(inner, nil)
 	out := make([]byte, HeaderSize+len(compressed))
 	out[0] = byte(signalAlgo)
 	binary.LittleEndian.PutUint32(out[1:HeaderSize], uint32(len(inner)))
 	copy(out[HeaderSize:], compressed)
-	if len(out) < len(inner) {
-		return out, wire.AlgoZstd, nil
-	}
-	return inner, signalAlgo, nil
+	return out
 }
 
 // Unwrap 去掉 LZ4/Zstd 块层，还原信号层 payload。

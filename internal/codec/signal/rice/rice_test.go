@@ -2,6 +2,7 @@ package rice
 
 import (
 	"encoding/binary"
+	"math"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
@@ -112,4 +113,25 @@ func TestChoosePredictiveRicePartitionSize(t *testing.T) {
 	assert.Equal(t, predictiveRicePartitionSmall, choosePredictiveRicePartitionSize(stable[:200]))
 	assert.Equal(t, predictiveRicePartitionMedium, choosePredictiveRicePartitionSize(stable[:500]))
 	assert.Equal(t, predictiveRicePartitionLarge, choosePredictiveRicePartitionSize(stable[:900]))
+}
+
+func TestPredictiveRiceSizeMatchesPayload(t *testing.T) {
+	values16 := make([]int16, 5000)
+	values32 := make([]int32, 5000)
+	for index := range values16 {
+		values16[index] = int16(2000*math.Sin(float64(index)*0.021)) + int16(index%13)
+		values32[index] = int32(values16[index])*64 + int32(index%7)
+	}
+
+	size16, err := PredictiveRiceInt16Size(values16)
+	require.NoError(t, err)
+	payload16, err := EncodePredictiveRiceInt16(values16)
+	require.NoError(t, err)
+	require.Equal(t, len(payload16), size16)
+
+	size32, err := PredictiveRiceInt32Size(values32)
+	require.NoError(t, err)
+	payload32, err := EncodePredictiveRiceInt32(values32)
+	require.NoError(t, err)
+	require.Equal(t, len(payload32), size32)
 }

@@ -30,6 +30,16 @@ func EncodePredictiveRiceInt16(samples []int16) ([]byte, error) {
 	return encodePredictiveRice(values, 16)
 }
 
+// PredictiveRiceInt16Size returns the exact encoded size without materializing
+// either candidate partition layout.
+func PredictiveRiceInt16Size(samples []int16) (int, error) {
+	values := make([]int32, len(samples))
+	for i, value := range samples {
+		values[i] = int32(value)
+	}
+	return predictiveRiceSize(values, 16)
+}
+
 func DecodePredictiveRiceInt16Range(payload []byte, numSamples, start, end int) ([]int16, error) {
 	values, err := decodePredictiveRice(payload, numSamples, start, end)
 	if err != nil {
@@ -46,6 +56,12 @@ func EncodePredictiveRiceInt32(samples []int32) ([]byte, error) {
 	return encodePredictiveRice(samples, 31)
 }
 
+// PredictiveRiceInt32Size returns the exact encoded size without materializing
+// either candidate partition layout.
+func PredictiveRiceInt32Size(samples []int32) (int, error) {
+	return predictiveRiceSize(samples, 31)
+}
+
 func DecodePredictiveRiceInt32Range(payload []byte, numSamples, start, end int) ([]int32, error) {
 	return decodePredictiveRice(payload, numSamples, start, end)
 }
@@ -57,15 +73,54 @@ func encodePredictiveRice(samples []int32, maxK uint8) ([]byte, error) {
 	partSize := choosePredictiveRicePartitionSize(samples)
 	payload := encodeAdaptivePredictiveRice(samples, maxK, partSize)
 	if partSize != predictiveRicePartitionStable {
-		stablePayload := encodeAdaptivePredictiveRice(samples, maxK, predictiveRicePartitionStable)
-		if len(stablePayload) > 0 && (len(payload) == 0 || len(stablePayload) < len(payload)) {
-			payload = stablePayload
+		stableSize := predictiveRicePayloadSize(samples, maxK, predictiveRicePartitionStable)
+		if stableSize > 0 && (len(payload) == 0 || stableSize < len(payload)) {
+			payload = encodeAdaptivePredictiveRice(samples, maxK, predictiveRicePartitionStable)
 		}
 	}
 	if len(payload) == 0 {
 		return nil, fmt.Errorf("predictive rice input exceeds wire limits")
 	}
 	return payload, nil
+}
+
+func predictiveRiceSize(samples []int32, maxK uint8) (int, error) {
+	if len(samples) == 0 {
+		return 0, fmt.Errorf("empty predictive rice samples")
+	}
+	partSize := choosePredictiveRicePartitionSize(samples)
+	size := predictiveRicePayloadSize(samples, maxK, partSize)
+	if partSize != predictiveRicePartitionStable {
+		stableSize := predictiveRicePayloadSize(samples, maxK, predictiveRicePartitionStable)
+		if stableSize > 0 && (size == 0 || stableSize < size) {
+			size = stableSize
+		}
+	}
+	if size == 0 {
+		return 0, fmt.Errorf("predictive rice input exceeds wire limits")
+	}
+	return size, nil
+}
+
+func predictiveRicePayloadSize(samples []int32, maxK uint8, partSize int) int {
+	if len(samples) == 0 || partSize <= 0 {
+		return 0
+	}
+	parts := (len(samples) + partSize - 1) / partSize
+	if parts > 0xffff || partSize > 0xffff {
+		return 0
+	}
+	size := 16 + parts*12
+	for start := 0; start < len(samples); start += partSize {
+		end := start + partSize
+		if end > len(samples) {
+			end = len(samples)
+		}
+		_, residuals, k := chooseRicePredictor(samples[start:end], maxK)
+		bits := riceEncodedBitCost(residuals, k)
+		size += int((bits + 7) / 8)
+	}
+	return size
 }
 
 // choosePredictiveRicePartitionSize uses a bounded signal probe to balance

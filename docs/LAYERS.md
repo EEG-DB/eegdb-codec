@@ -205,7 +205,7 @@ u32 little-endian 内层长度 | LZ4 或 Zstd 压缩字节
 | `blockCodec` | 行为 |
 |--------------|------|
 | `LZ4` / `Zstd` | 强制尝试对应算法 |
-| `Best` | 试 LZ4 与 Zstd，并与原 `inner` 比大小，取最短 |
+| `Best` | 小 payload 精确比较 LZ4/Zstd；大 payload 用首、中、尾有界 probe 选一个完整编码，并与原 `inner` 比大小 |
 | 其它 | 原样返回 `inner` + 原 `signalAlgo` |
 
 **关键规则：压完若不更短，退回原 `inner` + 原 `signalAlgo`。**  

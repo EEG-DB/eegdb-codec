@@ -4,6 +4,7 @@ import (
 	"math"
 	"testing"
 
+	"github.com/eegdb/eegdb-codec/internal/codec/signal/deltabp"
 	"github.com/stretchr/testify/require"
 )
 
@@ -54,4 +55,22 @@ func TestPatchedBitPackSparseExceptions(t *testing.T) {
 	got, err := decodePatched(payload, len(samples))
 	require.NoError(t, err)
 	require.Equal(t, samples, got)
+}
+
+func TestFrameSizeEstimatesMatchEncodedPayloads(t *testing.T) {
+	values16 := make([]int16, 512)
+	values32 := make([]int32, 512)
+	for index := range values16 {
+		values16[index] = int16(index/8 + index%5)
+		values32[index] = int32(values16[index]) * 64
+	}
+	delta16, err := deltabp.DeltaBitPackCompress(values16)
+	require.NoError(t, err)
+	require.Equal(t, len(delta16), deltaFrameSize(values16, 2))
+	require.Equal(t, len(encodePatched(int16ToInt32(values16), 17)), patchedFrameSizeInt16(values16, 17))
+
+	delta32, err := deltabp.DeltaBitPackCompressInt32(values32)
+	require.NoError(t, err)
+	require.Equal(t, len(delta32), deltaFrameSize(values32, 4))
+	require.Equal(t, len(encodePatched(values32, 25)), patchedFrameSizeInt32(values32, 25))
 }
