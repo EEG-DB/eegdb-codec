@@ -65,7 +65,7 @@ Best selector 对每个当前 chunk 只计算一次有界信号画像：数据�
 以 int16 PCM 为例（`EncodeInt16SamplesWithCodec`）：
 
 1. `pkg/codec` → `strategy.EncodeInt16`
-2. strategy 从当前 chunk 提取幅值范围、最大/分位差分位宽、零差分比例和二阶残差等低成本特征
+2. strategy 从当前 chunk 提取幅值范围、segment 最大差分位宽、重复差分比例，并按各 predictor/Rice 参数的码长结构估算抽样 residual bit cost
 3. strategy 按 `BlockCodec` 生成候选并估算压缩载荷：
    - Delta+BitPack（可再包 LZ4/Zstd）
    - Predictive Rice / Adaptive PCM（Best 时）

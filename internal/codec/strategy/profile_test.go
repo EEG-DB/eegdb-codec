@@ -59,8 +59,8 @@ func TestSignalProfileExcludesDeltaAcrossSegmentBoundaries(t *testing.T) {
 	}
 
 	profile := profileValues(values, 512)
-	require.Equal(t, uint8(1), profile.segmentDeltaMeanBits)
-	require.Equal(t, uint8(1), profile.segmentDeltaP90Bits)
+	require.Equal(t, uint8(2), profile.segmentDeltaMeanBits)
+	require.Equal(t, uint8(2), profile.segmentDeltaP90Bits)
 	require.Greater(t, profile.deltaBits, profile.segmentDeltaP90Bits)
 }
 

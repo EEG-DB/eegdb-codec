@@ -3,6 +3,7 @@ package strategy
 import (
 	"testing"
 
+	"github.com/eegdb/eegdb-codec/internal/codec/signal/rice"
 	"github.com/eegdb/eegdb-codec/pkg/wire"
 	"github.com/stretchr/testify/require"
 )
@@ -18,8 +19,9 @@ func TestCandidateEstimatesAlwaysIncludeExactRawPayload(t *testing.T) {
 func TestCandidatePreFilterDropsExpensiveCodecsForTinySegments(t *testing.T) {
 	estimates := estimateInt16Candidates(profileValues([]int16{1, 2, 3, 4}, 256), 4, 256)
 
-	require.Len(t, estimates, 1)
+	require.Len(t, estimates, 2)
 	require.Equal(t, wire.AlgoNone, estimates[0].algo)
+	require.Equal(t, wire.AlgoDeltaBitPack, estimates[1].algo)
 }
 
 func TestSmoothSignalEstimatePrefersPredictiveCompression(t *testing.T) {
@@ -32,6 +34,32 @@ func TestSmoothSignalEstimatePrefersPredictiveCompression(t *testing.T) {
 
 	require.NotEqual(t, wire.AlgoNone, ranked[0].algo)
 	require.Less(t, ranked[0].bytes, len(values)*2)
+}
+
+func TestDeltaEstimateUsesSegmentBitWidths(t *testing.T) {
+	values := make([]int16, 1024)
+	for i := range values {
+		values[i] = int16(i % 512)
+	}
+	profile := profileValues(values, 512)
+
+	estimated := estimateDeltaPayload(profile, len(values), 512, 2)
+	require.Less(t, estimated, len(values)*2)
+	require.Equal(t, uint8(2), profile.segmentDeltaMeanBits)
+}
+
+func TestRiceEstimateUsesSampledCodeLength(t *testing.T) {
+	values := make([]int16, 4096)
+	for i := range values {
+		values[i] = int16(i/8 + i%5 - 2)
+	}
+	profile := profileValues(values, 512)
+	estimated := estimatePredictivePayload(profile, len(values), 2)
+	actual, err := rice.EncodePredictiveRiceInt16(values)
+	require.NoError(t, err)
+
+	difference := absInt(estimated - len(actual))
+	require.LessOrEqual(t, difference*100, len(actual)*20)
 }
 
 func TestInt24FrameEstimateUsesExactRangeBitWidth(t *testing.T) {

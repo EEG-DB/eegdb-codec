@@ -4,6 +4,7 @@ import (
 	"math"
 	"sort"
 
+	"github.com/eegdb/eegdb-codec/internal/codec/block"
 	"github.com/eegdb/eegdb-codec/pkg/wire"
 )
 
@@ -86,40 +87,40 @@ func estimatePCMCandidates(profile signalProfile, sampleCount, segmentSamples, s
 }
 
 func estimateDeltaPayload(profile signalProfile, sampleCount, segmentSamples, sampleBytes int) int {
-	typical := int(profile.deltaP90Bits) + 1
-	worst := int(profile.deltaBits) + 1
-	effectiveBits := typical + maxInt(0, worst-typical)/8
-	if effectiveBits > sampleBytes*8+1 {
-		effectiveBits = sampleBytes*8 + 1
-	}
+	effectiveBits := int(profile.segmentDeltaMeanBits)
+	effectiveBits += maxInt(0, int(profile.segmentDeltaP90Bits)-effectiveBits) / 4
+	effectiveBits = minInt(effectiveBits, sampleBytes*8+1)
 	segments := (sampleCount + segmentSamples - 1) / segmentSamples
-	overhead := 8 + segments*(sampleBytes+9)
-	payload := overhead + packedBytes(maxInt(0, sampleCount-segments), effectiveBits)
-	// Repeated deltas make the bit-packed stream cheap for the existing LZ4/Zstd
-	// wrapper. Cap the discount so an estimate cannot collapse to zero.
-	discountPermille := minInt(350, int(profile.zeroPermille)*35/100)
-	// A low second/first-difference ratio means adjacent deltas evolve smoothly.
-	// The resulting bit-packed byte stream usually has long repeated structure,
-	// which the existing Best block wrapper compresses well.
-	smoothDiscountPermille := maxInt(0, 1000-int(profile.secondRatioPermille)) * 13 / 10
-	discountPermille = minInt(780, discountPermille+smoothDiscountPermille)
-	return maxInt(overhead, payload*(1000-discountPermille)/1000)
+	signalBytes := sampleBytes + 1 + packedBytes(sampleCount-1, effectiveBits)
+	if segments > 1 {
+		signalBytes = 8 + segments*(4+sampleBytes+1) + packedBytes(maxInt(0, sampleCount-segments), effectiveBits)
+	}
+
+	// BlockCodecBest can compress a fixed-width stream far below its signal-layer
+	// size when deltas repeat or evolve smoothly. Keep this correction separate
+	// from the exact segmented layout so it can be calibrated independently.
+	repeatDiscount := int(profile.deltaRepeatPermille) * 850 / 1000
+	smoothDiscount := maxInt(0, 1000-int(profile.secondRatioPermille)) * 850 / 1000
+	discountPermille := minInt(900, maxInt(repeatDiscount, smoothDiscount))
+	wrappedBytes := block.HeaderSize + signalBytes*(1000-discountPermille)/1000
+	return minInt(signalBytes, wrappedBytes)
 }
 
 func estimatePredictivePayload(profile signalProfile, sampleCount, sampleBytes int) int {
-	deltaTypical := int(profile.deltaP90Bits)
-	secondTypical := int(profile.secondP90Bits)
-	typical := minInt(deltaTypical, secondTypical) + 1
-	worst := minInt(int(profile.deltaBits), int(profile.secondBits)) + 1
-	effectiveBits := typical + maxInt(0, worst-typical)/10
-	if effectiveBits > sampleBytes*8+1 {
-		effectiveBits = sampleBytes*8 + 1
-	}
 	partitions := (sampleCount + 2047) / 2048
 	overhead := 16 + partitions*12 + partitions*sampleBytes
-	payload := overhead + packedBytes(maxInt(0, sampleCount-partitions), effectiveBits+1)
-	discountPermille := minInt(250, int(profile.zeroPermille)/4)
-	return maxInt(overhead, payload*(1000-discountPermille)/1000)
+	residuals := maxInt(0, sampleCount-partitions)
+	bitsPermille := profile.riceBitsPermille
+	if bitsPermille == 0 {
+		// Synthetic/manual profiles do not necessarily carry sampled Rice cost.
+		// A real all-zero residual still costs one Rice stop bit per sample.
+		bitsPermille = uint32(minInt(int(profile.deltaP90Bits), int(profile.secondP90Bits))+2) * 1000
+	}
+	bits := saturatingMultiply(residuals, int(bitsPermille))
+	if bits == math.MaxInt {
+		return math.MaxInt
+	}
+	return overhead + (bits+7999)/8000
 }
 
 func estimateAdaptivePayload(deltaBytes, predictiveBytes, sampleCount, frameSamples int) int {

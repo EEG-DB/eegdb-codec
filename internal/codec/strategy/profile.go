@@ -15,8 +15,10 @@ type signalProfile struct {
 	secondBits, secondP90Bits          uint8
 	segmentDeltaMeanBits               uint8
 	segmentDeltaP90Bits                uint8
-	zeroPermille, secondRatioPermille  uint16
+	zeroPermille, deltaRepeatPermille  uint16
+	secondRatioPermille                uint16
 	crossPermille                      uint16
+	riceBitsPermille                   uint32
 }
 
 func profileValues[T ~int16 | ~int32](samples []T, segmentSamples int) signalProfile {
@@ -31,6 +33,8 @@ func profileValues[T ~int16 | ~int32](samples []T, segmentSamples int) signalPro
 	var maxDelta, maxSecond, zero, count, secondCount uint64
 	var firstAbs, secondAbs uint64
 	var deltaHistogram, secondHistogram [65]uint32
+	var riceResidualSums [4]uint64
+	var riceCount uint64
 	var sampledSegmentIDs [maxProfileWindows]int
 	var sampledSegmentBits [maxProfileWindows]uint8
 	sampledSegments := 0
@@ -47,7 +51,10 @@ func profileValues[T ~int16 | ~int32](samples []T, segmentSamples int) signalPro
 			maxValue = previousValue
 		}
 		var previousDelta int64
+		var previousPreviousValue, previousPreviousPreviousValue int64
 		havePreviousDelta := false
+		havePreviousPreviousValue := false
+		havePreviousPreviousPreviousValue := false
 		for i := first; i < end; i++ {
 			value := int64(samples[i])
 			if value < minValue {
@@ -71,8 +78,20 @@ func profileValues[T ~int16 | ~int32](samples []T, segmentSamples int) signalPro
 			// transition crossing a segment boundary is not part of its bit-pack.
 			if i%segmentSamples != 0 {
 				segmentID := i / segmentSamples
-				updateSampledSegmentWidth(sampledSegmentIDs[:], sampledSegmentBits[:], &sampledSegments, segmentID, width)
+				updateSampledSegmentWidth(sampledSegmentIDs[:], sampledSegmentBits[:], &sampledSegments, segmentID, signedBitWidth(width))
 			}
+			predictions := [4]int64{previousValue, previousValue, 0, previousValue}
+			if havePreviousPreviousValue {
+				predictions[1] = 2*previousValue - previousPreviousValue
+				predictions[3] = predictions[1]
+			}
+			if havePreviousPreviousPreviousValue {
+				predictions[3] = 3*previousValue - 3*previousPreviousValue + previousPreviousPreviousValue
+			}
+			for predictor, prediction := range predictions {
+				riceResidualSums[predictor] += zigZag64(value - prediction)
+			}
+			riceCount++
 			if havePreviousDelta {
 				second := abs64(delta - previousDelta)
 				if second > maxSecond {
@@ -82,6 +101,8 @@ func profileValues[T ~int16 | ~int32](samples []T, segmentSamples int) signalPro
 				secondHistogram[bits.Len64(second)]++
 				secondCount++
 			}
+			previousPreviousPreviousValue, havePreviousPreviousPreviousValue = previousPreviousValue, havePreviousPreviousValue
+			previousPreviousValue, havePreviousPreviousValue = previousValue, true
 			previousValue, previousDelta, havePreviousDelta = value, delta, true
 			count++
 		}
@@ -99,6 +120,7 @@ func profileValues[T ~int16 | ~int32](samples []T, segmentSamples int) signalPro
 		}
 	}
 	segmentMeanBits, segmentP90Bits := summarizeSampledSegmentWidths(sampledSegmentBits[:sampledSegments])
+	riceBitsPermille := bestRiceBitsPermille(riceResidualSums, riceCount)
 
 	return signalProfile{
 		rangeBits:            uint8(bits.Len64(uint64(maxValue - minValue))),
@@ -109,8 +131,44 @@ func profileValues[T ~int16 | ~int32](samples []T, segmentSamples int) signalPro
 		segmentDeltaMeanBits: segmentMeanBits,
 		segmentDeltaP90Bits:  segmentP90Bits,
 		zeroPermille:         uint16(1000 * zero / max64(count, 1)),
+		deltaRepeatPermille:  uint16(1000 * secondHistogram[0] / uint32(max64(secondCount, 1))),
 		secondRatioPermille:  uint16(min64(65535, 1000*secondAbs/max64(firstAbs, 1))),
+		riceBitsPermille:     riceBitsPermille,
 	}
+}
+
+func signedBitWidth(unsigned uint8) uint8 {
+	if unsigned == 0 {
+		return 0
+	}
+	return unsigned + 1
+}
+
+func zigZag64(value int64) uint64 {
+	return uint64(value<<1) ^ uint64(value>>63)
+}
+
+func bestRiceBitsPermille(residualSums [4]uint64, count uint64) uint32 {
+	if count == 0 {
+		return 0
+	}
+	best := ^uint64(0)
+	for _, residualSum := range residualSums {
+		for k := uint(0); k < 32; k++ {
+			// sum(v)>>k differs from sum(v>>k) by less than count. That bounded
+			// approximation removes 32 updates per predictor from every sampled
+			// transition while retaining the Rice quotient/remainder cost shape.
+			cost := count*(uint64(k)+1) + (residualSum >> k)
+			if cost < best {
+				best = cost
+			}
+		}
+	}
+	bitsPermille := best * 1000 / count
+	if bitsPermille > uint64(^uint32(0)) {
+		return ^uint32(0)
+	}
+	return uint32(bitsPermille)
 }
 
 func updateSampledSegmentWidth(ids []int, widths []uint8, count *int, id int, width uint8) {
@@ -194,7 +252,9 @@ func profileDrifted(a, b signalProfile) bool {
 		absInt(int(a.segmentDeltaMeanBits)-int(b.segmentDeltaMeanBits)) > 2 ||
 		absInt(int(a.segmentDeltaP90Bits)-int(b.segmentDeltaP90Bits)) > 2 ||
 		absInt(int(a.zeroPermille)-int(b.zeroPermille)) > 180 ||
+		absInt(int(a.deltaRepeatPermille)-int(b.deltaRepeatPermille)) > 180 ||
 		absInt(int(a.secondRatioPermille)-int(b.secondRatioPermille)) > 300 ||
+		absInt(int(a.riceBitsPermille)-int(b.riceBitsPermille)) > 2000 ||
 		absInt(int(a.crossPermille)-int(b.crossPermille)) > 180
 }
 
@@ -208,13 +268,16 @@ func blendProfile(a, b signalProfile) signalProfile {
 		segmentDeltaMeanBits: blendUint8(a.segmentDeltaMeanBits, b.segmentDeltaMeanBits),
 		segmentDeltaP90Bits:  blendUint8(a.segmentDeltaP90Bits, b.segmentDeltaP90Bits),
 		zeroPermille:         blendUint16(a.zeroPermille, b.zeroPermille),
+		deltaRepeatPermille:  blendUint16(a.deltaRepeatPermille, b.deltaRepeatPermille),
 		secondRatioPermille:  blendUint16(a.secondRatioPermille, b.secondRatioPermille),
 		crossPermille:        blendUint16(a.crossPermille, b.crossPermille),
+		riceBitsPermille:     blendUint32(a.riceBitsPermille, b.riceBitsPermille),
 	}
 }
 
 func blendUint8(a, b uint8) uint8    { return uint8((uint16(a)*3 + uint16(b)) / 4) }
 func blendUint16(a, b uint16) uint16 { return uint16((uint32(a)*3 + uint32(b)) / 4) }
+func blendUint32(a, b uint32) uint32 { return uint32((uint64(a)*3 + uint64(b)) / 4) }
 
 func abs64(v int64) uint64 {
 	if v < 0 {
