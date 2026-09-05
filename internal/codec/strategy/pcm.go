@@ -186,6 +186,17 @@ func encodeEstimatedPCMPlans(plans []estimatedPCMPlan, policy BestPolicy, prefer
 		byAlgorithm[plan.algo] = plan
 	}
 	ranked := rankPayloadEstimates(estimates, policy, preferred)
+	if len(ranked) > 1 && ranked[0].algo == wire.AlgoLPCRice {
+		// LPC has an exact estimate, while Delta+Best may become dramatically
+		// smaller after its fixed-width stream is compressed. Always put Delta
+		// in the challenger slot so an exact LPC estimate cannot mask that gain.
+		for index := 1; index < len(ranked); index++ {
+			if ranked[index].algo == wire.AlgoDeltaBitPack {
+				ranked[1], ranked[index] = ranked[index], ranked[1]
+				break
+			}
+		}
+	}
 	var firstErr error
 	var encoded []encodedPCMPlan
 	primaryRank := -1
@@ -201,7 +212,8 @@ func encodeEstimatedPCMPlans(plans []estimatedPCMPlan, policy BestPolicy, prefer
 		encoded = append(encoded, encodedPCMPlan{candidate: pcmCandidate{payload: payload, algo: algo}, planned: estimate.algo, estimate: estimate.bytes})
 		if primaryRank < 0 {
 			primaryRank = index
-			if !shouldValidatePCMChallenger(ranked, index, len(payload), byAlgorithm[wire.AlgoNone].bytes) {
+			forceDeltaValidation := estimate.algo == wire.AlgoLPCRice && index+1 < len(ranked) && ranked[index+1].algo == wire.AlgoDeltaBitPack
+			if !forceDeltaValidation && !shouldValidatePCMChallenger(ranked, index, len(payload), byAlgorithm[wire.AlgoNone].bytes) {
 				break
 			}
 			continue

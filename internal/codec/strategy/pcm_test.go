@@ -131,6 +131,37 @@ func TestEstimatedPlanValidatesLargePredictionError(t *testing.T) {
 	}
 }
 
+func TestBestPoliciesValidateDeltaAgainstExactLPC(t *testing.T) {
+	for _, testCase := range []struct {
+		name   string
+		policy BestPolicy
+	}{{"smallest", BestPolicySmallest}, {"balanced", BestPolicyBalanced}} {
+		t.Run(testCase.name, func(t *testing.T) {
+			encoded := make(map[wire.Algo]int)
+			plans := []estimatedPCMPlan{
+				{payloadEstimate: payloadEstimate{algo: wire.AlgoNone, bytes: 2000}, encode: countingEncoder(encoded, wire.AlgoNone, 2000)},
+				{payloadEstimate: payloadEstimate{algo: wire.AlgoLPCRice, bytes: 900}, encode: countingEncoder(encoded, wire.AlgoLPCRice, 900)},
+				{payloadEstimate: payloadEstimate{algo: wire.AlgoPredictiveRice, bytes: 1000}, encode: countingEncoder(encoded, wire.AlgoPredictiveRice, 1000)},
+				{payloadEstimate: payloadEstimate{algo: wire.AlgoDeltaBitPack, bytes: 1200}, encode: func() ([]byte, wire.Algo, error) {
+					encoded[wire.AlgoDeltaBitPack]++
+					return make([]byte, 100), wire.AlgoZstd, nil
+				}},
+			}
+
+			result, err := encodeEstimatedPCMPlans(plans, testCase.policy, wire.AlgoNone)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if result.algo != wire.AlgoZstd || len(result.payload) != 100 {
+				t.Fatalf("selected %s/%d", result.algo, len(result.payload))
+			}
+			if encoded[wire.AlgoLPCRice] != 1 || encoded[wire.AlgoDeltaBitPack] != 1 || encoded[wire.AlgoPredictiveRice] != 0 {
+				t.Fatalf("encoder calls = %#v", encoded)
+			}
+		})
+	}
+}
+
 func countingEncoder(calls map[wire.Algo]int, algo wire.Algo, size int) func() ([]byte, wire.Algo, error) {
 	return func() ([]byte, wire.Algo, error) {
 		calls[algo]++
