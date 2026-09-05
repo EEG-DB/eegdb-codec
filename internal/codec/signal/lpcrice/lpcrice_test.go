@@ -3,11 +3,44 @@ package lpcrice
 import (
 	"encoding/binary"
 	"math"
+	"math/rand"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
+
+func benchmarkSamples(count int) []int32 {
+	samples := make([]int32, count)
+	for i := range samples {
+		samples[i] = int32(200000*math.Sin(float64(i)*0.017) + 50000*math.Sin(float64(i)*0.061))
+	}
+	return samples
+}
+
+func BenchmarkEncodeInt32(b *testing.B) {
+	samples := benchmarkSamples(30_000)
+	b.ReportAllocs()
+	b.SetBytes(int64(len(samples) * 3))
+	for b.Loop() {
+		_, err := EncodeInt32(samples)
+		if err != nil {
+			b.Fatal(err)
+		}
+	}
+}
+
+func BenchmarkInt32Size(b *testing.B) {
+	samples := benchmarkSamples(30_000)
+	b.ReportAllocs()
+	b.SetBytes(int64(len(samples) * 3))
+	for b.Loop() {
+		_, err := Int32Size(samples)
+		if err != nil {
+			b.Fatal(err)
+		}
+	}
+}
 
 func TestInt16RoundTripAndRange(t *testing.T) {
 	samples := make([]int16, 1700)
@@ -61,6 +94,32 @@ func TestSizeMatchesEncodedPayload(t *testing.T) {
 	payload, err := EncodeInt16(samples)
 	require.NoError(t, err)
 	assert.Equal(t, len(payload), size)
+}
+
+func TestChooseKMatchesExhaustiveSearch(t *testing.T) {
+	rng := rand.New(rand.NewSource(42))
+	for trial := 0; trial < 100; trial++ {
+		values := make([]uint64, rng.Intn(700))
+		for i := range values {
+			values[i] = uint64(rng.Int63n(1 << uint(rng.Intn(31))))
+		}
+		maxK := uint8(rng.Intn(32))
+		gotK, gotBits := chooseKAndBitCost(values, maxK)
+		wantK := chooseKExhaustive(values, maxK)
+		assert.Equal(t, wantK, gotK)
+		assert.Equal(t, encodedBitCost(values, wantK), gotBits)
+	}
+}
+
+func chooseKExhaustive(values []uint64, maxK uint8) uint8 {
+	var bestK uint8
+	bestBits := ^uint64(0)
+	for k := uint8(0); k <= maxK; k++ {
+		if cost := encodedBitCost(values, k); cost < bestBits {
+			bestK, bestBits = k, cost
+		}
+	}
+	return bestK
 }
 
 func TestRejectsCorruptPayload(t *testing.T) {

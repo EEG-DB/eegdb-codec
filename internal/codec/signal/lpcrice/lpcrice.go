@@ -141,11 +141,13 @@ func encodedSize(samples []int32, maxK uint8) (int, error) {
 func choosePartition(samples []int32, maxK uint8) partitionEncoding {
 	bias := partitionMean(samples)
 	best := makeCandidate(samples, bias, []int16{1 << lpcCoefficientShift}, maxK)
+	maxOrder := min(lpcOrders[len(lpcOrders)-1], len(samples)-1)
+	autocorrelation := partitionAutocorrelation(samples, bias, maxOrder)
 	for _, order := range lpcOrders[1:] {
 		if order >= len(samples) {
 			break
 		}
-		coefficients, ok := estimateCoefficients(samples, bias, order)
+		coefficients, ok := estimateCoefficients(autocorrelation, order)
 		if !ok {
 			continue
 		}
@@ -166,7 +168,7 @@ func makeCandidate(samples []int32, bias int32, coefficients []int16, maxK uint8
 		prediction := predict(samples, i, bias, coefficients)
 		residuals = append(residuals, zigZagEncode(int64(samples[i])-prediction))
 	}
-	k := chooseK(residuals, maxK)
+	k, bitCost := chooseKAndBitCost(residuals, maxK)
 	return partitionEncoding{
 		order:        order,
 		k:            k,
@@ -174,7 +176,7 @@ func makeCandidate(samples []int32, bias int32, coefficients []int16, maxK uint8
 		coefficients: coefficients,
 		warmup:       append([]int32(nil), samples[:order]...),
 		residuals:    residuals,
-		bitCost:      encodedBitCost(residuals, k),
+		bitCost:      bitCost,
 	}
 }
 
@@ -186,17 +188,23 @@ func partitionMean(samples []int32) int32 {
 	return int32(sum / int64(len(samples)))
 }
 
-// estimateCoefficients solves the autocorrelation normal equations with the
-// Levinson-Durbin recursion, then stores a fixed-point predictor in the stream.
-func estimateCoefficients(samples []int32, bias int32, order int) ([]int16, bool) {
-	r := make([]float64, order+1)
-	for lag := 0; lag <= order; lag++ {
+// partitionAutocorrelation computes every lag once so evaluating multiple LPC
+// orders does not repeatedly scan the same partition.
+func partitionAutocorrelation(samples []int32, bias int32, maxOrder int) []float64 {
+	r := make([]float64, maxOrder+1)
+	for lag := 0; lag <= maxOrder; lag++ {
 		for i := lag; i < len(samples); i++ {
 			x := float64(int64(samples[i]) - int64(bias))
 			y := float64(int64(samples[i-lag]) - int64(bias))
 			r[lag] += x * y
 		}
 	}
+	return r
+}
+
+// estimateCoefficients solves the autocorrelation normal equations with the
+// Levinson-Durbin recursion, then stores a fixed-point predictor in the stream.
+func estimateCoefficients(r []float64, order int) ([]int16, bool) {
 	if r[0] <= 0 || math.IsInf(r[0], 0) {
 		return nil, false
 	}
@@ -329,16 +337,20 @@ func decodeRange(payload []byte, numSamples, start, end int) ([]int32, error) {
 	return out, nil
 }
 
-func chooseK(values []uint64, maxK uint8) uint8 {
+func chooseKAndBitCost(values []uint64, maxK uint8) (uint8, uint64) {
 	var bestK uint8
 	bestBits := ^uint64(0)
 	for k := uint8(0); k <= maxK; k++ {
+		// Future k values cannot beat their quotient-free lower bound.
+		if uint64(len(values))*(uint64(k)+1) >= bestBits {
+			break
+		}
 		cost := encodedBitCost(values, k)
 		if cost < bestBits {
 			bestK, bestBits = k, cost
 		}
 	}
-	return bestK
+	return bestK, bestBits
 }
 
 func encodedBitCost(values []uint64, k uint8) uint64 {
