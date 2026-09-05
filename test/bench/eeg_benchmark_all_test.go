@@ -1,7 +1,6 @@
 package bench_test
 
 import (
-	"github.com/eegdb/eegdb-codec/pkg/codec"
 	"math"
 	"testing"
 
@@ -10,6 +9,8 @@ import (
 	"github.com/eegdb/eegdb-codec/internal/codec/signal/deltabp"
 	"github.com/eegdb/eegdb-codec/internal/codec/signal/framebp"
 	"github.com/eegdb/eegdb-codec/internal/codec/signal/gorilla"
+	"github.com/eegdb/eegdb-codec/internal/codec/signal/lpcrice"
+	"github.com/eegdb/eegdb-codec/pkg/codec"
 	"github.com/eegdb/eegdb-codec/pkg/wire"
 )
 
@@ -27,6 +28,14 @@ func benchmarkAdditionalEEGCodecs(b *testing.B, channels [][]int16, ids []uint16
 			encode: func(samples []int16) ([]byte, wire.Algo, error) {
 				p, err := deltabp.EncodeSegmentedInt16(samples, segmentSize)
 				return p, wire.AlgoDeltaBitPack, err
+			},
+			decode: codec.DecodeInt16SamplesRange,
+		},
+		{
+			name: "lpc-rice",
+			encode: func(samples []int16) ([]byte, wire.Algo, error) {
+				p, err := lpcrice.EncodeInt16(samples)
+				return p, wire.AlgoLPCRice, err
 			},
 			decode: codec.DecodeInt16SamplesRange,
 		},
