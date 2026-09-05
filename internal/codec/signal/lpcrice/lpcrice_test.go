@@ -96,6 +96,34 @@ func TestSizeMatchesEncodedPayload(t *testing.T) {
 	assert.Equal(t, len(payload), size)
 }
 
+func TestPreparedInt32MatchesDirectEncoding(t *testing.T) {
+	samples := benchmarkSamples(4097)
+	prepared, err := PrepareInt32(samples)
+	require.NoError(t, err)
+
+	preparedPayload := prepared.Encode()
+	directPayload, err := EncodeInt32(samples)
+	require.NoError(t, err)
+	assert.Equal(t, directPayload, preparedPayload)
+	assert.Equal(t, len(preparedPayload), prepared.EncodedSize())
+
+	decoded, err := DecodeInt32Range(preparedPayload, len(samples), 503, 3001)
+	require.NoError(t, err)
+	assert.Equal(t, samples[503:3001], decoded)
+}
+
+func BenchmarkPreparedInt32Encode(b *testing.B) {
+	prepared, err := PrepareInt32(benchmarkSamples(30_000))
+	if err != nil {
+		b.Fatal(err)
+	}
+	b.ReportAllocs()
+	b.SetBytes(30_000 * 3)
+	for b.Loop() {
+		_ = prepared.Encode()
+	}
+}
+
 func TestChooseKMatchesExhaustiveSearch(t *testing.T) {
 	rng := rand.New(rand.NewSource(42))
 	for trial := 0; trial < 100; trial++ {

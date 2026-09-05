@@ -20,31 +20,39 @@ var lpcOrders = [...]int{1, 2, 4, 8, 12}
 // EncodeInt16 encodes signed 16-bit samples as independently decodable LPC
 // partitions with Rice-coded residuals.
 func EncodeInt16(samples []int16) ([]byte, error) {
-	values := make([]int32, len(samples))
-	for i, value := range samples {
-		values[i] = int32(value)
+	prepared, err := PrepareInt16(samples)
+	if err != nil {
+		return nil, err
 	}
-	return encode(values, 16)
+	return prepared.Encode(), nil
 }
 
 // EncodeInt32 encodes signed integer samples. EEGDB uses this entry point for
 // 24-bit samples held in int32 values.
 func EncodeInt32(samples []int32) ([]byte, error) {
-	return encode(samples, 31)
+	prepared, err := PrepareInt32(samples)
+	if err != nil {
+		return nil, err
+	}
+	return prepared.Encode(), nil
 }
 
 // Int16Size returns the exact encoded size without retaining a payload.
 func Int16Size(samples []int16) (int, error) {
-	values := make([]int32, len(samples))
-	for i, value := range samples {
-		values[i] = int32(value)
+	prepared, err := PrepareInt16(samples)
+	if err != nil {
+		return 0, err
 	}
-	return encodedSize(values, 16)
+	return prepared.EncodedSize(), nil
 }
 
 // Int32Size returns the exact encoded size without retaining a payload.
 func Int32Size(samples []int32) (int, error) {
-	return encodedSize(samples, 31)
+	prepared, err := PrepareInt32(samples)
+	if err != nil {
+		return 0, err
+	}
+	return prepared.EncodedSize(), nil
 }
 
 // DecodeInt16Range decodes the half-open sample range [start,end).
@@ -73,12 +81,40 @@ type partitionEncoding struct {
 	k            uint8
 	bias         int32
 	coefficients []int16
-	warmup       []int32
 	residuals    []uint64
 	bitCost      uint64
 }
 
-func encode(samples []int32, maxK uint8) ([]byte, error) {
+type preparedPartition struct {
+	start, end int
+	encoding   partitionEncoding
+}
+
+// Prepared is an analyzed LPC-Rice payload. Callers may inspect its exact size
+// and later encode it without repeating coefficient or residual analysis. The
+// source samples must not be mutated until Encode returns.
+type Prepared struct {
+	samples    []int32
+	maxK       uint8
+	partitions []preparedPartition
+	size       int
+}
+
+// PrepareInt16 analyzes signed 16-bit samples for LPC-Rice encoding.
+func PrepareInt16(samples []int16) (*Prepared, error) {
+	values := make([]int32, len(samples))
+	for i, value := range samples {
+		values[i] = int32(value)
+	}
+	return prepare(values, 16)
+}
+
+// PrepareInt32 analyzes INT24-domain samples held in int32 values.
+func PrepareInt32(samples []int32) (*Prepared, error) {
+	return prepare(samples, 31)
+}
+
+func prepare(samples []int32, maxK uint8) (*Prepared, error) {
 	if len(samples) == 0 {
 		return nil, fmt.Errorf("empty LPC-Rice samples")
 	}
@@ -86,23 +122,50 @@ func encode(samples []int32, maxK uint8) ([]byte, error) {
 		return nil, fmt.Errorf("LPC-Rice input exceeds wire limits")
 	}
 	parts := (len(samples) + lpcRicePartitionSize - 1) / lpcRicePartitionSize
-	out := make([]byte, lpcHeaderSize)
-	copy(out[:4], lpcRiceMagic)
-	out[4], out[5] = lpcRiceVersion, maxK
-	binary.LittleEndian.PutUint16(out[6:8], lpcRicePartitionSize)
-	binary.LittleEndian.PutUint32(out[8:12], uint32(len(samples)))
-	binary.LittleEndian.PutUint32(out[12:16], uint32(parts))
-
+	prepared := &Prepared{
+		samples:    samples,
+		maxK:       maxK,
+		partitions: make([]preparedPartition, 0, parts),
+		size:       lpcHeaderSize,
+	}
 	for start := 0; start < len(samples); start += lpcRicePartitionSize {
 		end := min(start+lpcRicePartitionSize, len(samples))
 		candidate := choosePartition(samples[start:end], maxK)
+		prepared.partitions = append(prepared.partitions, preparedPartition{start: start, end: end, encoding: candidate})
+		prepared.size += lpcPartitionHeader + candidate.order*6 + int((candidate.bitCost+7)/8)
+	}
+	return prepared, nil
+}
+
+// EncodedSize returns the exact wire payload size.
+func (prepared *Prepared) EncodedSize() int {
+	if prepared == nil {
+		return 0
+	}
+	return prepared.size
+}
+
+// Encode materializes the analyzed LPC-Rice payload.
+func (prepared *Prepared) Encode() []byte {
+	if prepared == nil {
+		return nil
+	}
+	out := make([]byte, lpcHeaderSize, prepared.size)
+	copy(out[:4], lpcRiceMagic)
+	out[4], out[5] = lpcRiceVersion, prepared.maxK
+	binary.LittleEndian.PutUint16(out[6:8], lpcRicePartitionSize)
+	binary.LittleEndian.PutUint32(out[8:12], uint32(len(prepared.samples)))
+	binary.LittleEndian.PutUint32(out[12:16], uint32(len(prepared.partitions)))
+
+	for _, partition := range prepared.partitions {
+		candidate := partition.encoding
 		writer := bitWriter{}
 		for _, residual := range candidate.residuals {
 			writeRice(&writer, residual, candidate.k)
 		}
 		bits := writer.bytes()
 		header := make([]byte, lpcPartitionHeader)
-		binary.LittleEndian.PutUint16(header[0:2], uint16(end-start))
+		binary.LittleEndian.PutUint16(header[0:2], uint16(partition.end-partition.start))
 		header[2], header[3] = uint8(candidate.order), candidate.k
 		binary.LittleEndian.PutUint32(header[4:8], uint32(candidate.bias))
 		binary.LittleEndian.PutUint32(header[8:12], uint32(len(bits)))
@@ -112,30 +175,14 @@ func encode(samples []int32, maxK uint8) ([]byte, error) {
 			binary.LittleEndian.PutUint16(encoded[:], uint16(coefficient))
 			out = append(out, encoded[:]...)
 		}
-		for _, value := range candidate.warmup {
+		for _, value := range prepared.samples[partition.start : partition.start+candidate.order] {
 			var encoded [4]byte
 			binary.LittleEndian.PutUint32(encoded[:], uint32(value))
 			out = append(out, encoded[:]...)
 		}
 		out = append(out, bits...)
 	}
-	return out, nil
-}
-
-func encodedSize(samples []int32, maxK uint8) (int, error) {
-	if len(samples) == 0 {
-		return 0, fmt.Errorf("empty LPC-Rice samples")
-	}
-	if uint64(len(samples)) > math.MaxUint32 {
-		return 0, fmt.Errorf("LPC-Rice input exceeds wire limits")
-	}
-	size := lpcHeaderSize
-	for start := 0; start < len(samples); start += lpcRicePartitionSize {
-		end := min(start+lpcRicePartitionSize, len(samples))
-		candidate := choosePartition(samples[start:end], maxK)
-		size += lpcPartitionHeader + candidate.order*6 + int((candidate.bitCost+7)/8)
-	}
-	return size, nil
+	return out
 }
 
 func choosePartition(samples []int32, maxK uint8) partitionEncoding {
@@ -174,7 +221,6 @@ func makeCandidate(samples []int32, bias int32, coefficients []int16, maxK uint8
 		k:            k,
 		bias:         bias,
 		coefficients: coefficients,
-		warmup:       append([]int32(nil), samples[:order]...),
 		residuals:    residuals,
 		bitCost:      bitCost,
 	}
