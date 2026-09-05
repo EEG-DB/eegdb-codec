@@ -128,9 +128,11 @@ func TestAdaptivePartitionSize(t *testing.T) {
 		payload, err := EncodeInt32(samples)
 		require.NoError(t, err)
 		assert.Equal(t, uint16(selectPartitionSize(samples)), binary.LittleEndian.Uint16(payload[6:8]))
-		decoded, err := DecodeInt32Range(payload, len(samples), 203, 7011)
-		require.NoError(t, err)
-		assert.Equal(t, samples[203:7011], decoded)
+		for _, bounds := range [][2]int{{0, 1}, {3, 10}, {203, 7011}, {9999, 10000}} {
+			decoded, err := DecodeInt32Range(payload, len(samples), bounds[0], bounds[1])
+			require.NoError(t, err)
+			assert.Equal(t, samples[bounds[0]:bounds[1]], decoded)
+		}
 	}
 }
 

@@ -376,14 +376,14 @@ func decodeRange(payload []byte, numSamples, start, end int) ([]int32, error) {
 		if count <= 0 || count > partSize || order <= 0 || order > 12 || order > count || k > maxK || metadataLen > len(payload)-offset {
 			return nil, fmt.Errorf("invalid LPC-Rice partition %d", partition)
 		}
-		coefficients := make([]int16, order)
-		for i := range coefficients {
+		var coefficients [12]int16
+		for i := 0; i < order; i++ {
 			coefficients[i] = int16(binary.LittleEndian.Uint16(payload[offset+i*2 : offset+i*2+2]))
 		}
 		offset += order * 2
-		warmup := make([]int32, order)
-		for i := range warmup {
-			warmup[i] = int32(binary.LittleEndian.Uint32(payload[offset+i*4 : offset+i*4+4]))
+		var history [12]int32
+		for i := 0; i < order; i++ {
+			history[i] = int32(binary.LittleEndian.Uint32(payload[offset+i*4 : offset+i*4+4]))
 		}
 		offset += order * 4
 		if byteLen > len(payload)-offset {
@@ -395,21 +395,29 @@ func decodeRange(payload []byte, numSamples, start, end int) ([]int32, error) {
 		}
 		if partitionEnd > start && sample < end {
 			lo, hi := max(start-sample, 0), min(end-sample, count)
-			values := make([]int32, hi)
-			copy(values, warmup[:min(len(warmup), hi)])
+			for i := lo; i < min(order, hi); i++ {
+				out = append(out, history[i])
+			}
 			reader := bitReader{data: payload[offset : offset+byteLen]}
+			nextHistory := 0
 			for i := order; i < hi; i++ {
 				mapped, err := readRice(&reader, k)
 				if err != nil {
 					return nil, err
 				}
-				value := predict(values, i, bias, coefficients) + zigZagDecode(mapped)
+				value := predictHistory(history[:order], nextHistory, bias, coefficients[:order]) + zigZagDecode(mapped)
 				if value < math.MinInt32 || value > math.MaxInt32 {
 					return nil, fmt.Errorf("LPC-Rice decoded value exceeds int32")
 				}
-				values[i] = int32(value)
+				history[nextHistory] = int32(value)
+				nextHistory++
+				if nextHistory == order {
+					nextHistory = 0
+				}
+				if i >= lo {
+					out = append(out, int32(value))
+				}
 			}
-			out = append(out, values[lo:hi]...)
 		}
 		offset += byteLen
 		sample = partitionEnd
@@ -418,6 +426,29 @@ func decodeRange(payload []byte, numSamples, start, end int) ([]int32, error) {
 		return nil, fmt.Errorf("LPC-Rice payload length or sample count mismatch")
 	}
 	return out, nil
+}
+
+func predictHistory(history []int32, next int, bias int32, coefficients []int16) int64 {
+	var sum int64
+	position := next - 1
+	if position < 0 {
+		position = len(history) - 1
+	}
+	for _, coefficient := range coefficients {
+		centered := int64(history[position]) - int64(bias)
+		sum += int64(coefficient) * centered
+		position--
+		if position < 0 {
+			position = len(history) - 1
+		}
+	}
+	half := int64(1 << (lpcCoefficientShift - 1))
+	if sum >= 0 {
+		sum = (sum + half) >> lpcCoefficientShift
+	} else {
+		sum = -((-sum + half) >> lpcCoefficientShift)
+	}
+	return int64(bias) + sum
 }
 
 func chooseKAndBitCost(values []uint64, maxK uint8) (uint8, uint64) {
