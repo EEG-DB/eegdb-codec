@@ -161,6 +161,29 @@ func TestChooseKMatchesExhaustiveSearch(t *testing.T) {
 	}
 }
 
+func TestBitWriterBulkOperationsMatchSingleBitWrites(t *testing.T) {
+	for initialBits := uint8(0); initialBits < 8; initialBits++ {
+		for zeros := uint64(0); zeros < 40; zeros++ {
+			for bits := uint8(0); bits <= 31; bits++ {
+				var bulk, single bitWriter
+				for i := uint8(0); i < initialBits; i++ {
+					bulk.write(i%2 == 0)
+					single.write(i%2 == 0)
+				}
+				bulk.writeZeros(zeros)
+				bulk.writeBits(0x6db6db6d, bits)
+				for i := uint64(0); i < zeros; i++ {
+					single.write(false)
+				}
+				for i := uint8(0); i < bits; i++ {
+					single.write(0x6db6db6d&(uint64(1)<<i) != 0)
+				}
+				assert.Equal(t, single.bytes(), bulk.bytes(), "initial=%d zeros=%d bits=%d", initialBits, zeros, bits)
+			}
+		}
+	}
+}
+
 func chooseKExhaustive(values []uint64, maxK uint8) uint8 {
 	var bestK uint8
 	bestBits := ^uint64(0)

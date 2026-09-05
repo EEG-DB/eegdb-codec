@@ -450,13 +450,9 @@ func encodedBitCost(values []uint64, k uint8) uint64 {
 
 func writeRice(writer *bitWriter, value uint64, k uint8) {
 	quotient := value >> k
-	for i := uint64(0); i < quotient; i++ {
-		writer.write(false)
-	}
-	writer.write(true)
-	for i := uint8(0); i < k; i++ {
-		writer.write(value&(uint64(1)<<i) != 0)
-	}
+	writer.writeZeros(quotient)
+	writer.writeBits(1, 1)
+	writer.writeBits(value, k)
 }
 
 func readRice(reader *bitReader, k uint8) (uint64, error) {
@@ -501,6 +497,38 @@ func (writer *bitWriter) write(value bool) {
 	if writer.used == 8 {
 		writer.buffer = append(writer.buffer, writer.current)
 		writer.current, writer.used = 0, 0
+	}
+}
+
+func (writer *bitWriter) writeZeros(count uint64) {
+	if writer.used != 0 {
+		fill := min(count, uint64(8-writer.used))
+		writer.used += uint8(fill)
+		count -= fill
+		if writer.used == 8 {
+			writer.buffer = append(writer.buffer, writer.current)
+			writer.current, writer.used = 0, 0
+		}
+	}
+	if bytes := count / 8; bytes > 0 {
+		writer.buffer = append(writer.buffer, make([]byte, int(bytes))...)
+		count -= bytes * 8
+	}
+	writer.used += uint8(count)
+}
+
+func (writer *bitWriter) writeBits(value uint64, count uint8) {
+	for count > 0 {
+		bits := min(count, 8-writer.used)
+		mask := uint64(1<<bits) - 1
+		writer.current |= byte(value&mask) << writer.used
+		writer.used += bits
+		value >>= bits
+		count -= bits
+		if writer.used == 8 {
+			writer.buffer = append(writer.buffer, writer.current)
+			writer.current, writer.used = 0, 0
+		}
 	}
 }
 
