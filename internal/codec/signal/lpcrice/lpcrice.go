@@ -159,17 +159,17 @@ func (prepared *Prepared) Encode() []byte {
 
 	for _, partition := range prepared.partitions {
 		candidate := partition.encoding
-		writer := bitWriter{}
+		writer := bitWriter{buffer: make([]byte, 0, (candidate.bitCost+7)/8)}
 		for _, residual := range candidate.residuals {
 			writeRice(&writer, residual, candidate.k)
 		}
 		bits := writer.bytes()
-		header := make([]byte, lpcPartitionHeader)
+		var header [lpcPartitionHeader]byte
 		binary.LittleEndian.PutUint16(header[0:2], uint16(partition.end-partition.start))
 		header[2], header[3] = uint8(candidate.order), candidate.k
 		binary.LittleEndian.PutUint32(header[4:8], uint32(candidate.bias))
 		binary.LittleEndian.PutUint32(header[8:12], uint32(len(bits)))
-		out = append(out, header...)
+		out = append(out, header[:]...)
 		for _, coefficient := range candidate.coefficients {
 			var encoded [2]byte
 			binary.LittleEndian.PutUint16(encoded[:], uint16(coefficient))
