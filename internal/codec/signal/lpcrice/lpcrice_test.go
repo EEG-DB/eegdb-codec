@@ -68,7 +68,8 @@ func TestInt32RoundTripWithLimitsAndPartitions(t *testing.T) {
 	samples[0], samples[511], samples[512] = math.MinInt32, math.MaxInt32, math.MinInt32
 	payload, err := EncodeInt32(samples)
 	require.NoError(t, err)
-	assert.Equal(t, uint32(3), binary.LittleEndian.Uint32(payload[12:16]))
+	partitionSize := int(binary.LittleEndian.Uint16(payload[6:8]))
+	assert.Equal(t, uint32((len(samples)+partitionSize-1)/partitionSize), binary.LittleEndian.Uint32(payload[12:16]))
 
 	decoded, err := DecodeInt32Range(payload, len(samples), 500, 530)
 	require.NoError(t, err)
@@ -76,7 +77,7 @@ func TestInt32RoundTripWithLimitsAndPartitions(t *testing.T) {
 }
 
 func TestLPCSelectsHigherOrderForSmoothSignal(t *testing.T) {
-	samples := make([]int32, lpcRicePartitionSize)
+	samples := make([]int32, 512)
 	for i := range samples {
 		samples[i] = int32(10000*math.Sin(float64(i)*0.025) + 3000*math.Sin(float64(i)*0.071))
 	}
@@ -110,6 +111,27 @@ func TestPreparedInt32MatchesDirectEncoding(t *testing.T) {
 	decoded, err := DecodeInt32Range(preparedPayload, len(samples), 503, 3001)
 	require.NoError(t, err)
 	assert.Equal(t, samples[503:3001], decoded)
+}
+
+func TestAdaptivePartitionSize(t *testing.T) {
+	smooth := benchmarkSamples(10_000)
+	assert.Equal(t, lpcRiceLargePartitionSize, selectPartitionSize(smooth))
+
+	transient := make([]int32, len(smooth))
+	copy(transient, smooth)
+	for i := 4_000; i < 4_030; i++ {
+		transient[i] += int32(200_000 * math.Sin(float64(i)*0.7))
+	}
+	assert.Equal(t, lpcRiceSmallPartitionSize, selectPartitionSize(transient))
+
+	for _, samples := range [][]int32{smooth, transient} {
+		payload, err := EncodeInt32(samples)
+		require.NoError(t, err)
+		assert.Equal(t, uint16(selectPartitionSize(samples)), binary.LittleEndian.Uint16(payload[6:8]))
+		decoded, err := DecodeInt32Range(payload, len(samples), 203, 7011)
+		require.NoError(t, err)
+		assert.Equal(t, samples[203:7011], decoded)
+	}
 }
 
 func BenchmarkPreparedInt32Encode(b *testing.B) {

@@ -7,12 +7,14 @@ import (
 )
 
 const (
-	lpcRiceMagic         = "ELPC"
-	lpcRiceVersion       = 1
-	lpcRicePartitionSize = 512
-	lpcCoefficientShift  = 12
-	lpcHeaderSize        = 16
-	lpcPartitionHeader   = 12
+	lpcRiceMagic              = "ELPC"
+	lpcRiceVersion            = 1
+	lpcRiceSmallPartitionSize = 256
+	lpcRiceLargePartitionSize = 2048
+	lpcRiceRoughnessThreshold = 3.0
+	lpcCoefficientShift       = 12
+	lpcHeaderSize             = 16
+	lpcPartitionHeader        = 12
 )
 
 var lpcOrders = [...]int{1, 2, 4, 8, 12}
@@ -94,10 +96,11 @@ type preparedPartition struct {
 // and later encode it without repeating coefficient or residual analysis. The
 // source samples must not be mutated until Encode returns.
 type Prepared struct {
-	samples    []int32
-	maxK       uint8
-	partitions []preparedPartition
-	size       int
+	samples       []int32
+	maxK          uint8
+	partitionSize int
+	partitions    []preparedPartition
+	size          int
 }
 
 // PrepareInt16 analyzes signed 16-bit samples for LPC-Rice encoding.
@@ -115,21 +118,55 @@ func PrepareInt32(samples []int32) (*Prepared, error) {
 }
 
 func prepare(samples []int32, maxK uint8) (*Prepared, error) {
+	return prepareWithPartitionSize(samples, maxK, selectPartitionSize(samples))
+}
+
+func selectPartitionSize(samples []int32) int {
+	// Large partitions amortize model metadata and improve stationary EEG
+	// compression. A concentrated first-difference peak indicates a transient;
+	// smaller partitions then keep that disturbance out of neighboring models.
+	var total, maximum uint64
+	blocks := 0
+	for start := 0; start < len(samples); start += lpcRiceSmallPartitionSize {
+		end := min(start+lpcRiceSmallPartitionSize, len(samples))
+		var roughness uint64
+		for i := start + 1; i < end; i++ {
+			delta := int64(samples[i]) - int64(samples[i-1])
+			if delta < 0 {
+				delta = -delta
+			}
+			roughness += uint64(delta)
+		}
+		total += roughness
+		maximum = max(maximum, roughness)
+		blocks++
+	}
+	if total > 0 && float64(maximum)*float64(blocks) >= lpcRiceRoughnessThreshold*float64(total) {
+		return lpcRiceSmallPartitionSize
+	}
+	return lpcRiceLargePartitionSize
+}
+
+func prepareWithPartitionSize(samples []int32, maxK uint8, partitionSize int) (*Prepared, error) {
 	if len(samples) == 0 {
 		return nil, fmt.Errorf("empty LPC-Rice samples")
 	}
 	if uint64(len(samples)) > math.MaxUint32 {
 		return nil, fmt.Errorf("LPC-Rice input exceeds wire limits")
 	}
-	parts := (len(samples) + lpcRicePartitionSize - 1) / lpcRicePartitionSize
-	prepared := &Prepared{
-		samples:    samples,
-		maxK:       maxK,
-		partitions: make([]preparedPartition, 0, parts),
-		size:       lpcHeaderSize,
+	if partitionSize <= 0 || partitionSize > math.MaxUint16 {
+		return nil, fmt.Errorf("invalid LPC-Rice partition size %d", partitionSize)
 	}
-	for start := 0; start < len(samples); start += lpcRicePartitionSize {
-		end := min(start+lpcRicePartitionSize, len(samples))
+	parts := (len(samples) + partitionSize - 1) / partitionSize
+	prepared := &Prepared{
+		samples:       samples,
+		maxK:          maxK,
+		partitionSize: partitionSize,
+		partitions:    make([]preparedPartition, 0, parts),
+		size:          lpcHeaderSize,
+	}
+	for start := 0; start < len(samples); start += partitionSize {
+		end := min(start+partitionSize, len(samples))
 		candidate := choosePartition(samples[start:end], maxK)
 		prepared.partitions = append(prepared.partitions, preparedPartition{start: start, end: end, encoding: candidate})
 		prepared.size += lpcPartitionHeader + candidate.order*6 + int((candidate.bitCost+7)/8)
@@ -153,7 +190,7 @@ func (prepared *Prepared) Encode() []byte {
 	out := make([]byte, lpcHeaderSize, prepared.size)
 	copy(out[:4], lpcRiceMagic)
 	out[4], out[5] = lpcRiceVersion, prepared.maxK
-	binary.LittleEndian.PutUint16(out[6:8], lpcRicePartitionSize)
+	binary.LittleEndian.PutUint16(out[6:8], uint16(prepared.partitionSize))
 	binary.LittleEndian.PutUint32(out[8:12], uint32(len(prepared.samples)))
 	binary.LittleEndian.PutUint32(out[12:16], uint32(len(prepared.partitions)))
 
@@ -357,10 +394,11 @@ func decodeRange(payload []byte, numSamples, start, end int) ([]int32, error) {
 			return nil, fmt.Errorf("LPC-Rice has too many samples")
 		}
 		if partitionEnd > start && sample < end {
-			values := make([]int32, count)
-			copy(values, warmup)
+			lo, hi := max(start-sample, 0), min(end-sample, count)
+			values := make([]int32, hi)
+			copy(values, warmup[:min(len(warmup), hi)])
 			reader := bitReader{data: payload[offset : offset+byteLen]}
-			for i := order; i < count; i++ {
+			for i := order; i < hi; i++ {
 				mapped, err := readRice(&reader, k)
 				if err != nil {
 					return nil, err
@@ -371,7 +409,6 @@ func decodeRange(payload []byte, numSamples, start, end int) ([]int32, error) {
 				}
 				values[i] = int32(value)
 			}
-			lo, hi := max(start-sample, 0), min(end-sample, count)
 			out = append(out, values[lo:hi]...)
 		}
 		offset += byteLen
