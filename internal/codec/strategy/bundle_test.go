@@ -29,7 +29,7 @@ func TestBundlePlanEncodesOnlyEstimatedWinner(t *testing.T) {
 	require.Zero(t, calls[wire.AlgoGraphRice])
 }
 
-func TestBundlePlanFallsBackToSeparateOnSelectedEncoderFailure(t *testing.T) {
+func TestBundlePlanTriesChallengerOnSelectedEncoderFailure(t *testing.T) {
 	calls := make(map[wire.Algo]int)
 	estimates := []payloadEstimate{
 		{algo: wire.AlgoNone, bytes: 2000},
@@ -38,13 +38,52 @@ func TestBundlePlanFallsBackToSeparateOnSelectedEncoderFailure(t *testing.T) {
 	}
 	result, err := chooseBundle(block.BlockCodecBest, wire.AlgoNone, 4, 2000, BestPolicySmallest, estimates, func(algo wire.Algo) ([]byte, error) {
 		calls[algo]++
-		return nil, errors.New("encode failed")
+		if algo == wire.AlgoMultiChannelRice {
+			return nil, errors.New("encode failed")
+		}
+		return make([]byte, 950), nil
 	})
 
 	require.NoError(t, err)
-	require.False(t, result.Used)
+	require.True(t, result.Used)
+	require.Equal(t, wire.AlgoGraphRice, result.Algo)
 	require.Equal(t, 1, calls[wire.AlgoMultiChannelRice])
-	require.Zero(t, calls[wire.AlgoGraphRice])
+	require.Equal(t, 1, calls[wire.AlgoGraphRice])
+}
+
+func TestBundlePlanValidatesChallengerAfterLargeEstimateError(t *testing.T) {
+	calls := make(map[wire.Algo]int)
+	estimates := []payloadEstimate{
+		{algo: wire.AlgoNone, bytes: 2000},
+		{algo: wire.AlgoMultiChannelRice, bytes: 900},
+		{algo: wire.AlgoGraphRice, bytes: 1000},
+	}
+	result, err := chooseBundle(block.BlockCodecBest, wire.AlgoNone, 4, 2000, BestPolicySmallest, estimates, func(algo wire.Algo) ([]byte, error) {
+		calls[algo]++
+		if algo == wire.AlgoMultiChannelRice {
+			return make([]byte, 1800), nil
+		}
+		return make([]byte, 950), nil
+	})
+
+	require.NoError(t, err)
+	require.True(t, result.Used)
+	require.Equal(t, wire.AlgoGraphRice, result.Algo)
+	require.Equal(t, 1, calls[wire.AlgoMultiChannelRice])
+	require.Equal(t, 1, calls[wire.AlgoGraphRice])
+}
+
+func TestBundlePlanReturnsErrorWhenEveryBundleEncoderFails(t *testing.T) {
+	estimates := []payloadEstimate{
+		{algo: wire.AlgoNone, bytes: 2000},
+		{algo: wire.AlgoMultiChannelRice, bytes: 900},
+	}
+	result, err := chooseBundle(block.BlockCodecBest, wire.AlgoNone, 4, 2000, BestPolicySmallest, estimates, func(wire.Algo) ([]byte, error) {
+		return nil, errors.New("encode failed")
+	})
+
+	require.ErrorContains(t, err, "encode failed")
+	require.False(t, result.Used)
 }
 
 func TestBundleEstimateTracksCorrelatedEncodingLayouts(t *testing.T) {

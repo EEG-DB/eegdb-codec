@@ -1,11 +1,20 @@
 package strategy
 
 import (
+	"fmt"
+	"sort"
+
 	"github.com/eegdb/eegdb-codec/internal/codec/block"
 	"github.com/eegdb/eegdb-codec/internal/codec/format/flac"
 	"github.com/eegdb/eegdb-codec/internal/codec/multichannel"
 	"github.com/eegdb/eegdb-codec/pkg/wire"
 )
+
+type encodedBundlePlan struct {
+	payload []byte
+	algo    wire.Algo
+	bytes   int
+}
 
 // BundleEncoding is the winning multi-channel candidate. Used is false when
 // separate per-channel payloads are no larger than every eligible bundle.
@@ -98,16 +107,75 @@ func chooseBundle(policy block.BlockCodec, preferred wire.Algo, channelCount, ma
 		estimates = filtered
 	}
 	ranked := rankPayloadEstimates(estimates, bestPolicy, preferred)
-	if len(ranked) == 0 || ranked[0].algo == wire.AlgoNone {
+	var firstErr error
+	bundleSucceeded := false
+	encoded := make([]encodedBundlePlan, 0, 2)
+	primaryRank := -1
+	for index, estimate := range ranked {
+		plan := encodedBundlePlan{algo: estimate.algo, bytes: maxEncodedBytes}
+		if estimate.algo != wire.AlgoNone {
+			payload, err := encode(estimate.algo)
+			if err != nil {
+				if firstErr == nil {
+					firstErr = err
+				}
+				continue
+			}
+			if len(payload) == 0 {
+				if firstErr == nil {
+					firstErr = fmt.Errorf("bundle encoder %s returned an empty payload", estimate.algo)
+				}
+				continue
+			}
+			plan.payload = payload
+			plan.bytes = len(payload) + channelCount*flac.BundleChannelDescSize
+			bundleSucceeded = true
+		}
+		encoded = append(encoded, plan)
+		if primaryRank < 0 {
+			primaryRank = index
+			if !shouldValidatePCMChallenger(ranked, index, plan.bytes, maxEncodedBytes) {
+				break
+			}
+			continue
+		}
+		break
+	}
+	if len(encoded) == 0 {
+		if firstErr != nil {
+			return BundleEncoding{}, firstErr
+		}
 		return BundleEncoding{}, nil
 	}
-	payload, err := encode(ranked[0].algo)
-	if err != nil || len(payload) == 0 {
+	winner := chooseEncodedBundlePlan(encoded, bestPolicy)
+	if winner.algo == wire.AlgoNone && firstErr != nil && !bundleSucceeded {
+		return BundleEncoding{}, firstErr
+	}
+	if winner.algo == wire.AlgoNone || winner.bytes >= maxEncodedBytes ||
+		(bestPolicy == BestPolicyBalanced && !worthwhileUpgrade(maxEncodedBytes, winner.bytes, candidateCost(wire.AlgoNone), candidateCost(winner.algo))) {
 		return BundleEncoding{}, nil
 	}
-	encodedBytes := len(payload) + channelCount*flac.BundleChannelDescSize
-	if encodedBytes >= maxEncodedBytes || (bestPolicy == BestPolicyBalanced && !worthwhileUpgrade(maxEncodedBytes, encodedBytes, candidateCost(wire.AlgoNone), candidateCost(ranked[0].algo))) {
-		return BundleEncoding{}, nil
+	return BundleEncoding{Payload: winner.payload, Algo: winner.algo, Used: true}, nil
+}
+
+func chooseEncodedBundlePlan(plans []encodedBundlePlan, policy BestPolicy) encodedBundlePlan {
+	ordered := append([]encodedBundlePlan(nil), plans...)
+	if policy == BestPolicyBalanced {
+		sort.SliceStable(ordered, func(i, j int) bool {
+			left, right := candidateCost(ordered[i].algo), candidateCost(ordered[j].algo)
+			if left == right {
+				return ordered[i].bytes < ordered[j].bytes
+			}
+			return left < right
+		})
+		winner := ordered[0]
+		for _, candidate := range ordered[1:] {
+			if worthwhileUpgrade(winner.bytes, candidate.bytes, candidateCost(winner.algo), candidateCost(candidate.algo)) {
+				winner = candidate
+			}
+		}
+		return winner
 	}
-	return BundleEncoding{Payload: payload, Algo: ranked[0].algo, Used: true}, nil
+	sort.SliceStable(ordered, func(i, j int) bool { return ordered[i].bytes < ordered[j].bytes })
+	return ordered[0]
 }
