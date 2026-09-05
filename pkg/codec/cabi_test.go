@@ -20,6 +20,7 @@ func TestCABISupported(t *testing.T) {
 		{"int16 lossy dwt", wire.DataTypeADC_RAW_INT16, wire.AlgoDWTLossy, true},
 		{"int24 frame bitpack", wire.DataTypeADC_RAW_INT24, wire.AlgoFrameBitPack, true},
 		{"int16 adaptive pcm", wire.DataTypeADC_RAW_INT16, wire.AlgoAdaptivePCM, true},
+		{"int16 LPC Rice", wire.DataTypeADC_RAW_INT16, wire.AlgoLPCRice, true},
 		{"float32 gorilla", wire.DataTypeFLOAT32, wire.AlgoGorillaXOR, true},
 		{"float64 uv", wire.DataTypeFLOAT64, wire.AlgoUVQuantize, true},
 		{"int64 simple8b", wire.DataTypeINT64, wire.AlgoDeltaOfDeltaS8b, true},
@@ -32,7 +33,7 @@ func TestCABISupported(t *testing.T) {
 		})
 	}
 	for _, dataType := range []wire.DataType{wire.DataTypeADC_RAW_INT16, wire.DataTypeADC_RAW_INT24, wire.DataTypeFLOAT32, wire.DataTypeFLOAT64, wire.DataTypeINT64, wire.DataTypeEVENT} {
-		for algorithm := wire.AlgoNone; algorithm <= wire.AlgoAdaptivePCM; algorithm++ {
+		for algorithm := wire.AlgoNone; algorithm <= wire.AlgoLPCRice; algorithm++ {
 			assert.Equal(t, Supports(dataType, algorithm), CABISupported(dataType, algorithm), "data type %s algorithm %s", dataType, algorithm)
 		}
 	}

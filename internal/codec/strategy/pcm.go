@@ -11,6 +11,7 @@ import (
 	"github.com/eegdb/eegdb-codec/internal/codec/signal/adaptivepcm"
 	"github.com/eegdb/eegdb-codec/internal/codec/signal/deltabp"
 	"github.com/eegdb/eegdb-codec/internal/codec/signal/framebp"
+	"github.com/eegdb/eegdb-codec/internal/codec/signal/lpcrice"
 	"github.com/eegdb/eegdb-codec/internal/codec/signal/raw"
 	"github.com/eegdb/eegdb-codec/internal/codec/signal/rice"
 	"github.com/eegdb/eegdb-codec/pkg/wire"
@@ -63,6 +64,9 @@ type encodedPCMPlan struct {
 func encodeInt16BestEstimated(samples []int16, sampleRate, segmentDurationSec float64, profile signalProfile, policy BestPolicy, preferred wire.Algo, scales estimateScales) (bestPCMResult, error) {
 	segmentSize := segment.SamplesForRate(sampleRate, segmentDurationSec)
 	estimates := calibratePayloadEstimates(estimateInt16Candidates(profile, len(samples), segmentSize), scales)
+	if size, err := lpcrice.Int16Size(samples); err == nil {
+		estimates = appendIfCompetitive(estimates, wire.AlgoLPCRice, size, len(samples)*2, 1050)
+	}
 	plans := make([]estimatedPCMPlan, 0, len(estimates))
 	for _, estimate := range estimates {
 		plan := estimatedPCMPlan{payloadEstimate: estimate}
@@ -81,6 +85,11 @@ func encodeInt16BestEstimated(samples []int16, sampleRate, segmentDurationSec fl
 			plan.encode = func() ([]byte, wire.Algo, error) {
 				payload, err := rice.EncodePredictiveRiceInt16(samples)
 				return payload, wire.AlgoPredictiveRice, err
+			}
+		case wire.AlgoLPCRice:
+			plan.encode = func() ([]byte, wire.Algo, error) {
+				payload, err := lpcrice.EncodeInt16(samples)
+				return payload, wire.AlgoLPCRice, err
 			}
 		case wire.AlgoFLAC:
 			plan.encode = func() ([]byte, wire.Algo, error) {
@@ -108,6 +117,9 @@ func encodeInt16BestEstimated(samples []int16, sampleRate, segmentDurationSec fl
 func encodeInt32BestEstimated(samples []int32, sampleRate, segmentDurationSec float64, profile signalProfile, policy BestPolicy, preferred wire.Algo, scales estimateScales) (bestPCMResult, error) {
 	segmentSize := segment.SamplesForRate(sampleRate, segmentDurationSec)
 	estimates := calibratePayloadEstimates(estimateInt32Candidates(profile, len(samples), segmentSize), scales)
+	if size, err := lpcrice.Int32Size(samples); err == nil {
+		estimates = appendIfCompetitive(estimates, wire.AlgoLPCRice, size, len(samples)*3, 1050)
+	}
 	plans := make([]estimatedPCMPlan, 0, len(estimates))
 	for _, estimate := range estimates {
 		plan := estimatedPCMPlan{payloadEstimate: estimate}
@@ -129,6 +141,11 @@ func encodeInt32BestEstimated(samples []int32, sampleRate, segmentDurationSec fl
 			plan.encode = func() ([]byte, wire.Algo, error) {
 				payload, err := rice.EncodePredictiveRiceInt32(samples)
 				return payload, wire.AlgoPredictiveRice, err
+			}
+		case wire.AlgoLPCRice:
+			plan.encode = func() ([]byte, wire.Algo, error) {
+				payload, err := lpcrice.EncodeInt32(samples)
+				return payload, wire.AlgoLPCRice, err
 			}
 		case wire.AlgoFLAC:
 			plan.encode = func() ([]byte, wire.Algo, error) {
@@ -273,6 +290,9 @@ func EncodeInt16Preferred(samples []int16, preferred wire.Algo, sampleRate, segm
 	case wire.AlgoPredictiveRice:
 		payload, err := rice.EncodePredictiveRiceInt16(samples)
 		return payload, wire.AlgoPredictiveRice, err
+	case wire.AlgoLPCRice:
+		payload, err := lpcrice.EncodeInt16(samples)
+		return payload, wire.AlgoLPCRice, err
 	case wire.AlgoFLAC:
 		payload, err := flac.EncodeInt16(samples, sampleRate)
 		return payload, wire.AlgoFLAC, err
@@ -303,6 +323,9 @@ func EncodeInt32Preferred(samples []int32, preferred wire.Algo, sampleRate, segm
 	case wire.AlgoPredictiveRice:
 		payload, err := rice.EncodePredictiveRiceInt32(samples)
 		return payload, wire.AlgoPredictiveRice, err
+	case wire.AlgoLPCRice:
+		payload, err := lpcrice.EncodeInt32(samples)
+		return payload, wire.AlgoLPCRice, err
 	case wire.AlgoFLAC:
 		payload, err := flac.EncodeInt24(samples, sampleRate)
 		return payload, wire.AlgoFLAC, err
@@ -369,7 +392,7 @@ func maxInt(a, b int) int {
 //
 // 调用链：
 // - BlockCodecLZ4/Zstd: Delta+BitPack 分段编码，再包一层块压缩
-// - BlockCodecBest: 额外尝试 Predictive Rice、FLAC、WavPack
+// - BlockCodecBest: 画像估算后尝试包括 Predictive Rice、LPC-Rice、FLAC、WavPack 的优选方案
 // - BlockCodecFLAC/WavPack: 直接走对应格式编码
 //
 // 返回的 wire.Algo 是最终解码路由号，调用方必须和 payload 一起保存。

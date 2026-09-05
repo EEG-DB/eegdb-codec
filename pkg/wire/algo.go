@@ -7,7 +7,7 @@ package wire
 // the decoder, so every caller that stores bytes must also store Algo.
 //
 // Ranges:
-// - 0x01..0x05 and 0x17..0x1B: signal/business-layer codecs
+// - 0x01..0x05 and 0x17..0x1C: signal/business-layer codecs
 // - 0x10..0x11: secondary block wrappers around an inner signal payload
 // - 0x12..0x14: self-contained audio/container codecs
 // - 0x15..0x16: transform/lossy codecs
@@ -32,6 +32,7 @@ const (
 	AlgoGraphRice        Algo = 0x19 // graph-structured channel Rice coding
 	AlgoUVQuantize       Algo = 0x1A // float quantization to uV-step int16/int24 PCM
 	AlgoAdaptivePCM      Algo = 0x1B // frame-adaptive delta/Rice/patched-bitpack PCM
+	AlgoLPCRice          Algo = 0x1C // partitioned linear prediction + Rice residuals
 )
 
 func (a Algo) String() string {
@@ -72,6 +73,8 @@ func (a Algo) String() string {
 		return "uv-quantize"
 	case AlgoAdaptivePCM:
 		return "adaptive-pcm"
+	case AlgoLPCRice:
+		return "lpc-rice"
 	default:
 		return "unknown"
 	}

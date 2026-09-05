@@ -39,7 +39,7 @@ func TestEncodeInt16SamplesSmallDeltaUsesDeltaOnly(t *testing.T) {
 
 	payload, algo, err := EncodeInt16Samples(samples)
 	require.NoError(t, err)
-	assert.Contains(t, []wire.Algo{wire.AlgoDeltaBitPack, wire.AlgoLZ4, wire.AlgoPredictiveRice}, algo)
+	assert.Contains(t, []wire.Algo{wire.AlgoDeltaBitPack, wire.AlgoLZ4, wire.AlgoPredictiveRice, wire.AlgoLPCRice}, algo)
 	assert.Less(t, len(payload), len(samples)*2)
 
 	got, err := DecodeInt16Samples(payload, algo, len(samples))
@@ -76,7 +76,7 @@ func TestSine512LZ4SmallerThanDeltaOnly(t *testing.T) {
 
 	payload, algo, err := EncodeInt16Samples(samples)
 	require.NoError(t, err)
-	assert.Contains(t, []wire.Algo{wire.AlgoLZ4, wire.AlgoZstd, wire.AlgoFLAC, wire.AlgoWavPack, wire.AlgoPredictiveRice}, algo)
+	assert.Contains(t, []wire.Algo{wire.AlgoLZ4, wire.AlgoZstd, wire.AlgoFLAC, wire.AlgoWavPack, wire.AlgoPredictiveRice, wire.AlgoLPCRice}, algo)
 	assert.Less(t, len(payload), len(delta))
 }
 
@@ -107,7 +107,7 @@ func TestBestIncludesPredictiveRiceCandidate(t *testing.T) {
 
 	payload, algo, err := EncodeInt16SamplesWithCodec(samples, BlockCodecBest, 512, wire.DefaultSegmentDurationSec)
 	require.NoError(t, err)
-	assert.Contains(t, []wire.Algo{wire.AlgoPredictiveRice, wire.AlgoLZ4, wire.AlgoZstd, wire.AlgoFLAC, wire.AlgoWavPack}, algo)
+	assert.Contains(t, []wire.Algo{wire.AlgoPredictiveRice, wire.AlgoLZ4, wire.AlgoZstd, wire.AlgoFLAC, wire.AlgoWavPack, wire.AlgoLPCRice}, algo)
 
 	got, err := DecodeInt16Samples(payload, algo, len(samples))
 	require.NoError(t, err)

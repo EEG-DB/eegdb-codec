@@ -11,6 +11,7 @@ import (
 	"github.com/eegdb/eegdb-codec/internal/codec/signal/adaptivepcm"
 	"github.com/eegdb/eegdb-codec/internal/codec/signal/deltabp"
 	"github.com/eegdb/eegdb-codec/internal/codec/signal/framebp"
+	"github.com/eegdb/eegdb-codec/internal/codec/signal/lpcrice"
 	"github.com/eegdb/eegdb-codec/internal/codec/signal/raw"
 	"github.com/eegdb/eegdb-codec/internal/codec/signal/rice"
 	"github.com/eegdb/eegdb-codec/pkg/wire"
@@ -74,7 +75,7 @@ func reportOracleMetrics(t *testing.T, dataType string, metrics oracleMetrics, e
 	t.Logf("%s validated selector: oracle_matches=%d/%d mean_regret=%.2f%% max_regret=%.2f%% case=%s",
 		dataType, metrics.validatedMatches, metrics.cases,
 		100*metrics.validatedTotalRegret/float64(metrics.cases), 100*metrics.validatedMaxRegret, metrics.validatedMaxCase)
-	for _, algo := range []wire.Algo{wire.AlgoDeltaBitPack, wire.AlgoPredictiveRice, wire.AlgoFrameBitPack, wire.AlgoAdaptivePCM, wire.AlgoFLAC, wire.AlgoWavPack} {
+	for _, algo := range []wire.Algo{wire.AlgoDeltaBitPack, wire.AlgoPredictiveRice, wire.AlgoLPCRice, wire.AlgoFrameBitPack, wire.AlgoAdaptivePCM, wire.AlgoFLAC, wire.AlgoWavPack} {
 		error := metrics.estimateError[algo]
 		if error.observations == 0 {
 			continue
@@ -93,6 +94,9 @@ func observeInt24Oracle(t *testing.T, testCase oracleCase, metrics *oracleMetric
 	segmentSize := segment.SamplesForRate(oracleSampleRate, segment.DefaultDurationSec)
 	profile := profileValues(values, segmentSize)
 	estimates := estimateInt32Candidates(profile, len(values), segmentSize)
+	lpcSize, err := lpcrice.Int32Size(values)
+	require.NoError(t, err)
+	estimates = appendIfCompetitive(estimates, wire.AlgoLPCRice, lpcSize, len(values)*3, 1050)
 	ranked := rankPayloadEstimates(estimates, BestPolicySmallest, wire.AlgoNone)
 	require.NotEmpty(t, ranked)
 
@@ -108,6 +112,9 @@ func observeInt16Oracle(t *testing.T, testCase oracleCase, metrics *oracleMetric
 	segmentSize := segment.SamplesForRate(oracleSampleRate, segment.DefaultDurationSec)
 	profile := profileValues(values, segmentSize)
 	estimates := estimateInt16Candidates(profile, len(values), segmentSize)
+	lpcSize, err := lpcrice.Int16Size(values)
+	require.NoError(t, err)
+	estimates = appendIfCompetitive(estimates, wire.AlgoLPCRice, lpcSize, len(values)*2, 1050)
 	ranked := rankPayloadEstimates(estimates, BestPolicySmallest, wire.AlgoNone)
 	require.NotEmpty(t, ranked)
 
@@ -136,6 +143,9 @@ func exhaustiveInt24PayloadSizes(t *testing.T, values []int32, segmentSize int) 
 		payload, encodeErr = framebp.FrameBitPackCompressInt32(values)
 		require.NoError(t, encodeErr)
 		sizes[wire.AlgoFrameBitPack] = len(payload)
+		payload, encodeErr = lpcrice.EncodeInt32(values)
+		require.NoError(t, encodeErr)
+		sizes[wire.AlgoLPCRice] = len(payload)
 	}
 	if len(values) >= minAdaptiveSamples {
 		payload, encodeErr := adaptivepcm.EncodeInt32(values, segmentSize)
@@ -209,6 +219,9 @@ func exhaustiveInt16PayloadSizes(t *testing.T, values []int16, segmentSize int) 
 		payload, encodeErr := rice.EncodePredictiveRiceInt16(values)
 		require.NoError(t, encodeErr)
 		sizes[wire.AlgoPredictiveRice] = len(payload)
+		payload, encodeErr = lpcrice.EncodeInt16(values)
+		require.NoError(t, encodeErr)
+		sizes[wire.AlgoLPCRice] = len(payload)
 	}
 	if len(values) >= minAdaptiveSamples {
 		payload, encodeErr := adaptivepcm.EncodeInt16(values, segmentSize)

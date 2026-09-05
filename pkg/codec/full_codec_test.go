@@ -33,7 +33,7 @@ func TestBestPicksSmallestPayload(t *testing.T) {
 	}
 	payload, algo, err := EncodeInt16SamplesWithCodec(samples, BlockCodecBest, 0, wire.DefaultSegmentDurationSec)
 	require.NoError(t, err)
-	assert.Contains(t, []wire.Algo{wire.AlgoDeltaBitPack, wire.AlgoLZ4, wire.AlgoZstd, wire.AlgoFLAC, wire.AlgoWavPack}, algo)
+	assert.Contains(t, []wire.Algo{wire.AlgoDeltaBitPack, wire.AlgoLZ4, wire.AlgoZstd, wire.AlgoFLAC, wire.AlgoWavPack, wire.AlgoLPCRice}, algo)
 	assert.Less(t, len(payload), len(samples)*2)
 
 	got, err := DecodeInt16Samples(payload, algo, len(samples))

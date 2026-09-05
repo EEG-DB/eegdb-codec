@@ -79,6 +79,7 @@ func TestBestMaySelectFLACOrWavPack(t *testing.T) {
 		wire.AlgoZstd,
 		wire.AlgoFLAC,
 		wire.AlgoWavPack,
+		wire.AlgoLPCRice,
 	}, algo)
 	assert.Less(t, len(payload), len(samples)*2)
 

@@ -26,6 +26,8 @@ func candidateCost(algo wire.Algo) int {
 		return 3
 	case wire.AlgoAdaptivePCM, wire.AlgoGraphRice:
 		return 4
+	case wire.AlgoLPCRice:
+		return 5
 	case wire.AlgoZstd:
 		return 5
 	case wire.AlgoFLAC, wire.AlgoMultiChannelFLAC:

@@ -23,6 +23,7 @@ func TestPreferredPCMAlgorithmsRoundTrip(t *testing.T) {
 		wire.AlgoFLAC,
 		wire.AlgoWavPack,
 		wire.AlgoAdaptivePCM,
+		wire.AlgoLPCRice,
 	}
 	for _, algorithm := range algorithms {
 		t.Run(algorithm.String(), func(t *testing.T) {
