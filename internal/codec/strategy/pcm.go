@@ -286,8 +286,8 @@ func chooseEncodedPCMPlan(plans []encodedPCMPlan, policy BestPolicy) int {
 }
 
 // EncodeInt16Preferred forces a previously selected algorithm. New storage
-// writers should use AdaptiveSelector so each segment is planned from its own
-// profile and the previous winner is only a tie-break hint.
+// writers should use AdaptiveSelector so profile drift and periodic audits can
+// invalidate a cached winner safely.
 func EncodeInt16Preferred(samples []int16, preferred wire.Algo, sampleRate, segmentDurationSec float64) ([]byte, wire.Algo, error) {
 	switch preferred {
 	case wire.AlgoNone:

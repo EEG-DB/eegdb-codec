@@ -40,9 +40,9 @@ type bundleChoiceKey struct {
 	channelHash uint64
 }
 
-// AdaptiveSelector estimates every eligible Best candidate from the current
-// segment profile. Stable-stream observations calibrate candidate estimates,
-// while the cached winner remains a tie-break hint and never bypasses planning.
+// AdaptiveSelector estimates every eligible Best candidate during exploration.
+// Stable, non-drifted streams reuse the observed winner until their audit
+// deadline, while raw and lightweight Delta baselines guard the fast path.
 type AdaptiveSelector struct {
 	chunks             map[chunkChoiceKey]adaptiveChoice
 	bundles            map[bundleChoiceKey]adaptiveChoice
@@ -267,7 +267,8 @@ func (s *AdaptiveSelector) evictOldestBundleChoice() {
 }
 
 // TryCachedBundleInt16 replans from the current bundle profile when a cache
-// entry is still auditable. The cached algorithm is only an estimate tie-break.
+// entry is still auditable. Bundle decisions also depend on the current exact
+// separate-channel byte budget, so they retain per-block comparison.
 func (s *AdaptiveSelector) TryCachedBundleInt16(ids []uint16, channels [][]int16, sampleRate float64, maxEncodedBytes int) (result BundleEncoding, decided bool, err error) {
 	if len(channels) == 0 || len(ids) != len(channels) || maxEncodedBytes <= 0 {
 		return BundleEncoding{}, false, nil
