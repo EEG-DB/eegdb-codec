@@ -272,21 +272,41 @@ func patchedFrameSizeInt32(samples []int32, maxWidth int) int {
 }
 
 func patchedFrameSize(sampleCount, maxWidth int, deltaAt func(int) int64) int {
+	_, _, bestCost := analyzePatched(sampleCount, maxWidth, deltaAt)
+	return bestCost
+}
+
+func analyzePatched(sampleCount, maxWidth int, deltaAt func(int) int64) (bestWidth, bestExceptions, bestCost int) {
 	deltas := max(0, sampleCount-1)
-	bestCost := 8 + (deltas*maxWidth+7)/8
-	for width := 0; width <= maxWidth; width++ {
-		exceptions := 0
-		for index := 1; index < sampleCount; index++ {
-			if !fitsSigned(deltaAt(index), width) {
-				exceptions++
-			}
+	widthCounts := make([]int, maxWidth+2)
+	for index := 1; index < sampleCount; index++ {
+		width := signedWidth(deltaAt(index))
+		if width > maxWidth {
+			width = maxWidth + 1
 		}
+		widthCounts[width]++
+	}
+	bestWidth = maxWidth
+	bestCost = 8 + (deltas*maxWidth+7)/8
+	exceptions := deltas
+	for width := 0; width <= maxWidth; width++ {
+		exceptions -= widthCounts[width]
 		cost := 8 + (deltas*width+7)/8 + exceptions*6
 		if cost < bestCost {
-			bestCost = cost
+			bestWidth, bestExceptions, bestCost = width, exceptions, cost
 		}
 	}
-	return bestCost
+	return bestWidth, bestExceptions, bestCost
+}
+
+func signedWidth(value int64) int {
+	if value == 0 {
+		return 0
+	}
+	if value > 0 {
+		return bits.Len64(uint64(value)) + 1
+	}
+	return bits.Len64(uint64(^value)) + 1
 }
 
 // Patched bit-pack uses a small common width and stores sparse large deltas in
@@ -296,20 +316,7 @@ func encodePatched(samples []int32, maxWidth int) []byte {
 	for i := 1; i < len(samples); i++ {
 		deltas[i-1] = int64(samples[i]) - int64(samples[i-1])
 	}
-	bestWidth, bestExceptions := maxWidth, 0
-	bestCost := 8 + (len(deltas)*maxWidth+7)/8
-	for width := 0; width <= maxWidth; width++ {
-		exceptions := 0
-		for _, delta := range deltas {
-			if !fitsSigned(delta, width) {
-				exceptions++
-			}
-		}
-		cost := 8 + (len(deltas)*width+7)/8 + exceptions*6
-		if cost < bestCost {
-			bestWidth, bestExceptions, bestCost = width, exceptions, cost
-		}
-	}
+	bestWidth, bestExceptions, bestCost := analyzePatched(len(samples), maxWidth, func(index int) int64 { return deltas[index-1] })
 	out := make([]byte, bestCost)
 	binary.LittleEndian.PutUint32(out[:4], uint32(samples[0]))
 	out[4] = byte(bestWidth)

@@ -116,11 +116,45 @@ func predictiveRicePayloadSize(samples []int32, maxK uint8, partSize int) int {
 		if end > len(samples) {
 			end = len(samples)
 		}
-		_, residuals, k := chooseRicePredictor(samples[start:end], maxK)
-		bits := riceEncodedBitCost(residuals, k)
+		_, _, bits := chooseRicePredictorSize(samples[start:end], maxK)
 		size += int((bits + 7) / 8)
 	}
 	return size
+}
+
+// chooseRicePredictorSize computes the exact bit cost without materializing a
+// residual slice for every predictor. The encoding path still retains the
+// winning residuals, but size-only candidate evaluation stays allocation-free.
+func chooseRicePredictorSize(samples []int32, maxK uint8) (uint8, uint8, uint64) {
+	bestPredictor := ricePredictPrevious
+	bestK, bestBits := ricePredictorBitCost(samples, bestPredictor, maxK)
+	for _, predictor := range []uint8{ricePredictLinear, ricePredictQuadratic, ricePredictZero} {
+		k, cost := ricePredictorBitCost(samples, predictor, maxK)
+		if cost < bestBits {
+			bestPredictor, bestK, bestBits = predictor, k, cost
+		}
+	}
+	return bestPredictor, bestK, bestBits
+}
+
+func ricePredictorBitCost(samples []int32, predictor, maxK uint8) (uint8, uint64) {
+	var quotients [32]uint64
+	for i := 1; i < len(samples); i++ {
+		value := zigZagEncode64(int64(samples[i]) - ricePrediction(samples, i, predictor))
+		for k := uint8(0); k <= maxK; k++ {
+			quotients[k] += value >> k
+		}
+	}
+	count := uint64(maxInt(0, len(samples)-1))
+	bestK := uint8(0)
+	bestBits := ^uint64(0)
+	for k := uint8(0); k <= maxK; k++ {
+		bits := quotients[k] + count*(uint64(k)+1)
+		if bits < bestBits {
+			bestK, bestBits = k, bits
+		}
+	}
+	return bestK, bestBits
 }
 
 // choosePredictiveRicePartitionSize uses a bounded signal probe to balance
