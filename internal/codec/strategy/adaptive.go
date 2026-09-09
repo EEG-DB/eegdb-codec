@@ -85,7 +85,9 @@ func (s *AdaptiveSelector) observeChunk(key chunkChoiceKey, profile signalProfil
 	s.clock++
 	choice.uses++
 	choice.lastUse = s.clock
-	choice.estimateScales = observeEstimateScale(choice.estimateScales, plannedAlgo, winnerBytes, winnerEstimate)
+	if !reused {
+		choice.estimateScales = observeEstimateScale(choice.estimateScales, plannedAlgo, winnerBytes, winnerEstimate)
+	}
 	algorithmChanged := exists && choice.algo != algo
 	if !reused || algorithmChanged {
 		choice.algo, choice.profile = algo, profile
@@ -106,6 +108,15 @@ func (s *AdaptiveSelector) EncodeInt16(streamKey uint64, samples []int16, sample
 	key := chunkKey(streamKey, wire.DataTypeADC_RAW_INT16, len(samples), sampleRate)
 	profile := profileValues(samples, segment.SamplesForRate(sampleRate, s.segmentDurationSec))
 	preferred, scales, reuse := s.preferredChunk(key, profile)
+	if reuse {
+		payload, algo, err := EncodeInt16Preferred(samples, preferred, sampleRate, s.segmentDurationSec)
+		if err == nil {
+			payload, algo = enforceInt16Baselines(samples, sampleRate, s.segmentDurationSec, payload, algo)
+			reused := algo == preferred
+			s.observeChunk(key, profile, algo, preferred, reused, len(payload), 0, s.chunks[key].lastReferenceBytes)
+			return AdaptiveEncoding{Payload: payload, Algo: algo, Reused: reused}, nil
+		}
+	}
 	result, err := encodeAdaptivePCM16(samples, sampleRate, s.segmentDurationSec, profile, preferred, scales, s.policy)
 	if err != nil {
 		return AdaptiveEncoding{}, err
@@ -120,6 +131,15 @@ func (s *AdaptiveSelector) EncodeInt32(streamKey uint64, samples []int32, sample
 	key := chunkKey(streamKey, wire.DataTypeADC_RAW_INT24, len(samples), sampleRate)
 	profile := profileValues(samples, segment.SamplesForRate(sampleRate, s.segmentDurationSec))
 	preferred, scales, reuse := s.preferredChunk(key, profile)
+	if reuse {
+		payload, algo, err := EncodeInt32Preferred(samples, preferred, sampleRate, s.segmentDurationSec)
+		if err == nil {
+			payload, algo = enforceInt32Baselines(samples, sampleRate, s.segmentDurationSec, payload, algo)
+			reused := algo == preferred
+			s.observeChunk(key, profile, algo, preferred, reused, len(payload), 0, s.chunks[key].lastReferenceBytes)
+			return AdaptiveEncoding{Payload: payload, Algo: algo, Reused: reused}, nil
+		}
+	}
 	result, err := encodeAdaptivePCM32(samples, sampleRate, s.segmentDurationSec, profile, preferred, scales, s.policy)
 	if err != nil {
 		return AdaptiveEncoding{}, err

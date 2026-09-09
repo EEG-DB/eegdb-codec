@@ -64,9 +64,8 @@ type encodedPCMPlan struct {
 func encodeInt16BestEstimated(samples []int16, sampleRate, segmentDurationSec float64, profile signalProfile, policy BestPolicy, preferred wire.Algo, scales estimateScales) (bestPCMResult, error) {
 	segmentSize := segment.SamplesForRate(sampleRate, segmentDurationSec)
 	estimates := calibratePayloadEstimates(estimateInt16Candidates(profile, len(samples), segmentSize), scales)
-	preparedLPC, lpcErr := lpcrice.PrepareInt16(samples)
-	if lpcErr == nil {
-		estimates = appendIfCompetitive(estimates, wire.AlgoLPCRice, preparedLPC.EncodedSize(), len(samples)*2, 1050)
+	if len(samples) >= minPredictiveSamples {
+		estimates = appendIfCompetitive(estimates, wire.AlgoLPCRice, estimateLPCPayload(profile, len(samples), 2), len(samples)*2, 1050)
 	}
 	plans := make([]estimatedPCMPlan, 0, len(estimates))
 	for _, estimate := range estimates {
@@ -89,7 +88,8 @@ func encodeInt16BestEstimated(samples []int16, sampleRate, segmentDurationSec fl
 			}
 		case wire.AlgoLPCRice:
 			plan.encode = func() ([]byte, wire.Algo, error) {
-				return preparedLPC.Encode(), wire.AlgoLPCRice, nil
+				payload, err := lpcrice.EncodeInt16(samples)
+				return payload, wire.AlgoLPCRice, err
 			}
 		case wire.AlgoFLAC:
 			plan.encode = func() ([]byte, wire.Algo, error) {
@@ -117,9 +117,8 @@ func encodeInt16BestEstimated(samples []int16, sampleRate, segmentDurationSec fl
 func encodeInt32BestEstimated(samples []int32, sampleRate, segmentDurationSec float64, profile signalProfile, policy BestPolicy, preferred wire.Algo, scales estimateScales) (bestPCMResult, error) {
 	segmentSize := segment.SamplesForRate(sampleRate, segmentDurationSec)
 	estimates := calibratePayloadEstimates(estimateInt32Candidates(profile, len(samples), segmentSize), scales)
-	preparedLPC, lpcErr := lpcrice.PrepareInt32(samples)
-	if lpcErr == nil {
-		estimates = appendIfCompetitive(estimates, wire.AlgoLPCRice, preparedLPC.EncodedSize(), len(samples)*3, 1050)
+	if len(samples) >= minPredictiveSamples {
+		estimates = appendIfCompetitive(estimates, wire.AlgoLPCRice, estimateLPCPayload(profile, len(samples), 3), len(samples)*3, 1050)
 	}
 	plans := make([]estimatedPCMPlan, 0, len(estimates))
 	for _, estimate := range estimates {
@@ -145,7 +144,8 @@ func encodeInt32BestEstimated(samples []int32, sampleRate, segmentDurationSec fl
 			}
 		case wire.AlgoLPCRice:
 			plan.encode = func() ([]byte, wire.Algo, error) {
-				return preparedLPC.Encode(), wire.AlgoLPCRice, nil
+				payload, err := lpcrice.EncodeInt32(samples)
+				return payload, wire.AlgoLPCRice, err
 			}
 		case wire.AlgoFLAC:
 			plan.encode = func() ([]byte, wire.Algo, error) {
