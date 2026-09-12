@@ -105,7 +105,7 @@ func TestBestIncludesPredictiveRiceCandidate(t *testing.T) {
 	require.NoError(t, err)
 	assert.Less(t, len(ricePayload), len(deltaPayload))
 
-	payload, algo, err := EncodeInt16SamplesWithCodec(samples, BlockCodecBest, 512, wire.DefaultSegmentDurationSec)
+	payload, algo, err := EncodeInt16SamplesWithCodec(samples, BlockCodecSmallest, 512, wire.DefaultSegmentDurationSec)
 	require.NoError(t, err)
 	assert.Contains(t, []wire.Algo{wire.AlgoPredictiveRice, wire.AlgoLZ4, wire.AlgoZstd, wire.AlgoFLAC, wire.AlgoWavPack, wire.AlgoLPCRice}, algo)
 

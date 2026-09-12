@@ -30,7 +30,7 @@ func TestSmoothSignalEstimatePrefersPredictiveCompression(t *testing.T) {
 		values[i] = int16(i / 8)
 	}
 	estimates := estimateInt16Candidates(profileValues(values, 512), len(values), 512)
-	ranked := rankPayloadEstimates(estimates, BestPolicySmallest, wire.AlgoNone)
+	ranked := rankPayloadEstimates(estimates, SelectionSmallest, wire.AlgoNone)
 
 	require.NotEqual(t, wire.AlgoNone, ranked[0].algo)
 	require.Less(t, ranked[0].bytes, len(values)*2)
@@ -85,7 +85,7 @@ func TestBalancedEstimateRequiresMaterialSavings(t *testing.T) {
 		{algo: wire.AlgoZstd, bytes: 7_700},
 	}
 
-	ranked := rankPayloadEstimates(estimates, BestPolicyBalanced, wire.AlgoNone)
+	ranked := rankPayloadEstimates(estimates, SelectionBalanced, wire.AlgoNone)
 	require.Equal(t, wire.AlgoZstd, ranked[0].algo)
 }
 
@@ -102,7 +102,7 @@ func TestPreviousWinnerOnlyBreaksEqualEstimate(t *testing.T) {
 		{algo: wire.AlgoDeltaBitPack, bytes: 1000},
 	}
 
-	ranked := rankPayloadEstimates(estimates, BestPolicySmallest, wire.AlgoDeltaBitPack)
+	ranked := rankPayloadEstimates(estimates, SelectionSmallest, wire.AlgoDeltaBitPack)
 	require.Equal(t, wire.AlgoDeltaBitPack, ranked[0].algo)
 }
 

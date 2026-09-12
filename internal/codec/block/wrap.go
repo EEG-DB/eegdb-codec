@@ -17,14 +17,14 @@ var (
 )
 
 const (
-	bestExactLimit = 16 * 1024
-	bestProbeSize  = 4 * 1024
+	adaptiveExactLimit = 16 * 1024
+	adaptiveProbeSize  = 4 * 1024
 )
 
 func initZstd() {
 	zstdOnce.Do(func() {
 		var err error
-		// Best is an online selector, so Zstd's default level is the useful
+		// Adaptive selection is online, so Zstd's default level is the useful
 		// throughput/ratio candidate. SpeedBestCompression made periodic audits
 		// dominate import time while rarely changing the selected algorithm.
 		zstdEnc, err = zstd.NewWriter(nil, zstd.WithEncoderLevel(zstd.SpeedDefault))
@@ -46,15 +46,17 @@ func Wrap(inner []byte, signalAlgo wire.Algo, blockCodec BlockCodec) ([]byte, wi
 		return wrapLZ4(inner, signalAlgo)
 	case BlockCodecZstd:
 		return wrapZstd(inner, signalAlgo)
-	case BlockCodecBest:
-		return wrapBest(inner, signalAlgo)
+	case BlockCodecFast:
+		return wrapLZ4(inner, signalAlgo)
+	case BlockCodecBalanced, BlockCodecSmallest:
+		return wrapAdaptive(inner, signalAlgo)
 	default:
 		return inner, signalAlgo, nil
 	}
 }
 
-func wrapBest(inner []byte, signalAlgo wire.Algo) ([]byte, wire.Algo, error) {
-	if len(inner) <= bestExactLimit {
+func wrapAdaptive(inner []byte, signalAlgo wire.Algo) ([]byte, wire.Algo, error) {
+	if len(inner) <= adaptiveExactLimit {
 		bestPayload := inner
 		bestAlgo := signalAlgo
 		if payload, algo, err := wrapLZ4(inner, signalAlgo); err == nil && len(payload) < len(bestPayload) {
@@ -66,7 +68,7 @@ func wrapBest(inner []byte, signalAlgo wire.Algo) ([]byte, wire.Algo, error) {
 		return bestPayload, bestAlgo, nil
 	}
 
-	probe := bestBlockProbe(inner)
+	probe := adaptiveBlockProbe(inner)
 	lz4Probe, lz4OK, err := compressLZ4(probe, signalAlgo)
 	if err != nil {
 		lz4OK = false
@@ -78,14 +80,14 @@ func wrapBest(inner []byte, signalAlgo wire.Algo) ([]byte, wire.Algo, error) {
 	return wrapLZ4(inner, signalAlgo)
 }
 
-func bestBlockProbe(inner []byte) []byte {
-	if len(inner) <= bestProbeSize {
+func adaptiveBlockProbe(inner []byte) []byte {
+	if len(inner) <= adaptiveProbeSize {
 		return inner
 	}
-	probe := make([]byte, 0, bestProbeSize)
-	firstSize := bestProbeSize / 3
-	middleSize := bestProbeSize / 3
-	lastSize := bestProbeSize - firstSize - middleSize
+	probe := make([]byte, 0, adaptiveProbeSize)
+	firstSize := adaptiveProbeSize / 3
+	middleSize := adaptiveProbeSize / 3
+	lastSize := adaptiveProbeSize - firstSize - middleSize
 	middleStart := (len(inner) - middleSize) / 2
 	probe = append(probe, inner[:firstSize]...)
 	probe = append(probe, inner[middleStart:middleStart+middleSize]...)

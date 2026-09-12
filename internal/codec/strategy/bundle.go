@@ -24,43 +24,45 @@ type BundleEncoding struct {
 	Used    bool
 }
 
-// EncodeBestBundleInt16 applies the same Best policy used by scalar encoders
+// EncodeAdaptiveBundleInt16 applies the same adaptive mode used by scalar encoders
 // to an aligned int16 channel group. maxEncodedBytes includes the bundle
 // payload and one BundleChannelDesc per channel, but excludes storage headers.
-func EncodeBestBundleInt16(channels [][]int16, ids []uint16, sampleRate float64, policy block.BlockCodec, preferred wire.Algo, reuse bool, maxEncodedBytes int) (BundleEncoding, error) {
-	return encodeBestBundleInt16WithPolicy(channels, ids, sampleRate, policy, preferred, reuse, maxEncodedBytes, BestPolicySmallest)
+func EncodeAdaptiveBundleInt16(channels [][]int16, ids []uint16, sampleRate float64, policy block.BlockCodec, preferred wire.Algo, reuse bool, maxEncodedBytes int) (BundleEncoding, error) {
+	return encodeAdaptiveBundleInt16WithPolicy(channels, ids, sampleRate, policy, preferred, reuse, maxEncodedBytes, selectionMode(policy))
 }
 
-func encodeBestBundleInt16WithPolicy(channels [][]int16, ids []uint16, sampleRate float64, policy block.BlockCodec, preferred wire.Algo, reuse bool, maxEncodedBytes int, bestPolicy BestPolicy) (BundleEncoding, error) {
+func encodeAdaptiveBundleInt16WithPolicy(channels [][]int16, ids []uint16, sampleRate float64, policy block.BlockCodec, preferred wire.Algo, reuse bool, maxEncodedBytes int, mode SelectionMode) (BundleEncoding, error) {
 	profile := profileBundle(channels)
-	return encodeBestBundleInt16WithProfile(channels, ids, sampleRate, policy, preferred, maxEncodedBytes, bestPolicy, profile)
+	return encodeAdaptiveBundleInt16WithProfile(channels, ids, sampleRate, policy, preferred, maxEncodedBytes, mode, profile)
 }
 
-func encodeBestBundleInt16WithProfile(channels [][]int16, ids []uint16, sampleRate float64, policy block.BlockCodec, preferred wire.Algo, maxEncodedBytes int, bestPolicy BestPolicy, profile signalProfile) (BundleEncoding, error) {
+func encodeAdaptiveBundleInt16WithProfile(channels [][]int16, ids []uint16, sampleRate float64, policy block.BlockCodec, preferred wire.Algo, maxEncodedBytes int, mode SelectionMode, profile signalProfile) (BundleEncoding, error) {
 	if len(channels) == 0 {
 		return BundleEncoding{}, nil
 	}
-	estimates := estimateBundleCandidates(profile, len(ids), len(channels[0]), maxEncodedBytes, sampleRate, policy == block.BlockCodecBest || policy == block.BlockCodecFLAC)
-	return chooseBundle(policy, preferred, len(ids), maxEncodedBytes, bestPolicy, estimates,
+	estimates := estimateBundleCandidates(profile, len(ids), len(channels[0]), maxEncodedBytes, sampleRate, policy == block.BlockCodecSmallest || policy == block.BlockCodecFLAC)
+	estimates = filterEstimatesForMode(estimates, mode)
+	return chooseBundle(policy, preferred, len(ids), maxEncodedBytes, mode, estimates,
 		func(algo wire.Algo) ([]byte, error) { return encodeBundleInt16(channels, ids, sampleRate, algo) })
 }
 
-// EncodeBestBundleInt24 is the int24-host equivalent of EncodeBestBundleInt16.
-func EncodeBestBundleInt24(channels [][]int32, ids []uint16, sampleRate float64, policy block.BlockCodec, preferred wire.Algo, reuse bool, maxEncodedBytes int) (BundleEncoding, error) {
-	return encodeBestBundleInt24WithPolicy(channels, ids, sampleRate, policy, preferred, reuse, maxEncodedBytes, BestPolicySmallest)
+// EncodeAdaptiveBundleInt24 is the int24-host equivalent of EncodeAdaptiveBundleInt16.
+func EncodeAdaptiveBundleInt24(channels [][]int32, ids []uint16, sampleRate float64, policy block.BlockCodec, preferred wire.Algo, reuse bool, maxEncodedBytes int) (BundleEncoding, error) {
+	return encodeAdaptiveBundleInt24WithPolicy(channels, ids, sampleRate, policy, preferred, reuse, maxEncodedBytes, selectionMode(policy))
 }
 
-func encodeBestBundleInt24WithPolicy(channels [][]int32, ids []uint16, sampleRate float64, policy block.BlockCodec, preferred wire.Algo, reuse bool, maxEncodedBytes int, bestPolicy BestPolicy) (BundleEncoding, error) {
+func encodeAdaptiveBundleInt24WithPolicy(channels [][]int32, ids []uint16, sampleRate float64, policy block.BlockCodec, preferred wire.Algo, reuse bool, maxEncodedBytes int, mode SelectionMode) (BundleEncoding, error) {
 	profile := profileBundle(channels)
-	return encodeBestBundleInt24WithProfile(channels, ids, sampleRate, policy, preferred, maxEncodedBytes, bestPolicy, profile)
+	return encodeAdaptiveBundleInt24WithProfile(channels, ids, sampleRate, policy, preferred, maxEncodedBytes, mode, profile)
 }
 
-func encodeBestBundleInt24WithProfile(channels [][]int32, ids []uint16, sampleRate float64, policy block.BlockCodec, preferred wire.Algo, maxEncodedBytes int, bestPolicy BestPolicy, profile signalProfile) (BundleEncoding, error) {
+func encodeAdaptiveBundleInt24WithProfile(channels [][]int32, ids []uint16, sampleRate float64, policy block.BlockCodec, preferred wire.Algo, maxEncodedBytes int, mode SelectionMode, profile signalProfile) (BundleEncoding, error) {
 	if len(channels) == 0 {
 		return BundleEncoding{}, nil
 	}
-	estimates := estimateBundleCandidates(profile, len(ids), len(channels[0]), maxEncodedBytes, sampleRate, policy == block.BlockCodecBest || policy == block.BlockCodecFLAC)
-	return chooseBundle(policy, preferred, len(ids), maxEncodedBytes, bestPolicy, estimates,
+	estimates := estimateBundleCandidates(profile, len(ids), len(channels[0]), maxEncodedBytes, sampleRate, policy == block.BlockCodecSmallest || policy == block.BlockCodecFLAC)
+	estimates = filterEstimatesForMode(estimates, mode)
+	return chooseBundle(policy, preferred, len(ids), maxEncodedBytes, mode, estimates,
 		func(algo wire.Algo) ([]byte, error) { return encodeBundleInt24(channels, ids, sampleRate, algo) })
 }
 
@@ -90,11 +92,11 @@ func encodeBundleInt24(channels [][]int32, ids []uint16, sampleRate float64, alg
 	}
 }
 
-func chooseBundle(policy block.BlockCodec, preferred wire.Algo, channelCount, maxEncodedBytes int, bestPolicy BestPolicy, estimates []payloadEstimate, encode func(wire.Algo) ([]byte, error)) (BundleEncoding, error) {
+func chooseBundle(policy block.BlockCodec, preferred wire.Algo, channelCount, maxEncodedBytes int, mode SelectionMode, estimates []payloadEstimate, encode func(wire.Algo) ([]byte, error)) (BundleEncoding, error) {
 	if channelCount < 2 || maxEncodedBytes <= channelCount*flac.BundleChannelDescSize {
 		return BundleEncoding{}, nil
 	}
-	if policy != block.BlockCodecBest && policy != block.BlockCodecFLAC {
+	if !block.IsAdaptive(policy) && policy != block.BlockCodecFLAC {
 		return BundleEncoding{}, nil
 	}
 	if policy == block.BlockCodecFLAC {
@@ -106,7 +108,7 @@ func chooseBundle(policy block.BlockCodec, preferred wire.Algo, channelCount, ma
 		}
 		estimates = filtered
 	}
-	ranked := rankPayloadEstimates(estimates, bestPolicy, preferred)
+	ranked := rankPayloadEstimates(estimates, mode, preferred)
 	var firstErr error
 	bundleSucceeded := false
 	encoded := make([]encodedBundlePlan, 0, 2)
@@ -147,20 +149,20 @@ func chooseBundle(policy block.BlockCodec, preferred wire.Algo, channelCount, ma
 		}
 		return BundleEncoding{}, nil
 	}
-	winner := chooseEncodedBundlePlan(encoded, bestPolicy)
+	winner := chooseEncodedBundlePlan(encoded, mode)
 	if winner.algo == wire.AlgoNone && firstErr != nil && !bundleSucceeded {
 		return BundleEncoding{}, firstErr
 	}
 	if winner.algo == wire.AlgoNone || winner.bytes >= maxEncodedBytes ||
-		(bestPolicy == BestPolicyBalanced && !worthwhileUpgrade(maxEncodedBytes, winner.bytes, candidateCost(wire.AlgoNone), candidateCost(winner.algo))) {
+		(mode == SelectionBalanced && !worthwhileUpgrade(maxEncodedBytes, winner.bytes, candidateCost(wire.AlgoNone), candidateCost(winner.algo))) {
 		return BundleEncoding{}, nil
 	}
 	return BundleEncoding{Payload: winner.payload, Algo: winner.algo, Used: true}, nil
 }
 
-func chooseEncodedBundlePlan(plans []encodedBundlePlan, policy BestPolicy) encodedBundlePlan {
+func chooseEncodedBundlePlan(plans []encodedBundlePlan, policy SelectionMode) encodedBundlePlan {
 	ordered := append([]encodedBundlePlan(nil), plans...)
-	if policy == BestPolicyBalanced {
+	if policy == SelectionBalanced {
 		sort.SliceStable(ordered, func(i, j int) bool {
 			left, right := candidateCost(ordered[i].algo), candidateCost(ordered[j].algo)
 			if left == right {

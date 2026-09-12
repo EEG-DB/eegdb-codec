@@ -15,8 +15,10 @@ func TestBlockCodecStablePublicIDs(t *testing.T) {
 	assert.Equal(t, 1, int(BlockCodecZstd))
 	assert.Equal(t, 2, int(BlockCodecFLAC))
 	assert.Equal(t, 3, int(BlockCodecWavPack))
-	assert.Equal(t, 4, int(BlockCodecBest))
-	for value := BlockCodecLZ4; value <= BlockCodecBest; value++ {
+	assert.Equal(t, 4, int(BlockCodecFast))
+	assert.Equal(t, 5, int(BlockCodecBalanced))
+	assert.Equal(t, 6, int(BlockCodecSmallest))
+	for value := BlockCodecLZ4; value <= BlockCodecSmallest; value++ {
 		assert.True(t, ValidBlockCodec(value))
 	}
 }
@@ -30,7 +32,9 @@ func TestBlockCodecMappingsDoNotDependOnEnumOrdinals(t *testing.T) {
 		{BlockCodecZstd, block.BlockCodecZstd},
 		{BlockCodecFLAC, block.BlockCodecFLAC},
 		{BlockCodecWavPack, block.BlockCodecWavPack},
-		{BlockCodecBest, block.BlockCodecBest},
+		{BlockCodecFast, block.BlockCodecFast},
+		{BlockCodecBalanced, block.BlockCodecBalanced},
+		{BlockCodecSmallest, block.BlockCodecSmallest},
 	}
 	for _, test := range tests {
 		assert.Equal(t, test.internal, internalBlockCodec(test.public))

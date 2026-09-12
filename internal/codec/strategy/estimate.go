@@ -156,7 +156,7 @@ func estimateDeltaPayload(profile signalProfile, sampleCount, segmentSamples, sa
 		signalBytes = 8 + segments*(4+sampleBytes+1) + packedBytes(maxInt(0, sampleCount-segments), effectiveBits)
 	}
 
-	// BlockCodecBest can compress a fixed-width stream far below its signal-layer
+	// BlockCodecSmallest can compress a fixed-width stream far below its signal-layer
 	// size when deltas repeat or evolve smoothly. Keep this correction separate
 	// from the exact segmented layout so it can be calibrated independently.
 	repeatDiscount := int(profile.deltaRepeatPermille) * 850 / 1000
@@ -224,11 +224,25 @@ func appendIfCompetitive(estimates []payloadEstimate, algo wire.Algo, bytes, raw
 	return estimates
 }
 
-func rankPayloadEstimates(estimates []payloadEstimate, policy BestPolicy, preferred wire.Algo) []payloadEstimate {
+func rankPayloadEstimates(estimates []payloadEstimate, policy SelectionMode, preferred wire.Algo) []payloadEstimate {
 	ranked := append([]payloadEstimate(nil), estimates...)
+	rawBytes := math.MaxInt
+	for _, estimate := range ranked {
+		if estimate.algo == wire.AlgoNone {
+			rawBytes = estimate.bytes
+			break
+		}
+	}
 	sort.SliceStable(ranked, func(i, j int) bool {
-		if policy == BestPolicyBalanced {
-			leftCost, rightCost := estimateCandidateCost(ranked[i].algo), estimateCandidateCost(ranked[j].algo)
+		if policy == SelectionFast {
+			leftUseful := ranked[i].algo != wire.AlgoNone && ranked[i].bytes*100 <= rawBytes*98
+			rightUseful := ranked[j].algo != wire.AlgoNone && ranked[j].bytes*100 <= rawBytes*98
+			if leftUseful != rightUseful {
+				return leftUseful
+			}
+		}
+		if policy == SelectionBalanced || policy == SelectionFast {
+			leftCost, rightCost := estimateCandidateCost(ranked[i].algo, policy), estimateCandidateCost(ranked[j].algo, policy)
 			if leftCost != rightCost {
 				return leftCost < rightCost
 			}
@@ -238,10 +252,10 @@ func rankPayloadEstimates(estimates []payloadEstimate, policy BestPolicy, prefer
 		}
 		return estimateMatchesPreferred(ranked[i].algo, preferred) && !estimateMatchesPreferred(ranked[j].algo, preferred)
 	})
-	if policy == BestPolicyBalanced && len(ranked) > 1 {
+	if policy == SelectionBalanced && len(ranked) > 1 {
 		selected := ranked[0]
 		for _, estimate := range ranked[1:] {
-			if worthwhileUpgrade(selected.bytes, estimate.bytes, estimateCandidateCost(selected.algo), estimateCandidateCost(estimate.algo)) {
+			if worthwhileUpgrade(selected.bytes, estimate.bytes, estimateCandidateCost(selected.algo, policy), estimateCandidateCost(estimate.algo, policy)) {
 				selected = estimate
 			}
 		}
@@ -255,13 +269,28 @@ func rankPayloadEstimates(estimates []payloadEstimate, policy BestPolicy, prefer
 	return ranked
 }
 
-func estimateCandidateCost(algo wire.Algo) int {
+func estimateCandidateCost(algo wire.Algo, mode SelectionMode) int {
 	if algo == wire.AlgoDeltaBitPack {
-		// The estimated Delta family invokes BlockCodecBest and may therefore
-		// execute and return Zstd. Balanced treats it conservatively as that cost.
+		if mode == SelectionFast {
+			return candidateCost(wire.AlgoLZ4)
+		}
 		return candidateCost(wire.AlgoZstd)
 	}
 	return candidateCost(algo)
+}
+
+func filterEstimatesForMode(estimates []payloadEstimate, mode SelectionMode) []payloadEstimate {
+	if mode != SelectionFast {
+		return estimates
+	}
+	filtered := estimates[:0]
+	for _, estimate := range estimates {
+		switch estimate.algo {
+		case wire.AlgoNone, wire.AlgoDeltaBitPack, wire.AlgoPredictiveRice, wire.AlgoFrameBitPack, wire.AlgoMultiChannelRice:
+			filtered = append(filtered, estimate)
+		}
+	}
+	return filtered
 }
 
 func estimateMatchesPreferred(estimated, preferred wire.Algo) bool {

@@ -1,13 +1,38 @@
 package strategy
 
+import "github.com/eegdb/eegdb-codec/internal/codec/block"
+
 import "github.com/eegdb/eegdb-codec/pkg/wire"
 
-type BestPolicy uint8
+type SelectionMode uint8
 
 const (
-	BestPolicySmallest BestPolicy = iota
-	BestPolicyBalanced
+	SelectionFast SelectionMode = iota
+	SelectionBalanced
+	SelectionSmallest
 )
+
+func selectionMode(codec block.BlockCodec) SelectionMode {
+	switch codec {
+	case block.BlockCodecFast:
+		return SelectionFast
+	case block.BlockCodecSmallest:
+		return SelectionSmallest
+	default:
+		return SelectionBalanced
+	}
+}
+
+func adaptiveBlockCodec(mode SelectionMode) block.BlockCodec {
+	switch mode {
+	case SelectionFast:
+		return block.BlockCodecFast
+	case SelectionSmallest:
+		return block.BlockCodecSmallest
+	default:
+		return block.BlockCodecBalanced
+	}
+}
 
 const (
 	balancedStartupBytesPerCost  = 32

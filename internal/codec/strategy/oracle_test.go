@@ -97,11 +97,11 @@ func observeInt24Oracle(t *testing.T, testCase oracleCase, metrics *oracleMetric
 	lpcSize, err := lpcrice.Int32Size(values)
 	require.NoError(t, err)
 	estimates = appendIfCompetitive(estimates, wire.AlgoLPCRice, lpcSize, len(values)*3, 1050)
-	ranked := rankPayloadEstimates(estimates, BestPolicySmallest, wire.AlgoNone)
+	ranked := rankPayloadEstimates(estimates, SelectionSmallest, wire.AlgoNone)
 	require.NotEmpty(t, ranked)
 
 	actual := exhaustiveInt24PayloadSizes(t, values, segmentSize)
-	result, err := encodeInt32BestEstimated(values, oracleSampleRate, segment.DefaultDurationSec, profile, BestPolicySmallest, wire.AlgoNone, estimateScales{})
+	result, err := encodeInt32AdaptiveEstimated(values, oracleSampleRate, segment.DefaultDurationSec, profile, SelectionSmallest, wire.AlgoNone, estimateScales{})
 	require.NoError(t, err)
 	observeOracleResult(t, testCase.name, estimates, ranked, actual, result, metrics)
 }
@@ -115,11 +115,11 @@ func observeInt16Oracle(t *testing.T, testCase oracleCase, metrics *oracleMetric
 	lpcSize, err := lpcrice.Int16Size(values)
 	require.NoError(t, err)
 	estimates = appendIfCompetitive(estimates, wire.AlgoLPCRice, lpcSize, len(values)*2, 1050)
-	ranked := rankPayloadEstimates(estimates, BestPolicySmallest, wire.AlgoNone)
+	ranked := rankPayloadEstimates(estimates, SelectionSmallest, wire.AlgoNone)
 	require.NotEmpty(t, ranked)
 
 	actual := exhaustiveInt16PayloadSizes(t, values, segmentSize)
-	result, err := encodeInt16BestEstimated(values, oracleSampleRate, segment.DefaultDurationSec, profile, BestPolicySmallest, wire.AlgoNone, estimateScales{})
+	result, err := encodeInt16AdaptiveEstimated(values, oracleSampleRate, segment.DefaultDurationSec, profile, SelectionSmallest, wire.AlgoNone, estimateScales{})
 	require.NoError(t, err)
 	observeOracleResult(t, testCase.name, estimates, ranked, actual, result, metrics)
 }
@@ -132,7 +132,7 @@ func exhaustiveInt24PayloadSizes(t *testing.T, values []int32, segmentSize int) 
 
 	delta, err := deltabp.EncodeSegmentedInt32(values, segmentSize)
 	require.NoError(t, err)
-	delta, _, err = block.Wrap(delta, wire.AlgoDeltaBitPack, block.BlockCodecBest)
+	delta, _, err = block.Wrap(delta, wire.AlgoDeltaBitPack, block.BlockCodecSmallest)
 	require.NoError(t, err)
 	sizes[wire.AlgoDeltaBitPack] = len(delta)
 
@@ -163,7 +163,7 @@ func exhaustiveInt24PayloadSizes(t *testing.T, values []int32, segmentSize int) 
 	return sizes
 }
 
-func observeOracleResult(t *testing.T, caseName string, estimates, ranked []payloadEstimate, actual map[wire.Algo]int, validated bestPCMResult, metrics *oracleMetrics) {
+func observeOracleResult(t *testing.T, caseName string, estimates, ranked []payloadEstimate, actual map[wire.Algo]int, validated adaptivePCMResult, metrics *oracleMetrics) {
 	t.Helper()
 	oracleAlgo, oracleBytes := smallestOraclePayload(actual)
 	selectedBytes, ok := actual[ranked[0].algo]
@@ -211,7 +211,7 @@ func exhaustiveInt16PayloadSizes(t *testing.T, values []int16, segmentSize int) 
 
 	delta, err := deltabp.EncodeSegmentedInt16(values, segmentSize)
 	require.NoError(t, err)
-	delta, _, err = block.Wrap(delta, wire.AlgoDeltaBitPack, block.BlockCodecBest)
+	delta, _, err = block.Wrap(delta, wire.AlgoDeltaBitPack, block.BlockCodecSmallest)
 	require.NoError(t, err)
 	sizes[wire.AlgoDeltaBitPack] = len(delta)
 

@@ -80,7 +80,7 @@ pkg/wire/algo.go
 
 `DataType` 决定“解出来是什么类型”，`Algo` 决定“用哪个算法解”。两者必须匹配。
 
-## 5. BlockCodec 与 Best 策略
+## 5. BlockCodec 与自适应策略
 
 `BlockCodec` 不是最终写入的 `algo`，它是“编码策略选择”：
 
@@ -99,9 +99,14 @@ BlockCodecFLAC / BlockCodecWavPack
   -> 直接走格式编码
   -> 最终 algo 是 AlgoFLAC / AlgoWavPack
 
-BlockCodecBest
-  -> 尝试多个候选
-  -> 选择 payload 最短的那个
+BlockCodecFast
+  -> 只使用低成本候选，Delta 的块层固定使用 LZ4
+
+BlockCodecBalanced
+  -> 根据体积收益与编码成本选择候选
+
+BlockCodecSmallest
+  -> 以最小 payload 为目标选择候选
 ```
 
 ## 6. 分段编码

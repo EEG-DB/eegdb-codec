@@ -17,7 +17,7 @@ func TestBundlePlanEncodesOnlyEstimatedWinner(t *testing.T) {
 		{algo: wire.AlgoMultiChannelRice, bytes: 900},
 		{algo: wire.AlgoGraphRice, bytes: 1000},
 	}
-	result, err := chooseBundle(block.BlockCodecBest, wire.AlgoNone, 4, 2000, BestPolicySmallest, estimates, func(algo wire.Algo) ([]byte, error) {
+	result, err := chooseBundle(block.BlockCodecSmallest, wire.AlgoNone, 4, 2000, SelectionSmallest, estimates, func(algo wire.Algo) ([]byte, error) {
 		calls[algo]++
 		return make([]byte, 920), nil
 	})
@@ -36,7 +36,7 @@ func TestBundlePlanTriesChallengerOnSelectedEncoderFailure(t *testing.T) {
 		{algo: wire.AlgoMultiChannelRice, bytes: 900},
 		{algo: wire.AlgoGraphRice, bytes: 1000},
 	}
-	result, err := chooseBundle(block.BlockCodecBest, wire.AlgoNone, 4, 2000, BestPolicySmallest, estimates, func(algo wire.Algo) ([]byte, error) {
+	result, err := chooseBundle(block.BlockCodecSmallest, wire.AlgoNone, 4, 2000, SelectionSmallest, estimates, func(algo wire.Algo) ([]byte, error) {
 		calls[algo]++
 		if algo == wire.AlgoMultiChannelRice {
 			return nil, errors.New("encode failed")
@@ -58,7 +58,7 @@ func TestBundlePlanValidatesChallengerAfterLargeEstimateError(t *testing.T) {
 		{algo: wire.AlgoMultiChannelRice, bytes: 900},
 		{algo: wire.AlgoGraphRice, bytes: 1000},
 	}
-	result, err := chooseBundle(block.BlockCodecBest, wire.AlgoNone, 4, 2000, BestPolicySmallest, estimates, func(algo wire.Algo) ([]byte, error) {
+	result, err := chooseBundle(block.BlockCodecSmallest, wire.AlgoNone, 4, 2000, SelectionSmallest, estimates, func(algo wire.Algo) ([]byte, error) {
 		calls[algo]++
 		if algo == wire.AlgoMultiChannelRice {
 			return make([]byte, 1800), nil
@@ -78,7 +78,7 @@ func TestBundlePlanReturnsErrorWhenEveryBundleEncoderFails(t *testing.T) {
 		{algo: wire.AlgoNone, bytes: 2000},
 		{algo: wire.AlgoMultiChannelRice, bytes: 900},
 	}
-	result, err := chooseBundle(block.BlockCodecBest, wire.AlgoNone, 4, 2000, BestPolicySmallest, estimates, func(wire.Algo) ([]byte, error) {
+	result, err := chooseBundle(block.BlockCodecSmallest, wire.AlgoNone, 4, 2000, SelectionSmallest, estimates, func(wire.Algo) ([]byte, error) {
 		return nil, errors.New("encode failed")
 	})
 
@@ -90,7 +90,7 @@ func TestBundleEstimateTracksCorrelatedEncodingLayouts(t *testing.T) {
 	ids, channels := correlatedInt16Bundle(4, 4096)
 	profile := profileBundle(channels)
 	estimates := estimateBundleCandidates(profile, len(channels), len(channels[0]), 1_000_000, 512, true)
-	ranked := rankPayloadEstimates(estimates, BestPolicySmallest, wire.AlgoNone)
+	ranked := rankPayloadEstimates(estimates, SelectionSmallest, wire.AlgoNone)
 	require.NotEqual(t, wire.AlgoNone, ranked[0].algo)
 
 	bestActual := int(^uint(0) >> 1)

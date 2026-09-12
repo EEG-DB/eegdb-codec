@@ -25,9 +25,9 @@ type FloatEncodingOptions struct {
 	MaxAbsError        float64
 }
 
-// EncodeFloat32Samples 用 Gorilla XOR 压缩 float32，默认再套 Best 块压缩。
+// EncodeFloat32Samples 用 Gorilla XOR 压缩 float32，默认使用 Balanced 块压缩。
 func EncodeFloat32Samples(samples []float32) (payload []byte, algo wire.Algo, err error) {
-	return EncodeFloat32SamplesWithCodec(samples, BlockCodecBest)
+	return EncodeFloat32SamplesWithCodec(samples, BlockCodecBalanced)
 }
 
 // EncodeFloat32SamplesWithCodec：信号层 Gorilla → 可选 LZ4/Zstd 包裹。
@@ -50,7 +50,7 @@ func EncodeFloat32SamplesAuto(samples []float32, options FloatEncodingOptions) (
 		if integerErr == nil {
 			candidates = append(candidates, floatEncodingCandidate{payload: integerized, algo: wire.Algo(integerAlgo)})
 		}
-	} else if options.BlockCodec == BlockCodecBest {
+	} else if IsAdaptiveBlockCodec(options.BlockCodec) {
 		for _, mapping := range exactFloatMappings(options.Scale, options.Offset) {
 			integerized, integerAlgo, integerErr := lossy.EncodeFloat32IntegerizedExact(samples, mapping.step, mapping.offset, internalBlockCodec(options.BlockCodec), options.SampleRate, options.SegmentDurationSec)
 			if integerErr == nil {
@@ -71,7 +71,7 @@ func encodeFloat32Gorilla(samples []float32, blockCodec BlockCodec) (payload []b
 		return nil, 0, err
 	}
 	p, a, err := block.Wrap(inner, wire.AlgoGorillaXOR, internalBlockCodec(blockCodec))
-	if err == nil && blockCodec == BlockCodecBest {
+	if err == nil && IsAdaptiveBlockCodec(blockCodec) {
 		raw := signalraw.EncodeFloat32(samples)
 		if len(raw) < len(p) {
 			return raw, wire.AlgoNone, nil
@@ -95,9 +95,9 @@ func DecodeFloat32SamplesRange(payload []byte, algo wire.Algo, numSamples, start
 	return registry.DecodeFloat32Range(algo, payload, numSamples, start, end)
 }
 
-// EncodeFloat64Samples 用 Gorilla XOR 压缩 float64，默认 Best 块压缩。
+// EncodeFloat64Samples 用 Gorilla XOR 压缩 float64，默认使用 Balanced 块压缩。
 func EncodeFloat64Samples(samples []float64) (payload []byte, algo wire.Algo, err error) {
-	return EncodeFloat64SamplesWithCodec(samples, BlockCodecBest)
+	return EncodeFloat64SamplesWithCodec(samples, BlockCodecBalanced)
 }
 
 // EncodeFloat64SamplesWithCodec：信号层 Gorilla → 可选 LZ4/Zstd 包裹。
@@ -119,7 +119,7 @@ func EncodeFloat64SamplesAuto(samples []float64, options FloatEncodingOptions) (
 		if integerErr == nil {
 			candidates = append(candidates, floatEncodingCandidate{payload: integerized, algo: wire.Algo(integerAlgo)})
 		}
-	} else if options.BlockCodec == BlockCodecBest {
+	} else if IsAdaptiveBlockCodec(options.BlockCodec) {
 		for _, mapping := range exactFloatMappings(options.Scale, options.Offset) {
 			integerized, integerAlgo, integerErr := lossy.EncodeFloat64IntegerizedExact(samples, mapping.step, mapping.offset, internalBlockCodec(options.BlockCodec), options.SampleRate, options.SegmentDurationSec)
 			if integerErr == nil {
@@ -161,7 +161,7 @@ func encodeFloat64Gorilla(samples []float64, blockCodec BlockCodec) (payload []b
 		return nil, 0, err
 	}
 	p, a, err := block.Wrap(inner, wire.AlgoGorillaXOR, internalBlockCodec(blockCodec))
-	if err == nil && blockCodec == BlockCodecBest {
+	if err == nil && IsAdaptiveBlockCodec(blockCodec) {
 		raw := signalraw.EncodeFloat64(samples)
 		if len(raw) < len(p) {
 			return raw, wire.AlgoNone, nil

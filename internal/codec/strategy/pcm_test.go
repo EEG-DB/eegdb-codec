@@ -14,7 +14,7 @@ func TestEstimatedPlanUsesSuccessfulFallback(t *testing.T) {
 		{payloadEstimate: payloadEstimate{algo: wire.AlgoDeltaBitPack, bytes: 1}, encode: func() ([]byte, wire.Algo, error) { return nil, 0, errors.New("candidate failed") }},
 		{payloadEstimate: payloadEstimate{algo: wire.AlgoPredictiveRice, bytes: 2}, encode: func() ([]byte, wire.Algo, error) { return []byte{1, 2}, wire.AlgoPredictiveRice, nil }},
 	}
-	result, err := encodeEstimatedPCMPlans(plans, BestPolicySmallest, wire.AlgoNone)
+	result, err := encodeEstimatedPCMPlans(plans, SelectionSmallest, wire.AlgoNone)
 	if err != nil {
 		t.Fatalf("run candidates: %v", err)
 	}
@@ -29,14 +29,14 @@ func TestBalancedPolicyRequiresMaterialSavings(t *testing.T) {
 		{payload: make([]byte, 8000), algo: wire.AlgoLZ4},
 		{payload: make([]byte, 7700), algo: wire.AlgoZstd},
 	}
-	balanced, _, err := pickBestCandidates(candidates, BestPolicyBalanced)
+	balanced, _, err := pickAdaptiveCandidates(candidates, SelectionBalanced)
 	if err != nil {
 		t.Fatal(err)
 	}
 	if balanced.algo != wire.AlgoLZ4 {
 		t.Fatalf("balanced chose %s", balanced.algo)
 	}
-	smallest, _, err := pickBestCandidates(candidates, BestPolicySmallest)
+	smallest, _, err := pickAdaptiveCandidates(candidates, SelectionSmallest)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -53,7 +53,7 @@ func TestEstimatedPlanEncodesOnlySelectedCandidate(t *testing.T) {
 		{payloadEstimate: payloadEstimate{algo: wire.AlgoPredictiveRice, bytes: 1000}, encode: countingEncoder(encoded, wire.AlgoPredictiveRice, 950)},
 	}
 
-	result, err := encodeEstimatedPCMPlans(plans, BestPolicySmallest, wire.AlgoNone)
+	result, err := encodeEstimatedPCMPlans(plans, SelectionSmallest, wire.AlgoNone)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -72,7 +72,7 @@ func TestEstimatedPlanFallsBackToRawWhenCompressionLoses(t *testing.T) {
 		{payloadEstimate: payloadEstimate{algo: wire.AlgoPredictiveRice, bytes: 80}, encode: countingEncoder(encoded, wire.AlgoPredictiveRice, 120)},
 	}
 
-	result, err := encodeEstimatedPCMPlans(plans, BestPolicySmallest, wire.AlgoNone)
+	result, err := encodeEstimatedPCMPlans(plans, SelectionSmallest, wire.AlgoNone)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -91,7 +91,7 @@ func TestEstimatedSelectorRecognizesSmoothEEG(t *testing.T) {
 		values[i] = int16(base + float64((i*17)%13-6))
 	}
 
-	result, err := encodeInt16BestDetailed(values, 256, 1)
+	result, err := encodeInt16AdaptiveDetailed(values, 256, 1)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -114,12 +114,12 @@ func TestEstimatedPlanValidatesLargePredictionError(t *testing.T) {
 	segmentSize := segment.SamplesForRate(512, segment.DefaultDurationSec)
 	profile := profileValues(values, segmentSize)
 	estimates := estimateInt32Candidates(profile, len(values), segmentSize)
-	ranked := rankPayloadEstimates(estimates, BestPolicySmallest, wire.AlgoNone)
+	ranked := rankPayloadEstimates(estimates, SelectionSmallest, wire.AlgoNone)
 	if ranked[0].algo != wire.AlgoAdaptivePCM {
 		t.Fatalf("estimated first = %s", ranked[0].algo)
 	}
 
-	result, err := encodeInt32BestEstimated(values, 512, segment.DefaultDurationSec, profile, BestPolicySmallest, wire.AlgoNone, estimateScales{})
+	result, err := encodeInt32AdaptiveEstimated(values, 512, segment.DefaultDurationSec, profile, SelectionSmallest, wire.AlgoNone, estimateScales{})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -134,8 +134,8 @@ func TestEstimatedPlanValidatesLargePredictionError(t *testing.T) {
 func TestBestPoliciesValidateDeltaAgainstExactLPC(t *testing.T) {
 	for _, testCase := range []struct {
 		name   string
-		policy BestPolicy
-	}{{"smallest", BestPolicySmallest}, {"balanced", BestPolicyBalanced}} {
+		policy SelectionMode
+	}{{"smallest", SelectionSmallest}, {"balanced", SelectionBalanced}} {
 		t.Run(testCase.name, func(t *testing.T) {
 			encoded := make(map[wire.Algo]int)
 			plans := []estimatedPCMPlan{

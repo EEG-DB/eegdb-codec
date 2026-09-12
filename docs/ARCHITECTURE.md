@@ -53,7 +53,7 @@ pkg/wire                        ← 常量真源（无向上依赖）
 3. `pkg/codec` 只做门面：转发 encode 到 strategy/各实现，decode 到 registry。
 4. `strategy.AdaptiveSelector` 统一维护 Best 历史选择与信号漂移判断；SSTable 不维护算法候选表。
 
-Best selector 对每个当前 chunk 只计算一次有界信号画像：数据较短时扫描全部相邻转移，较长时在首尾及中间位置抽取最多 32 个连续窗口，总计不超过 2048 个真实相邻转移。画像同时记录 segment 内最大差分位宽，且不把跨 segment 的跳变计入 Delta BitPack 统计。随后 selector 预筛候选并估算压缩载荷。`smallest` 选择估算载荷最小的方案；`balanced` 从低成本方案开始，用包含算法启动成本和随 payload 大小增长的处理成本模型判断额外压缩收益是否值得升级。通常只执行估算首选；当首选和挑战者接近、实际载荷明显偏离估值或不如 raw 时，最多再执行一个挑战者。首次探索会以实际/估算比例的有界 EMA 校正后续估值；稳定且画像未漂移的 stream 在审计期限前直接复用实际胜者，并继续与 raw 及轻量 Delta 安全基线比较。画像漂移、安全基线胜出或达到动态审计期限时恢复完整规划。
+Adaptive selector 对每个当前 chunk 只计算一次有界信号画像：数据较短时扫描全部相邻转移，较长时在首尾及中间位置抽取最多 32 个连续窗口，总计不超过 2048 个真实相邻转移。`fast` 仅使用低成本候选并禁用多通道 bundle；`balanced` 用成本模型判断额外压缩收益是否值得；`smallest` 以最小估算载荷为目标。稳定且画像未漂移的 stream 在审计期限前复用实际胜者，漂移或达到审计期限时恢复规划。
 
 本阶段不改变 wire/SSTable 格式，也不在一个 chunk 内增加动态段目录。当前多通道候选仍以调用方给出的对齐通道组为边界；相关通道子组和动态压缩段属于后续阶段。
 5. `cmd/eegdb-codec` 不写业务逻辑，只把 C 参数转成 Go 再调 `pkg/codec`。
@@ -68,8 +68,8 @@ Best selector 对每个当前 chunk 只计算一次有界信号画像：数据�
 2. strategy 从当前 chunk 提取幅值范围、segment 最大差分位宽、重复差分比例，并按各 predictor/Rice 参数的码长结构估算抽样 residual bit cost
 3. strategy 按 `BlockCodec` 生成候选并估算压缩载荷：
    - Delta+BitPack（可再包 LZ4/Zstd）
-   - Predictive Rice / Adaptive PCM（Best 时）
-   - FLAC / WavPack（指定或 Best 时）
+   - Predictive Rice / Adaptive PCM（自适应模式）
+   - FLAC / WavPack（指定或自适应模式）
    - INT24 还包括 FrameBitPack
 4. 预筛不具备收益的候选，按 `smallest` 或 `balanced` 对估算结果排序
 5. 编码估算首选；在估值接近或首选实测偏差较大时验证一个挑战者，失败或实际载荷不如 raw 时回退，返回 `(payload, algo)`
@@ -77,7 +77,7 @@ Best selector 对每个当前 chunk 只计算一次有界信号画像：数据�
 
 多通道 Best 使用相同流程。画像聚合组内全部通道，并按实际编码器的候选父通道集合抽样计算 reference/graph residual 的 Rice 码长；估值包含 bundle 线格式头部、分帧头部和 SSTable channel descriptor。估算 bundle 不能优于已经编码的独立通道预算时，不执行多通道编码器。chunk 与 bundle 历史表都采用有界 LRU 淘汰。
 
-浮点在 Best 模式下检查所有可用的 `offset + integer × step` 映射是否能逐位还原，包括通道缩放参数和整数值映射；每个成立的 UVQ2+整数 PCM 候选会与 Gorilla XOR → 可选 LZ4/Zstd（含 raw 回退）统一比较实际载荷。有损 UV 模式根据配置的最大绝对误差自动确定居中偏移、量化步长和 INT16/INT24 位宽，逐样本验证误差后同样与 Gorilla/raw 比较。事件仍是 dict/RLE → 可选块压缩。
+浮点在自适应模式下检查可用的 `offset + integer × step` 映射是否能逐位还原，并与 Gorilla XOR → 可选块压缩（含 raw 回退）比较。有损 UV 模式逐样本验证误差后同样与 Gorilla/raw 比较。
 
 ### 解码（读路径）
 
@@ -125,7 +125,7 @@ FLAC / WavPack 是**自包含格式**，一般不再套 LZ4/Zstd。
 | `config.go` | 导出 `BlockCodec*` 选项 |
 | `segment.go` | 分段时长配置转发 |
 | `bundle.go` / `multichannel.go` | 多通道 FLAC/Rice/GraphRice 稳定门面 |
-| `best_selector.go` / `best_bundle.go` | Best 自适应选择门面 |
+| `adaptive_selector.go` / `adaptive_bundle.go` | 三档自适应选择门面 |
 | `lossy_codec.go` / `lossy_policy.go` | 有损策略与稳定门面 |
 | `float_uv.go` | 浮点无损/有损仿射整数化门面 |
 | `quality.go` | 重建质量指标（RMSE/SNR/频带误差） |

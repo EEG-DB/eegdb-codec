@@ -31,11 +31,11 @@ func TestWrappedPayloadCarriesInnerAlgorithm(t *testing.T) {
 }
 
 func TestBestLargePayloadRoundTrip(t *testing.T) {
-	inner := make([]byte, bestExactLimit*4)
+	inner := make([]byte, adaptiveExactLimit*4)
 	for index := range inner {
 		inner[index] = byte(index%17 + index/4096%5)
 	}
-	payload, outer, err := Wrap(inner, wire.AlgoDeltaBitPack, BlockCodecBest)
+	payload, outer, err := Wrap(inner, wire.AlgoDeltaBitPack, BlockCodecSmallest)
 	require.NoError(t, err)
 	require.Contains(t, []wire.Algo{wire.AlgoLZ4, wire.AlgoZstd}, outer)
 
@@ -57,14 +57,14 @@ func TestLZ4IncompressiblePayloadFallsBack(t *testing.T) {
 }
 
 func TestBestBlockProbeSamplesWholePayload(t *testing.T) {
-	inner := make([]byte, bestExactLimit*2)
+	inner := make([]byte, adaptiveExactLimit*2)
 	for index := range inner {
-		inner[index] = byte(index / bestProbeSize)
+		inner[index] = byte(index / adaptiveProbeSize)
 	}
-	probe := bestBlockProbe(inner)
-	require.Len(t, probe, bestProbeSize)
-	require.Equal(t, inner[:bestProbeSize/3], probe[:bestProbeSize/3])
-	require.Equal(t, inner[len(inner)-(bestProbeSize-bestProbeSize/3*2):], probe[bestProbeSize/3*2:])
+	probe := adaptiveBlockProbe(inner)
+	require.Len(t, probe, adaptiveProbeSize)
+	require.Equal(t, inner[:adaptiveProbeSize/3], probe[:adaptiveProbeSize/3])
+	require.Equal(t, inner[len(inner)-(adaptiveProbeSize-adaptiveProbeSize/3*2):], probe[adaptiveProbeSize/3*2:])
 }
 
 func TestWrappedPayloadRejectsNestedWrapperAlgorithm(t *testing.T) {

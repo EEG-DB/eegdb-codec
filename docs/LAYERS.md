@@ -5,7 +5,7 @@
 
 ## 1. 四层怎么叠在一起
 
-以最常见的 **int16 PCM + BlockCodecBest** 为例：
+以最常见的 **int16 PCM + BlockCodecBalanced** 为例：
 
 ```
 采样 []int16
@@ -90,7 +90,7 @@ strategy 比谁最短 → 落盘 (payload, algo)
 
 ### 2.3 其它信号算法（简要）
 
-- **Predictive Rice（0x17）**：用前值/线性等预测，对残差做自适应 Rice；Best 模式下常作为 deltabp 的竞品候选，通常**不**再套 block。
+- **Predictive Rice（0x17）**：用前值/线性等预测，对残差做自适应 Rice；自适应模式下常作为 deltabp 的竞品候选，通常**不**再套 block。
 - **UVQ2 仿射整数化（0x1A）**：浮点先尝试表示为 `offset + integer × step`；无损候选必须逐位验证，有损候选必须逐样本验证最大绝对误差，再把整数交给 PCM Best。
 - **Gorilla XOR（0x03）**：不能从整数化获益时使用的浮点无损回退；常再套 LZ4/Zstd。
 - **Simple8b（0x02）**：面向 int64 计数/时间戳类序列。
@@ -263,9 +263,9 @@ Unwrap(payload) → 得到 signal 层 bytes → 再调 deltabp / gorilla / …
 - **解码**：CGO `native/`（WavPack C 源码：`open_raw` / `unpack`）
 - 头约 16 字节：`numSamples / sampleRate / bitsPerSample / streamVersion` + WavPack 流
 
-### 5.3 在 Best 中的角色
+### 5.3 在自适应模式中的角色
 
-`strategy` 在 Best 时把 format 与「deltabp+block / rice」放在一起比 payload 长度，谁短用谁。  
+`strategy` 按 `fast`、`balanced` 或 `smallest` 的目标在 format 与「deltabp+block / rice」之间选择。
 指定 `BlockCodecFLAC` / `BlockCodecWavPack` 时，则只走对应 format 路径（不再跑 deltabp+block）。
 
 ---

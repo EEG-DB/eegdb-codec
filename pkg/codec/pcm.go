@@ -6,10 +6,10 @@ import (
 	"github.com/eegdb/eegdb-codec/pkg/wire"
 )
 
-// EncodeInt16Samples 压缩 int16 采样：默认 BlockCodecBest（画像估算后只编码入选方案）。
+// EncodeInt16Samples 压缩 int16 采样：默认 Balanced（画像估算后只编码入选方案）。
 // 返回的 algo 需与 payload 一并持久化，解码时传入。
 func EncodeInt16Samples(samples []int16) (payload []byte, algo wire.Algo, err error) {
-	return EncodeInt16SamplesWithCodec(samples, BlockCodecBest, 0, wire.DefaultSegmentDurationSec)
+	return EncodeInt16SamplesWithCodec(samples, BlockCodecBalanced, 0, wire.DefaultSegmentDurationSec)
 }
 
 // EncodeInt16SamplesWithCodec 压缩 int16（对应线协议 0x01/0x10/0x11/0x12/0x13/0x17 等）。
@@ -20,7 +20,7 @@ func EncodeInt16SamplesWithCodec(samples []int16, blockCodec BlockCodec, sampleR
 }
 
 // EncodeInt16SamplesPreferred forces an algorithm selected for an earlier
-// block. Prefer BestSelector when current-block replanning is required.
+// block. Prefer AdaptiveSelector when current-block replanning is required.
 func EncodeInt16SamplesPreferred(samples []int16, preferred wire.Algo, sampleRate, segmentDurationSec float64) (payload []byte, algo wire.Algo, err error) {
 	return strategy.EncodeInt16Preferred(samples, preferred, sampleRate, segmentDurationSec)
 }
@@ -36,9 +36,9 @@ func DecodeInt16SamplesRange(payload []byte, algo wire.Algo, numSamples, start, 
 	return registry.DecodeInt16Range(algo, payload, numSamples, start, end)
 }
 
-// EncodeInt32Samples 压缩 int32 采样（线协议 INT24 存储）。默认 Best。
+// EncodeInt32Samples 压缩 int32 采样（线协议 INT24 存储）。默认 Balanced。
 func EncodeInt32Samples(samples []int32) (payload []byte, algo wire.Algo, err error) {
-	return EncodeInt32SamplesWithCodec(samples, BlockCodecBest, 0, wire.DefaultSegmentDurationSec)
+	return EncodeInt32SamplesWithCodec(samples, BlockCodecBalanced, 0, wire.DefaultSegmentDurationSec)
 }
 
 // EncodeInt32SamplesWithCodec 压缩 INT24 线协议用的 int32 宿主采样。

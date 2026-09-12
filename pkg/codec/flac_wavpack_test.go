@@ -71,7 +71,7 @@ func TestBestMaySelectFLACOrWavPack(t *testing.T) {
 	for i := range samples {
 		samples[i] = int16(1000 + i%3)
 	}
-	payload, algo, err := EncodeInt16SamplesWithCodec(samples, BlockCodecBest, 256, wire.DefaultSegmentDurationSec)
+	payload, algo, err := EncodeInt16SamplesWithCodec(samples, BlockCodecSmallest, 256, wire.DefaultSegmentDurationSec)
 	require.NoError(t, err)
 	assert.Contains(t, []wire.Algo{
 		wire.AlgoDeltaBitPack,

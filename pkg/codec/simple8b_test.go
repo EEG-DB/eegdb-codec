@@ -8,7 +8,7 @@ import (
 
 func TestEncodeInt64FallsBackToRawForWideDelta(t *testing.T) {
 	want := []int64{0, 1 << 60}
-	payload, algo, err := EncodeInt64SamplesWithCodec(want, BlockCodecBest)
+	payload, algo, err := EncodeInt64SamplesWithCodec(want, BlockCodecSmallest)
 	if err != nil {
 		t.Fatalf("encode int64: %v", err)
 	}
