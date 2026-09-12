@@ -4,14 +4,14 @@ import (
 	"encoding/binary"
 	"fmt"
 	"math"
+	"sort"
 )
 
 const (
 	lpcRiceMagic              = "ELPC"
-	lpcRiceVersion            = 1
+	lpcRiceVersion            = 2
 	lpcRiceSmallPartitionSize = 256
 	lpcRiceLargePartitionSize = 2048
-	lpcRiceRoughnessThreshold = 3.0
 	lpcCoefficientShift       = 12
 	lpcHeaderSize             = 16
 	lpcPartitionHeader        = 12
@@ -108,6 +108,7 @@ type Prepared struct {
 // residuals and Rice parameter from the new samples.
 type Plan struct {
 	partitionSize int
+	counts        []int
 	coefficients  [][]int16
 }
 
@@ -140,76 +141,96 @@ func PrepareInt32WithPlan(samples []int32, plan *Plan) (*Prepared, error) {
 }
 
 func prepare(samples []int32, maxK uint8) (*Prepared, error) {
-	return prepareWithPartitionSize(samples, maxK, selectPartitionSize(samples))
-}
-
-func selectPartitionSize(samples []int32) int {
-	// Large partitions amortize model metadata and improve stationary EEG
-	// compression. A concentrated first-difference peak indicates a transient;
-	// smaller partitions then keep that disturbance out of neighboring models.
-	var total, maximum uint64
-	blocks := 0
-	for start := 0; start < len(samples); start += lpcRiceSmallPartitionSize {
-		end := min(start+lpcRiceSmallPartitionSize, len(samples))
-		var roughness uint64
-		for i := start + 1; i < end; i++ {
-			delta := int64(samples[i]) - int64(samples[i-1])
-			if delta < 0 {
-				delta = -delta
-			}
-			roughness += uint64(delta)
-		}
-		total += roughness
-		maximum = max(maximum, roughness)
-		blocks++
+	ranges := dynamicPartitionRanges(samples)
+	prepared, err := newPrepared(samples, maxK, lpcRiceLargePartitionSize, len(ranges))
+	if err != nil {
+		return nil, err
 	}
-	if total > 0 && float64(maximum)*float64(blocks) >= lpcRiceRoughnessThreshold*float64(total) {
-		return lpcRiceSmallPartitionSize
-	}
-	return lpcRiceLargePartitionSize
-}
-
-func prepareWithPartitionSize(samples []int32, maxK uint8, partitionSize int) (*Prepared, error) {
-	if len(samples) == 0 {
-		return nil, fmt.Errorf("empty LPC-Rice samples")
-	}
-	if uint64(len(samples)) > math.MaxUint32 {
-		return nil, fmt.Errorf("LPC-Rice input exceeds wire limits")
-	}
-	if partitionSize <= 0 || partitionSize > math.MaxUint16 {
-		return nil, fmt.Errorf("invalid LPC-Rice partition size %d", partitionSize)
-	}
-	parts := (len(samples) + partitionSize - 1) / partitionSize
-	prepared := &Prepared{
-		samples:       samples,
-		maxK:          maxK,
-		partitionSize: partitionSize,
-		partitions:    make([]preparedPartition, 0, parts),
-		size:          lpcHeaderSize,
-	}
-	for start := 0; start < len(samples); start += partitionSize {
-		end := min(start+partitionSize, len(samples))
-		candidate := choosePartition(samples[start:end], maxK)
-		prepared.partitions = append(prepared.partitions, preparedPartition{start: start, end: end, encoding: candidate})
-		prepared.size += lpcPartitionHeader + candidate.order*6 + int((candidate.bitCost+7)/8)
+	for _, bounds := range ranges {
+		prepared.addPartition(bounds[0], bounds[1], choosePartition(samples[bounds[0]:bounds[1]], maxK))
 	}
 	return prepared, nil
 }
 
+func dynamicPartitionRanges(samples []int32) [][2]int {
+	if len(samples) == 0 {
+		return nil
+	}
+	blocks := (len(samples) + lpcRiceSmallPartitionSize - 1) / lpcRiceSmallPartitionSize
+	roughness := make([]uint64, blocks)
+	peaks := make([]uint64, blocks)
+	for block := range roughness {
+		start := block * lpcRiceSmallPartitionSize
+		end := min(start+lpcRiceSmallPartitionSize, len(samples))
+		first := max(1, start)
+		for index := first; index < end; index++ {
+			delta := int64(samples[index]) - int64(samples[index-1])
+			if delta < 0 {
+				delta = -delta
+			}
+			absolute := uint64(delta)
+			roughness[block] += absolute
+			peaks[block] = max(peaks[block], absolute)
+		}
+	}
+	ordered := append([]uint64(nil), roughness...)
+	sort.Slice(ordered, func(i, j int) bool { return ordered[i] < ordered[j] })
+	median := ordered[len(ordered)/2]
+	orderedPeaks := append([]uint64(nil), peaks...)
+	sort.Slice(orderedPeaks, func(i, j int) bool { return orderedPeaks[i] < orderedPeaks[j] })
+	medianPeak := orderedPeaks[len(orderedPeaks)/2]
+	var total uint64
+	for _, value := range roughness {
+		total += value
+	}
+	mean := total / uint64(len(roughness))
+	isTransient := func(block int) bool {
+		value := roughness[block]
+		peak := peaks[block]
+		peakTransient := (medianPeak == 0 && peak > 0) || (medianPeak > 0 && peak >= medianPeak*8)
+		if median == 0 {
+			return peakTransient || value > mean && value > 0
+		}
+		return peakTransient || value >= median*4 && value >= mean*2
+	}
+
+	ranges := make([][2]int, 0, blocks)
+	for block := 0; block < blocks; {
+		start := block * lpcRiceSmallPartitionSize
+		if isTransient(block) {
+			ranges = append(ranges, [2]int{start, min(start+lpcRiceSmallPartitionSize, len(samples))})
+			block++
+			continue
+		}
+		endBlock := block + 1
+		for endBlock < blocks && !isTransient(endBlock) && (endBlock-block)*lpcRiceSmallPartitionSize < lpcRiceLargePartitionSize {
+			endBlock++
+		}
+		ranges = append(ranges, [2]int{start, min(endBlock*lpcRiceSmallPartitionSize, len(samples))})
+		block = endBlock
+	}
+	return ranges
+}
+
 func prepareWithPlan(samples []int32, maxK uint8, plan *Plan) (*Prepared, error) {
-	if plan == nil || plan.partitionSize <= 0 || len(plan.coefficients) == 0 {
+	if plan == nil || plan.partitionSize <= 0 || len(plan.coefficients) == 0 || len(plan.counts) != len(plan.coefficients) {
 		return nil, fmt.Errorf("invalid LPC-Rice plan")
 	}
-	parts := (len(samples) + plan.partitionSize - 1) / plan.partitionSize
-	if parts != len(plan.coefficients) {
-		return nil, fmt.Errorf("LPC-Rice plan has %d partitions, need %d", len(plan.coefficients), parts)
+	ranges := dynamicPartitionRanges(samples)
+	if len(ranges) != len(plan.counts) {
+		return nil, fmt.Errorf("LPC-Rice frame layout drifted")
 	}
-	prepared, err := newPrepared(samples, maxK, plan.partitionSize, parts)
+	for index, bounds := range ranges {
+		if bounds[1]-bounds[0] != plan.counts[index] {
+			return nil, fmt.Errorf("LPC-Rice frame layout drifted")
+		}
+	}
+	prepared, err := newPrepared(samples, maxK, plan.partitionSize, len(ranges))
 	if err != nil {
 		return nil, err
 	}
-	for start, partition := 0, 0; start < len(samples); start, partition = start+plan.partitionSize, partition+1 {
-		end := min(start+plan.partitionSize, len(samples))
+	for partition, bounds := range ranges {
+		start, end := bounds[0], bounds[1]
 		part := samples[start:end]
 		coefficients := plan.coefficients[partition]
 		if len(coefficients) == 0 || len(coefficients) >= len(part) {
@@ -249,8 +270,9 @@ func (prepared *Prepared) Plan() *Plan {
 	if prepared == nil {
 		return nil
 	}
-	plan := &Plan{partitionSize: prepared.partitionSize, coefficients: make([][]int16, len(prepared.partitions))}
+	plan := &Plan{partitionSize: prepared.partitionSize, counts: make([]int, len(prepared.partitions)), coefficients: make([][]int16, len(prepared.partitions))}
 	for index, partition := range prepared.partitions {
+		plan.counts[index] = partition.end - partition.start
 		plan.coefficients[index] = append([]int16(nil), partition.encoding.coefficients...)
 	}
 	return plan
@@ -439,7 +461,7 @@ func decodeRange(payload []byte, numSamples, start, end int) ([]int32, error) {
 	partSize := int(binary.LittleEndian.Uint16(payload[6:8]))
 	encodedSamples := int(binary.LittleEndian.Uint32(payload[8:12]))
 	parts := int(binary.LittleEndian.Uint32(payload[12:16]))
-	if maxK > 31 || partSize <= 0 || encodedSamples != numSamples || parts <= 0 || parts != (numSamples+partSize-1)/partSize {
+	if maxK > 31 || partSize <= 0 || encodedSamples != numSamples || parts <= 0 || parts > (numSamples+lpcRiceSmallPartitionSize-1)/lpcRiceSmallPartitionSize {
 		return nil, fmt.Errorf("invalid LPC-Rice header")
 	}
 

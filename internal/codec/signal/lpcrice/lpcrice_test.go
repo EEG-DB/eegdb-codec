@@ -69,7 +69,10 @@ func TestInt32RoundTripWithLimitsAndPartitions(t *testing.T) {
 	payload, err := EncodeInt32(samples)
 	require.NoError(t, err)
 	partitionSize := int(binary.LittleEndian.Uint16(payload[6:8]))
-	assert.Equal(t, uint32((len(samples)+partitionSize-1)/partitionSize), binary.LittleEndian.Uint32(payload[12:16]))
+	partitions := int(binary.LittleEndian.Uint32(payload[12:16]))
+	assert.Equal(t, lpcRiceLargePartitionSize, partitionSize)
+	assert.GreaterOrEqual(t, partitions, (len(samples)+partitionSize-1)/partitionSize)
+	assert.LessOrEqual(t, partitions, (len(samples)+lpcRiceSmallPartitionSize-1)/lpcRiceSmallPartitionSize)
 
 	decoded, err := DecodeInt32Range(payload, len(samples), 500, 530)
 	require.NoError(t, err)
@@ -139,27 +142,38 @@ func TestPreparedPlanAdaptsRiceParametersToNewSamples(t *testing.T) {
 	assert.Equal(t, second, decoded)
 }
 
-func TestAdaptivePartitionSize(t *testing.T) {
+func TestDynamicPartitionsIsolateTransientFrames(t *testing.T) {
 	smooth := benchmarkSamples(10_000)
-	assert.Equal(t, lpcRiceLargePartitionSize, selectPartitionSize(smooth))
+	smoothRanges := dynamicPartitionRanges(smooth)
+	assert.Equal(t, [2]int{0, lpcRiceLargePartitionSize}, smoothRanges[0])
 
 	transient := make([]int32, len(smooth))
 	copy(transient, smooth)
 	for i := 4_000; i < 4_030; i++ {
 		transient[i] += int32(200_000 * math.Sin(float64(i)*0.7))
 	}
-	assert.Equal(t, lpcRiceSmallPartitionSize, selectPartitionSize(transient))
+	transientRanges := dynamicPartitionRanges(transient)
+	assert.Less(t, len(transientRanges), (len(transient)+lpcRiceSmallPartitionSize-1)/lpcRiceSmallPartitionSize)
+	assert.Contains(t, transientRanges, [2]int{3840, 4096})
 
 	for _, samples := range [][]int32{smooth, transient} {
 		payload, err := EncodeInt32(samples)
 		require.NoError(t, err)
-		assert.Equal(t, uint16(selectPartitionSize(samples)), binary.LittleEndian.Uint16(payload[6:8]))
+		assert.Equal(t, uint16(lpcRiceLargePartitionSize), binary.LittleEndian.Uint16(payload[6:8]))
 		for _, bounds := range [][2]int{{0, 1}, {3, 10}, {203, 7011}, {9999, 10000}} {
 			decoded, err := DecodeInt32Range(payload, len(samples), bounds[0], bounds[1])
 			require.NoError(t, err)
 			assert.Equal(t, samples[bounds[0]:bounds[1]], decoded)
 		}
 	}
+}
+
+func TestDynamicPartitionsDetectBoundaryTransient(t *testing.T) {
+	samples := benchmarkSamples(10_000)
+	for index := 4096; index < len(samples); index++ {
+		samples[index] += 2_000_000
+	}
+	assert.Contains(t, dynamicPartitionRanges(samples), [2]int{4096, 4352})
 }
 
 func BenchmarkPreparedInt32Encode(b *testing.B) {
