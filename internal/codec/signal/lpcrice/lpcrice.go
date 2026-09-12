@@ -298,13 +298,25 @@ func prepareWithPlan(samples []int32, maxK uint8, plan *Plan) (*Prepared, error)
 		}
 		bias := partitionMean(part)
 		candidate := makeCandidate(part, bias, coefficients, maxK)
-		baseline := makeCandidate(part, bias, []int16{1 << lpcCoefficientShift}, maxK)
-		if baseline.order*6+int((baseline.bitCost+7)/8) < candidate.order*6+int((candidate.bitCost+7)/8) {
-			candidate = baseline
+		if autocorrelation := partitionAutocorrelation(part, bias, len(coefficients)); len(autocorrelation) > 0 {
+			if refreshed, ok := estimateCoefficients(autocorrelation, len(coefficients)); ok {
+				candidate = smallerPartitionEncoding(candidate, makeCandidate(part, bias, refreshed, maxK))
+			}
 		}
+		baseline := makeCandidate(part, bias, []int16{1 << lpcCoefficientShift}, maxK)
+		candidate = smallerPartitionEncoding(candidate, baseline)
 		prepared.addPartition(start, end, candidate)
 	}
 	return prepared, nil
+}
+
+func smallerPartitionEncoding(left, right partitionEncoding) partitionEncoding {
+	leftBytes := left.order*6 + int((left.bitCost+7)/8)
+	rightBytes := right.order*6 + int((right.bitCost+7)/8)
+	if rightBytes < leftBytes {
+		return right
+	}
+	return left
 }
 
 func newPrepared(samples []int32, maxK uint8, partitionSize, parts int, adaptive bool) (*Prepared, error) {
