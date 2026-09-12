@@ -31,6 +31,20 @@ func TestSignalProfileSamplingCostIsBounded(t *testing.T) {
 	require.LessOrEqual(t, profile.secondP90Bits, uint8(1))
 }
 
+func TestModeProfileBudgetsReduceFeatureReads(t *testing.T) {
+	valueAt := func(reads *int) func(int) int64 {
+		return func(index int) int64 {
+			*reads++
+			return int64(index)
+		}
+	}
+	var fastReads, fullReads int
+	profileIndexedValuesWithBudget(1_000_000, 512, fastProfileTransitions, 2, valueAt(&fastReads))
+	profileIndexedValuesWithBudget(1_000_000, 512, maxProfileTransitions, 4, valueAt(&fullReads))
+	require.LessOrEqual(t, fastReads, 400)
+	require.Greater(t, fullReads, fastReads*4)
+}
+
 func TestSignalProfileSamplesAdjacentTransitionsWithoutAliasing(t *testing.T) {
 	values := make([]int16, 4096)
 	for i := range values {

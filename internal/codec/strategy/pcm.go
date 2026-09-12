@@ -415,8 +415,9 @@ func maxInt(a, b int) int {
 // 返回的 wire.Algo 是最终解码路由号，调用方必须和 payload 一起保存。
 func EncodeInt16(samples []int16, blockCodec block.BlockCodec, sampleRate, segmentDurationSec float64) ([]byte, wire.Algo, error) {
 	if block.IsAdaptive(blockCodec) {
-		profile := profileValues(samples, segment.SamplesForRate(sampleRate, segmentDurationSec))
-		result, err := encodeInt16AdaptiveEstimated(samples, sampleRate, segmentDurationSec, profile, selectionMode(blockCodec), wire.AlgoNone, estimateScales{})
+		mode := selectionMode(blockCodec)
+		profile := profileValuesForMode(samples, segment.SamplesForRate(sampleRate, segmentDurationSec), 2, mode)
+		result, err := encodeInt16AdaptiveEstimated(samples, sampleRate, segmentDurationSec, profile, mode, wire.AlgoNone, estimateScales{})
 		return result.payload, result.algo, err
 	}
 	var candidates []pcmCandidate
@@ -452,8 +453,9 @@ func EncodeInt16(samples []int16, blockCodec block.BlockCodec, sampleRate, segme
 // EEGDB 的 INT24 在线协议和 SSTable 中用 int32 承载，编码策略与 int16 类似。
 func EncodeInt32(samples []int32, blockCodec block.BlockCodec, sampleRate, segmentDurationSec float64) ([]byte, wire.Algo, error) {
 	if block.IsAdaptive(blockCodec) {
-		profile := profileValues(samples, segment.SamplesForRate(sampleRate, segmentDurationSec))
-		result, err := encodeInt32AdaptiveEstimated(samples, sampleRate, segmentDurationSec, profile, selectionMode(blockCodec), wire.AlgoNone, estimateScales{})
+		mode := selectionMode(blockCodec)
+		profile := profileValuesForMode(samples, segment.SamplesForRate(sampleRate, segmentDurationSec), 3, mode)
+		result, err := encodeInt32AdaptiveEstimated(samples, sampleRate, segmentDurationSec, profile, mode, wire.AlgoNone, estimateScales{})
 		return result.payload, result.algo, err
 	}
 	var candidates []pcmCandidate

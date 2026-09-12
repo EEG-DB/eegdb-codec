@@ -102,7 +102,8 @@ func (s *AdaptiveSelector) observeChunk(key chunkChoiceKey, profile signalProfil
 // EncodeInt16 selects, encodes, and records a winner as one operation.
 func (s *AdaptiveSelector) EncodeInt16(streamKey uint64, samples []int16, sampleRate float64) (AdaptiveEncoding, error) {
 	key := chunkKey(streamKey, wire.DataTypeADC_RAW_INT16, len(samples), sampleRate)
-	profile := profileValues(samples, segment.SamplesForRate(sampleRate, s.segmentDurationSec))
+	segmentSamples := segment.SamplesForRate(sampleRate, s.segmentDurationSec)
+	profile := profileValuesForMode(samples, segmentSamples, 2, s.mode)
 	preferred, scales, reuse := s.preferredChunk(key, profile)
 	if reuse {
 		payload, algo, err := EncodeInt16Preferred(samples, preferred, sampleRate, s.segmentDurationSec)
@@ -125,7 +126,8 @@ func (s *AdaptiveSelector) EncodeInt16(streamKey uint64, samples []int16, sample
 // EncodeInt32 is the INT24-host equivalent of EncodeInt16.
 func (s *AdaptiveSelector) EncodeInt32(streamKey uint64, samples []int32, sampleRate float64) (AdaptiveEncoding, error) {
 	key := chunkKey(streamKey, wire.DataTypeADC_RAW_INT24, len(samples), sampleRate)
-	profile := profileValues(samples, segment.SamplesForRate(sampleRate, s.segmentDurationSec))
+	segmentSamples := segment.SamplesForRate(sampleRate, s.segmentDurationSec)
+	profile := profileValuesForMode(samples, segmentSamples, 3, s.mode)
 	preferred, scales, reuse := s.preferredChunk(key, profile)
 	if reuse {
 		payload, algo, err := EncodeInt32Preferred(samples, preferred, sampleRate, s.segmentDurationSec)

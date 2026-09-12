@@ -3,8 +3,11 @@ package strategy
 import "math/bits"
 
 const (
-	maxProfileTransitions = 2048
-	maxProfileWindows     = 32
+	maxProfileTransitions      = 2048
+	maxProfileWindows          = 32
+	fastProfileTransitions     = 384
+	balancedProfileTransitions = 768
+	profileRefineGapPermille   = 60
 )
 
 // signalProfile is a deterministic, bounded-cost summary of one candidate
@@ -25,15 +28,43 @@ type signalProfile struct {
 }
 
 func profileValues[T ~int16 | ~int32](samples []T, segmentSamples int) signalProfile {
-	return profileIndexedValues(len(samples), segmentSamples, func(index int) int64 { return int64(samples[index]) })
+	return profileValuesWithBudget(samples, segmentSamples, maxProfileTransitions, 4)
 }
 
 func profileIndexedValues(sampleCount, segmentSamples int, valueAt func(int) int64) signalProfile {
+	return profileIndexedValuesWithBudget(sampleCount, segmentSamples, maxProfileTransitions, 4, valueAt)
+}
+
+func profileValuesForMode[T ~int16 | ~int32](samples []T, segmentSamples, sampleBytes int, mode SelectionMode) signalProfile {
+	switch mode {
+	case SelectionFast:
+		return profileValuesWithBudget(samples, segmentSamples, fastProfileTransitions, 2)
+	case SelectionBalanced:
+		profile := profileValuesWithBudget(samples, segmentSamples, balancedProfileTransitions, 4)
+		if len(samples)-1 > balancedProfileTransitions && profileNeedsRefinement(profile, len(samples), segmentSamples, sampleBytes) {
+			return profileValues(samples, segmentSamples)
+		}
+		return profile
+	default:
+		return profileValues(samples, segmentSamples)
+	}
+}
+
+func profileValuesWithBudget[T ~int16 | ~int32](samples []T, segmentSamples, maxTransitions, ricePredictors int) signalProfile {
+	return profileIndexedValuesWithBudget(len(samples), segmentSamples, maxTransitions, ricePredictors, func(index int) int64 { return int64(samples[index]) })
+}
+
+func profileIndexedValuesWithBudget(sampleCount, segmentSamples, maxTransitions, ricePredictors int, valueAt func(int) int64) signalProfile {
 	if sampleCount < 2 {
 		return signalProfile{}
 	}
 	if segmentSamples < 2 {
 		segmentSamples = sampleCount
+	}
+	if ricePredictors < 1 {
+		ricePredictors = 1
+	} else if ricePredictors > 4 {
+		ricePredictors = 4
 	}
 
 	minValue, maxValue := valueAt(0), valueAt(0)
@@ -95,7 +126,7 @@ func profileIndexedValues(sampleCount, segmentSamples int, valueAt func(int) int
 			if havePreviousPreviousPreviousValue {
 				predictions[3] = 3*previousValue - 3*previousPreviousValue + previousPreviousPreviousValue
 			}
-			for predictor, prediction := range predictions {
+			for predictor, prediction := range predictions[:ricePredictors] {
 				riceResidualSums[predictor] += zigZag64(value - prediction)
 			}
 			riceCount++
@@ -116,18 +147,25 @@ func profileIndexedValues(sampleCount, segmentSamples int, valueAt func(int) int
 	}
 
 	totalTransitions := sampleCount - 1
-	if totalTransitions <= maxProfileTransitions {
+	if maxTransitions <= 0 || maxTransitions > maxProfileTransitions {
+		maxTransitions = maxProfileTransitions
+	}
+	windows := minInt(maxProfileWindows, maxInt(1, maxTransitions/64))
+	if totalTransitions <= maxTransitions {
 		visitWindow(1, sampleCount)
 	} else {
-		transitionsPerWindow := maxProfileTransitions / maxProfileWindows
+		transitionsPerWindow := maxTransitions / windows
 		lastStart := sampleCount - transitionsPerWindow
-		for window := 0; window < maxProfileWindows; window++ {
-			first := 1 + window*(lastStart-1)/(maxProfileWindows-1)
+		for window := 0; window < windows; window++ {
+			first := 1
+			if windows > 1 {
+				first += window * (lastStart - 1) / (windows - 1)
+			}
 			visitWindow(first, first+transitionsPerWindow)
 		}
 	}
 	segmentMeanBits, segmentP90Bits := summarizeSampledSegmentWidths(sampledSegmentBits[:sampledSegments])
-	riceBitsPermille := bestRiceBitsPermille(riceResidualSums, riceCount)
+	riceBitsPermille := bestRiceBitsPermille(riceResidualSums[:ricePredictors], riceCount)
 
 	return signalProfile{
 		rangeBits:            uint8(bits.Len64(uint64(maxValue - minValue))),
@@ -155,7 +193,7 @@ func zigZag64(value int64) uint64 {
 	return uint64(value<<1) ^ uint64(value>>63)
 }
 
-func bestRiceBitsPermille(residualSums [4]uint64, count uint64) uint32 {
+func bestRiceBitsPermille(residualSums []uint64, count uint64) uint32 {
 	if count == 0 {
 		return 0
 	}
@@ -176,6 +214,19 @@ func bestRiceBitsPermille(residualSums [4]uint64, count uint64) uint32 {
 		return ^uint32(0)
 	}
 	return uint32(bitsPermille)
+}
+
+func profileNeedsRefinement(profile signalProfile, sampleCount, segmentSamples, sampleBytes int) bool {
+	estimates := estimatePCMCandidates(profile, sampleCount, segmentSamples, sampleBytes, sampleBytes == 3)
+	best, runnerUp := int(^uint(0)>>1), int(^uint(0)>>1)
+	for _, estimate := range estimates {
+		if estimate.bytes < best {
+			best, runnerUp = estimate.bytes, best
+		} else if estimate.bytes < runnerUp {
+			runnerUp = estimate.bytes
+		}
+	}
+	return best > 0 && runnerUp < int(^uint(0)>>1) && int64(runnerUp-best)*1000 <= int64(best)*profileRefineGapPermille
 }
 
 func updateSampledSegmentWidth(ids []int, widths []uint8, count *int, id int, width uint8) {
