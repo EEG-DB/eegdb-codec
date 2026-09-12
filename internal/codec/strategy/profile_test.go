@@ -103,6 +103,21 @@ func TestBundleProfileReuseMatchesFullProfile(t *testing.T) {
 	require.Equal(t, profileBundle(channels), profileBundleFromProfiles(channels, profiles))
 }
 
+func TestGraphParentProbeKeepsMostCorrelatedChannel(t *testing.T) {
+	channels := make([][]int16, 10)
+	for channel := range channels {
+		channels[channel] = make([]int16, 4096)
+		for index := range channels[channel] {
+			channels[channel][index] = int16((index*(channel+3)*17)%30000 - 15000)
+		}
+	}
+	for index := range channels[9] {
+		channels[9][index] = channels[3][index] + 7
+	}
+	selected := selectGraphParents(channels[9], channels, 1, 9)
+	require.Contains(t, selected, 3)
+}
+
 func TestBlendProfileIncludesEstimatorFeatures(t *testing.T) {
 	a := SignalProfile{deltaP90Bits: 4, secondP90Bits: 8}
 	b := SignalProfile{deltaP90Bits: 8, secondP90Bits: 12}

@@ -3,11 +3,14 @@ package strategy
 import "math/bits"
 
 const (
-	maxProfileTransitions      = 2048
-	maxProfileWindows          = 32
-	fastProfileTransitions     = 384
-	balancedProfileTransitions = 768
-	profileRefineGapPermille   = 60
+	maxProfileTransitions       = 2048
+	maxProfileWindows           = 32
+	fastProfileTransitions      = 384
+	balancedProfileTransitions  = 768
+	profileRefineGapPermille    = 60
+	maxGraphParentCandidates    = 8
+	maxGraphExactParents        = 2
+	graphParentProbeTransitions = 96
 )
 
 // SignalProfile is a deterministic, bounded-cost summary of one candidate
@@ -310,11 +313,14 @@ func profileBundleFromProfiles[T ~int16 | ~int32](channels [][]T, profiles []Sig
 		if reference.riceBitsPermille < bestBits {
 			bestBits = reference.riceBitsPermille
 		}
-		start := channel - 8
+		start := channel - maxGraphParentCandidates
 		if start < 1 {
 			start = 1
 		}
-		for parent := start; parent < channel; parent++ {
+		for _, parent := range selectGraphParents(channels[channel], channels, start, channel) {
+			if parent < 0 {
+				continue
+			}
 			candidate := profileChannelDifference(channels[channel], channels[parent])
 			if candidate.riceBitsPermille < bestBits {
 				bestBits = candidate.riceBitsPermille
@@ -328,6 +334,47 @@ func profileBundleFromProfiles[T ~int16 | ~int32](channels [][]T, profiles []Sig
 	profile.bundleGraphRiceBitsPermille = uint32(graphBits / channelCount)
 	profile.crossPermille = uint16(min64(65535, 1000*graphBits/max64(independentBits, 1)))
 	return profile
+}
+
+func selectGraphParents[T ~int16 | ~int32](values []T, channels [][]T, first, end int) [maxGraphExactParents]int {
+	selected := [maxGraphExactParents]int{-1, -1}
+	scores := [maxGraphExactParents]uint64{^uint64(0), ^uint64(0)}
+	for parent := first; parent < end; parent++ {
+		if parent < 0 || parent >= len(channels) || len(channels[parent]) != len(values) {
+			continue
+		}
+		score := coarseChannelDifferenceScore(values, channels[parent])
+		for slot := range selected {
+			if score >= scores[slot] {
+				continue
+			}
+			for move := len(selected) - 1; move > slot; move-- {
+				selected[move], scores[move] = selected[move-1], scores[move-1]
+			}
+			selected[slot], scores[slot] = parent, score
+			break
+		}
+	}
+	return selected
+}
+
+func coarseChannelDifferenceScore[T ~int16 | ~int32](values, reference []T) uint64 {
+	if len(values) < 2 || len(values) != len(reference) {
+		return ^uint64(0)
+	}
+	transitions := minInt(len(values)-1, graphParentProbeTransitions)
+	var score uint64
+	for sample := 0; sample < transitions; sample++ {
+		index := 1 + sample*(len(values)-2)/maxInt(1, transitions-1)
+		residual := int64(values[index]) - int64(reference[index])
+		previous := int64(values[index-1]) - int64(reference[index-1])
+		delta := abs64(residual - previous)
+		if score > ^uint64(0)-delta {
+			return ^uint64(0)
+		}
+		score += delta
+	}
+	return score
 }
 
 func profileChannelDifference[T ~int16 | ~int32](values, reference []T) SignalProfile {
