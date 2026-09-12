@@ -10,10 +10,10 @@ const (
 	profileRefineGapPermille   = 60
 )
 
-// signalProfile is a deterministic, bounded-cost summary of one candidate
+// SignalProfile is a deterministic, bounded-cost summary of one candidate
 // compression segment. The selector and payload estimators share this value so
 // features are extracted once per segment.
-type signalProfile struct {
+type SignalProfile struct {
 	rangeBits, deltaBits, deltaP90Bits uint8
 	secondBits, secondP90Bits          uint8
 	segmentDeltaMeanBits               uint8
@@ -27,15 +27,15 @@ type signalProfile struct {
 	bundleGraphRiceBitsPermille        uint32
 }
 
-func profileValues[T ~int16 | ~int32](samples []T, segmentSamples int) signalProfile {
+func profileValues[T ~int16 | ~int32](samples []T, segmentSamples int) SignalProfile {
 	return profileValuesWithBudget(samples, segmentSamples, maxProfileTransitions, 4)
 }
 
-func profileIndexedValues(sampleCount, segmentSamples int, valueAt func(int) int64) signalProfile {
+func profileIndexedValues(sampleCount, segmentSamples int, valueAt func(int) int64) SignalProfile {
 	return profileIndexedValuesWithBudget(sampleCount, segmentSamples, maxProfileTransitions, 4, valueAt)
 }
 
-func profileValuesForMode[T ~int16 | ~int32](samples []T, segmentSamples, sampleBytes int, mode SelectionMode) signalProfile {
+func profileValuesForMode[T ~int16 | ~int32](samples []T, segmentSamples, sampleBytes int, mode SelectionMode) SignalProfile {
 	switch mode {
 	case SelectionFast:
 		return profileValuesWithBudget(samples, segmentSamples, fastProfileTransitions, 2)
@@ -50,13 +50,13 @@ func profileValuesForMode[T ~int16 | ~int32](samples []T, segmentSamples, sample
 	}
 }
 
-func profileValuesWithBudget[T ~int16 | ~int32](samples []T, segmentSamples, maxTransitions, ricePredictors int) signalProfile {
+func profileValuesWithBudget[T ~int16 | ~int32](samples []T, segmentSamples, maxTransitions, ricePredictors int) SignalProfile {
 	return profileIndexedValuesWithBudget(len(samples), segmentSamples, maxTransitions, ricePredictors, func(index int) int64 { return int64(samples[index]) })
 }
 
-func profileIndexedValuesWithBudget(sampleCount, segmentSamples, maxTransitions, ricePredictors int, valueAt func(int) int64) signalProfile {
+func profileIndexedValuesWithBudget(sampleCount, segmentSamples, maxTransitions, ricePredictors int, valueAt func(int) int64) SignalProfile {
 	if sampleCount < 2 {
-		return signalProfile{}
+		return SignalProfile{}
 	}
 	if segmentSamples < 2 {
 		segmentSamples = sampleCount
@@ -167,7 +167,7 @@ func profileIndexedValuesWithBudget(sampleCount, segmentSamples, maxTransitions,
 	segmentMeanBits, segmentP90Bits := summarizeSampledSegmentWidths(sampledSegmentBits[:sampledSegments])
 	riceBitsPermille := bestRiceBitsPermille(riceResidualSums[:ricePredictors], riceCount)
 
-	return signalProfile{
+	return SignalProfile{
 		rangeBits:            uint8(bits.Len64(uint64(maxValue - minValue))),
 		deltaBits:            uint8(bits.Len64(maxDelta)),
 		deltaP90Bits:         histogramQuantileBits(deltaHistogram, count, 900),
@@ -216,7 +216,7 @@ func bestRiceBitsPermille(residualSums []uint64, count uint64) uint32 {
 	return uint32(bitsPermille)
 }
 
-func profileNeedsRefinement(profile signalProfile, sampleCount, segmentSamples, sampleBytes int) bool {
+func profileNeedsRefinement(profile SignalProfile, sampleCount, segmentSamples, sampleBytes int) bool {
 	estimates := estimatePCMCandidates(profile, sampleCount, segmentSamples, sampleBytes, sampleBytes == 3)
 	best, runnerUp := int(^uint(0)>>1), int(^uint(0)>>1)
 	for _, estimate := range estimates {
@@ -273,18 +273,31 @@ func histogramQuantileBits(histogram [65]uint32, count uint64, permille uint64) 
 	return 64
 }
 
-func profileBundle[T ~int16 | ~int32](channels [][]T) signalProfile {
+func profileBundle[T ~int16 | ~int32](channels [][]T) SignalProfile {
 	if len(channels) == 0 {
-		return signalProfile{}
+		return SignalProfile{}
 	}
 	sampleCount := len(channels[0])
-	profiles := make([]signalProfile, len(channels))
+	profiles := make([]SignalProfile, len(channels))
+	for channel := range channels {
+		if len(channels[channel]) != sampleCount {
+			return SignalProfile{}
+		}
+		profiles[channel] = profileValues(channels[channel], sampleCount)
+	}
+	return profileBundleFromProfiles(channels, profiles)
+}
+
+func profileBundleFromProfiles[T ~int16 | ~int32](channels [][]T, profiles []SignalProfile) SignalProfile {
+	if len(channels) == 0 || len(profiles) != len(channels) {
+		return SignalProfile{}
+	}
+	sampleCount := len(channels[0])
 	var independentBits uint64
 	for channel := range channels {
 		if len(channels[channel]) != sampleCount {
-			return signalProfile{}
+			return SignalProfile{}
 		}
-		profiles[channel] = profileValues(channels[channel], sampleCount)
 		independentBits += uint64(profiles[channel].riceBitsPermille)
 	}
 	profile := averageProfiles(profiles)
@@ -317,18 +330,18 @@ func profileBundle[T ~int16 | ~int32](channels [][]T) signalProfile {
 	return profile
 }
 
-func profileChannelDifference[T ~int16 | ~int32](values, reference []T) signalProfile {
+func profileChannelDifference[T ~int16 | ~int32](values, reference []T) SignalProfile {
 	if len(values) != len(reference) {
-		return signalProfile{}
+		return SignalProfile{}
 	}
 	return profileIndexedValues(len(values), len(values), func(index int) int64 {
 		return int64(values[index]) - int64(reference[index])
 	})
 }
 
-func averageProfiles(profiles []signalProfile) signalProfile {
+func averageProfiles(profiles []SignalProfile) SignalProfile {
 	if len(profiles) == 0 {
-		return signalProfile{}
+		return SignalProfile{}
 	}
 	var rangeBits, deltaBits, deltaP90Bits, secondBits, secondP90Bits uint64
 	var segmentMean, segmentP90, zero, repeat, secondRatio, riceBits uint64
@@ -346,7 +359,7 @@ func averageProfiles(profiles []signalProfile) signalProfile {
 		riceBits += uint64(profile.riceBitsPermille)
 	}
 	count := uint64(len(profiles))
-	return signalProfile{
+	return SignalProfile{
 		rangeBits:            uint8(rangeBits / count),
 		deltaBits:            uint8(deltaBits / count),
 		deltaP90Bits:         uint8(deltaP90Bits / count),
@@ -361,7 +374,7 @@ func averageProfiles(profiles []signalProfile) signalProfile {
 	}
 }
 
-func profileDrifted(a, b signalProfile) bool {
+func profileDrifted(a, b SignalProfile) bool {
 	return absInt(int(a.rangeBits)-int(b.rangeBits)) > 2 ||
 		absInt(int(a.deltaBits)-int(b.deltaBits)) > 2 ||
 		absInt(int(a.deltaP90Bits)-int(b.deltaP90Bits)) > 2 ||
@@ -378,8 +391,8 @@ func profileDrifted(a, b signalProfile) bool {
 		absInt(int(a.crossPermille)-int(b.crossPermille)) > 180
 }
 
-func blendProfile(a, b signalProfile) signalProfile {
-	return signalProfile{
+func blendProfile(a, b SignalProfile) SignalProfile {
+	return SignalProfile{
 		rangeBits:                         blendUint8(a.rangeBits, b.rangeBits),
 		deltaBits:                         blendUint8(a.deltaBits, b.deltaBits),
 		deltaP90Bits:                      blendUint8(a.deltaP90Bits, b.deltaP90Bits),

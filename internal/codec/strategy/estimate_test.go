@@ -9,8 +9,8 @@ import (
 )
 
 func TestCandidateEstimatesAlwaysIncludeExactRawPayload(t *testing.T) {
-	estimates16 := estimateInt16Candidates(signalProfile{}, 123, 256)
-	estimates24 := estimateInt32Candidates(signalProfile{}, 123, 256)
+	estimates16 := estimateInt16Candidates(SignalProfile{}, 123, 256)
+	estimates24 := estimateInt32Candidates(SignalProfile{}, 123, 256)
 
 	require.Equal(t, payloadEstimate{algo: wire.AlgoNone, bytes: 246}, estimates16[0])
 	require.Equal(t, payloadEstimate{algo: wire.AlgoNone, bytes: 369}, estimates24[0])
@@ -118,7 +118,7 @@ func TestPayloadEstimateCalibrationUsesBoundedEMA(t *testing.T) {
 }
 
 func TestBundleEstimateRejectsCandidatesAboveSeparateBudget(t *testing.T) {
-	profile := signalProfile{
+	profile := SignalProfile{
 		deltaP90Bits: 12, secondP90Bits: 11, crossPermille: 1000,
 		bundleIndependentRiceBitsPermille: 12000,
 		bundleReferenceRiceBitsPermille:   12000,
@@ -130,7 +130,7 @@ func TestBundleEstimateRejectsCandidatesAboveSeparateBudget(t *testing.T) {
 }
 
 func TestBundleEstimateUsesCrossChannelResidual(t *testing.T) {
-	closeProfile := signalProfile{deltaP90Bits: 8, secondP90Bits: 7, crossPermille: 50}
+	closeProfile := SignalProfile{deltaP90Bits: 8, secondP90Bits: 7, crossPermille: 50}
 	farProfile := closeProfile
 	farProfile.crossPermille = 1000
 	closeProfile.bundleGraphRiceBitsPermille = 2000

@@ -20,16 +20,29 @@ type AdaptiveEncoding struct {
 	Payload []byte
 	Algo    wire.Algo
 	Reused  bool
+	Profile AdaptiveProfile
 }
+
+// AdaptiveProfile is an opaque feature summary that can be reused by bundle
+// selection without rescanning each channel.
+type AdaptiveProfile struct{ inner strategy.SignalProfile }
 
 func (s *AdaptiveSelector) EncodeInt16(key uint64, values []int16, rate float64) (AdaptiveEncoding, error) {
 	result, err := s.inner.EncodeInt16(key, values, rate)
-	return AdaptiveEncoding{Payload: result.Payload, Algo: result.Algo, Reused: result.Reused}, err
+	return AdaptiveEncoding{Payload: result.Payload, Algo: result.Algo, Reused: result.Reused, Profile: AdaptiveProfile{inner: result.Profile}}, err
 }
 
 func (s *AdaptiveSelector) EncodeInt24(key uint64, values []int32, rate float64) (AdaptiveEncoding, error) {
 	result, err := s.inner.EncodeInt32(key, values, rate)
-	return AdaptiveEncoding{Payload: result.Payload, Algo: result.Algo, Reused: result.Reused}, err
+	return AdaptiveEncoding{Payload: result.Payload, Algo: result.Algo, Reused: result.Reused, Profile: AdaptiveProfile{inner: result.Profile}}, err
+}
+
+func internalProfiles(profiles []AdaptiveProfile) []strategy.SignalProfile {
+	result := make([]strategy.SignalProfile, len(profiles))
+	for index := range profiles {
+		result[index] = profiles[index].inner
+	}
+	return result
 }
 
 func (s *AdaptiveSelector) TryCachedBundleInt16(ids []uint16, values [][]int16, rate float64, maxEncodedBytes int) (BundleEncoding, bool, error) {
@@ -42,6 +55,16 @@ func (s *AdaptiveSelector) TryCachedBundleInt24(ids []uint16, values [][]int32, 
 	return publicBundleEncoding(result), decided, err
 }
 
+func (s *AdaptiveSelector) TryCachedBundleInt16WithProfiles(ids []uint16, values [][]int16, profiles []AdaptiveProfile, rate float64, maxEncodedBytes int) (BundleEncoding, bool, error) {
+	result, decided, err := s.inner.TryCachedBundleInt16WithProfiles(ids, values, internalProfiles(profiles), rate, maxEncodedBytes)
+	return publicBundleEncoding(result), decided, err
+}
+
+func (s *AdaptiveSelector) TryCachedBundleInt24WithProfiles(ids []uint16, values [][]int32, profiles []AdaptiveProfile, rate float64, maxEncodedBytes int) (BundleEncoding, bool, error) {
+	result, decided, err := s.inner.TryCachedBundleInt32WithProfiles(ids, values, internalProfiles(profiles), rate, maxEncodedBytes)
+	return publicBundleEncoding(result), decided, err
+}
+
 func (s *AdaptiveSelector) ExploreBundleInt16(ids []uint16, values [][]int16, rate float64, maxEncodedBytes int) (BundleEncoding, error) {
 	result, err := s.inner.ExploreBundleInt16(ids, values, rate, maxEncodedBytes)
 	return publicBundleEncoding(result), err
@@ -49,5 +72,15 @@ func (s *AdaptiveSelector) ExploreBundleInt16(ids []uint16, values [][]int16, ra
 
 func (s *AdaptiveSelector) ExploreBundleInt24(ids []uint16, values [][]int32, rate float64, maxEncodedBytes int) (BundleEncoding, error) {
 	result, err := s.inner.ExploreBundleInt32(ids, values, rate, maxEncodedBytes)
+	return publicBundleEncoding(result), err
+}
+
+func (s *AdaptiveSelector) ExploreBundleInt16WithProfiles(ids []uint16, values [][]int16, profiles []AdaptiveProfile, rate float64, maxEncodedBytes int) (BundleEncoding, error) {
+	result, err := s.inner.ExploreBundleInt16WithProfiles(ids, values, internalProfiles(profiles), rate, maxEncodedBytes)
+	return publicBundleEncoding(result), err
+}
+
+func (s *AdaptiveSelector) ExploreBundleInt24WithProfiles(ids []uint16, values [][]int32, profiles []AdaptiveProfile, rate float64, maxEncodedBytes int) (BundleEncoding, error) {
+	result, err := s.inner.ExploreBundleInt32WithProfiles(ids, values, internalProfiles(profiles), rate, maxEncodedBytes)
 	return publicBundleEncoding(result), err
 }

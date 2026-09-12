@@ -47,15 +47,15 @@ func scaledBytes(bytes, permille int) int {
 	return maxInt(1, (bytes*permille+500)/1000)
 }
 
-func estimateInt16Candidates(profile signalProfile, sampleCount, segmentSamples int) []payloadEstimate {
+func estimateInt16Candidates(profile SignalProfile, sampleCount, segmentSamples int) []payloadEstimate {
 	return estimatePCMCandidates(profile, sampleCount, segmentSamples, 2, false)
 }
 
-func estimateInt32Candidates(profile signalProfile, sampleCount, segmentSamples int) []payloadEstimate {
+func estimateInt32Candidates(profile SignalProfile, sampleCount, segmentSamples int) []payloadEstimate {
 	return estimatePCMCandidates(profile, sampleCount, segmentSamples, 3, true)
 }
 
-func estimateBundleCandidates(profile signalProfile, channelCount, sampleCount, maxEncodedBytes int, sampleRate float64, allowFLAC bool) []payloadEstimate {
+func estimateBundleCandidates(profile SignalProfile, channelCount, sampleCount, maxEncodedBytes int, sampleRate float64, allowFLAC bool) []payloadEstimate {
 	if channelCount < 2 || sampleCount <= 0 || maxEncodedBytes <= 0 {
 		return nil
 	}
@@ -105,7 +105,7 @@ func estimateGraphRicePayload(bitsPermille uint32, channelCount, sampleCount int
 	return fixed + (bits+7999)/8000
 }
 
-func estimatePCMCandidates(profile signalProfile, sampleCount, segmentSamples, sampleBytes int, int24 bool) []payloadEstimate {
+func estimatePCMCandidates(profile SignalProfile, sampleCount, segmentSamples, sampleBytes int, int24 bool) []payloadEstimate {
 	if sampleCount <= 0 {
 		return nil
 	}
@@ -146,7 +146,7 @@ func estimatePCMCandidates(profile signalProfile, sampleCount, segmentSamples, s
 	return estimates
 }
 
-func estimateDeltaPayload(profile signalProfile, sampleCount, segmentSamples, sampleBytes int) int {
+func estimateDeltaPayload(profile SignalProfile, sampleCount, segmentSamples, sampleBytes int) int {
 	effectiveBits := int(profile.segmentDeltaMeanBits)
 	effectiveBits += maxInt(0, int(profile.segmentDeltaP90Bits)-effectiveBits) / 4
 	effectiveBits = minInt(effectiveBits, sampleBytes*8+1)
@@ -166,7 +166,7 @@ func estimateDeltaPayload(profile signalProfile, sampleCount, segmentSamples, sa
 	return minInt(signalBytes, wrappedBytes)
 }
 
-func estimatePredictivePayload(profile signalProfile, sampleCount, sampleBytes int) int {
+func estimatePredictivePayload(profile SignalProfile, sampleCount, sampleBytes int) int {
 	partitions := (sampleCount + 2047) / 2048
 	overhead := 16 + partitions*12 + partitions*sampleBytes
 	residuals := maxInt(0, sampleCount-partitions)
@@ -183,7 +183,7 @@ func estimatePredictivePayload(profile signalProfile, sampleCount, sampleBytes i
 	return overhead + (bits+7999)/8000
 }
 
-func estimateLPCPayload(profile signalProfile, sampleCount, sampleBytes int) int {
+func estimateLPCPayload(profile SignalProfile, sampleCount, sampleBytes int) int {
 	// LPC usually improves on the best fixed predictor, while its coefficients
 	// and warm-up samples add a small per-partition cost. This deliberately stays
 	// conservative: the exact LPC analysis is deferred until the plan is selected

@@ -16,7 +16,7 @@ const maxBundleChoices = 1024
 
 type adaptiveChoice struct {
 	algo               wire.Algo
-	profile            signalProfile
+	profile            SignalProfile
 	uses               uint32
 	lastEncodedBytes   int
 	lastReferenceBytes int
@@ -56,13 +56,14 @@ type AdaptiveEncoding struct {
 	Payload []byte
 	Algo    wire.Algo
 	Reused  bool
+	Profile SignalProfile
 }
 
 func NewAdaptiveSelector(segmentDurationSec float64, codec block.BlockCodec) *AdaptiveSelector {
 	return &AdaptiveSelector{chunks: make(map[chunkChoiceKey]adaptiveChoice), bundles: make(map[bundleChoiceKey]adaptiveChoice), segmentDurationSec: segmentDurationSec, mode: selectionMode(codec)}
 }
 
-func (s *AdaptiveSelector) preferredChunk(key chunkChoiceKey, profile signalProfile) (wire.Algo, estimateScales, bool) {
+func (s *AdaptiveSelector) preferredChunk(key chunkChoiceKey, profile SignalProfile) (wire.Algo, estimateScales, bool) {
 	choice, ok := s.chunks[key]
 	if !ok || profileDrifted(choice.profile, profile) {
 		return wire.AlgoNone, estimateScales{}, false
@@ -73,7 +74,7 @@ func (s *AdaptiveSelector) preferredChunk(key chunkChoiceKey, profile signalProf
 	return choice.algo, choice.estimateScales, true
 }
 
-func (s *AdaptiveSelector) observeChunk(key chunkChoiceKey, profile signalProfile, algo, plannedAlgo wire.Algo, reused bool, winnerBytes, winnerEstimate, runnerUpBytes int) {
+func (s *AdaptiveSelector) observeChunk(key chunkChoiceKey, profile SignalProfile, algo, plannedAlgo wire.Algo, reused bool, winnerBytes, winnerEstimate, runnerUpBytes int) {
 	choice, exists := s.chunks[key]
 	if !exists && len(s.chunks) >= maxChunkChoices {
 		s.evictOldestChunkChoice()
@@ -111,7 +112,7 @@ func (s *AdaptiveSelector) EncodeInt16(streamKey uint64, samples []int16, sample
 			payload, algo = enforceInt16Baselines(samples, sampleRate, s.segmentDurationSec, payload, algo)
 			reused := algo == preferred
 			s.observeChunk(key, profile, algo, preferred, reused, len(payload), 0, s.chunks[key].lastReferenceBytes)
-			return AdaptiveEncoding{Payload: payload, Algo: algo, Reused: reused}, nil
+			return AdaptiveEncoding{Payload: payload, Algo: algo, Reused: reused, Profile: profile}, nil
 		}
 	}
 	result, err := encodeAdaptivePCM16(samples, sampleRate, s.segmentDurationSec, profile, preferred, scales, s.mode)
@@ -120,7 +121,7 @@ func (s *AdaptiveSelector) EncodeInt16(streamKey uint64, samples []int16, sample
 	}
 	reused := reuse && result.algo == preferred
 	s.observeChunk(key, profile, result.algo, result.plannedAlgo, reused, result.winnerBytes, result.winnerEstimate, result.runnerUpBytes)
-	return AdaptiveEncoding{Payload: result.payload, Algo: result.algo, Reused: reused}, nil
+	return AdaptiveEncoding{Payload: result.payload, Algo: result.algo, Reused: reused, Profile: profile}, nil
 }
 
 // EncodeInt32 is the INT24-host equivalent of EncodeInt16.
@@ -135,7 +136,7 @@ func (s *AdaptiveSelector) EncodeInt32(streamKey uint64, samples []int32, sample
 			payload, algo = enforceInt32Baselines(samples, sampleRate, s.segmentDurationSec, payload, algo)
 			reused := algo == preferred
 			s.observeChunk(key, profile, algo, preferred, reused, len(payload), 0, s.chunks[key].lastReferenceBytes)
-			return AdaptiveEncoding{Payload: payload, Algo: algo, Reused: reused}, nil
+			return AdaptiveEncoding{Payload: payload, Algo: algo, Reused: reused, Profile: profile}, nil
 		}
 	}
 	result, err := encodeAdaptivePCM32(samples, sampleRate, s.segmentDurationSec, profile, preferred, scales, s.mode)
@@ -144,14 +145,30 @@ func (s *AdaptiveSelector) EncodeInt32(streamKey uint64, samples []int32, sample
 	}
 	reused := reuse && result.algo == preferred
 	s.observeChunk(key, profile, result.algo, result.plannedAlgo, reused, result.winnerBytes, result.winnerEstimate, result.runnerUpBytes)
-	return AdaptiveEncoding{Payload: result.payload, Algo: result.algo, Reused: reused}, nil
+	return AdaptiveEncoding{Payload: result.payload, Algo: result.algo, Reused: reused, Profile: profile}, nil
 }
 
-func encodeAdaptivePCM16(samples []int16, sampleRate, segmentDurationSec float64, profile signalProfile, preferred wire.Algo, scales estimateScales, policy SelectionMode) (adaptivePCMResult, error) {
+func (s *AdaptiveSelector) TryCachedBundleInt16WithProfiles(ids []uint16, channels [][]int16, profiles []SignalProfile, sampleRate float64, maxEncodedBytes int) (result BundleEncoding, decided bool, err error) {
+	return s.tryCachedBundleInt16(ids, channels, profileBundleFromProfiles(channels, profiles), sampleRate, maxEncodedBytes)
+}
+
+func (s *AdaptiveSelector) TryCachedBundleInt32WithProfiles(ids []uint16, channels [][]int32, profiles []SignalProfile, sampleRate float64, maxEncodedBytes int) (result BundleEncoding, decided bool, err error) {
+	return s.tryCachedBundleInt32(ids, channels, profileBundleFromProfiles(channels, profiles), sampleRate, maxEncodedBytes)
+}
+
+func (s *AdaptiveSelector) ExploreBundleInt16WithProfiles(ids []uint16, channels [][]int16, profiles []SignalProfile, sampleRate float64, maxEncodedBytes int) (BundleEncoding, error) {
+	return s.exploreBundleInt16(ids, channels, profileBundleFromProfiles(channels, profiles), sampleRate, maxEncodedBytes)
+}
+
+func (s *AdaptiveSelector) ExploreBundleInt32WithProfiles(ids []uint16, channels [][]int32, profiles []SignalProfile, sampleRate float64, maxEncodedBytes int) (BundleEncoding, error) {
+	return s.exploreBundleInt32(ids, channels, profileBundleFromProfiles(channels, profiles), sampleRate, maxEncodedBytes)
+}
+
+func encodeAdaptivePCM16(samples []int16, sampleRate, segmentDurationSec float64, profile SignalProfile, preferred wire.Algo, scales estimateScales, policy SelectionMode) (adaptivePCMResult, error) {
 	return encodeInt16AdaptiveEstimated(samples, sampleRate, segmentDurationSec, profile, policy, preferred, scales)
 }
 
-func encodeAdaptivePCM32(samples []int32, sampleRate, segmentDurationSec float64, profile signalProfile, preferred wire.Algo, scales estimateScales, policy SelectionMode) (adaptivePCMResult, error) {
+func encodeAdaptivePCM32(samples []int32, sampleRate, segmentDurationSec float64, profile SignalProfile, preferred wire.Algo, scales estimateScales, policy SelectionMode) (adaptivePCMResult, error) {
 	return encodeInt32AdaptiveEstimated(samples, sampleRate, segmentDurationSec, profile, policy, preferred, scales)
 }
 
@@ -214,7 +231,7 @@ func enforceInt32Baselines(samples []int32, sampleRate, segmentDurationSec float
 	return payload, algo
 }
 
-func (s *AdaptiveSelector) preferredBundle(key bundleChoiceKey, profile signalProfile, maxEncodedBytes int) (wire.Algo, bool) {
+func (s *AdaptiveSelector) preferredBundle(key bundleChoiceKey, profile SignalProfile, maxEncodedBytes int) (wire.Algo, bool) {
 	choice, ok := s.bundles[key]
 	if !ok || (choice.nextAudit > 0 && choice.uses >= choice.nextAudit) || profileDrifted(choice.profile, profile) {
 		return wire.AlgoNone, false
@@ -225,7 +242,7 @@ func (s *AdaptiveSelector) preferredBundle(key bundleChoiceKey, profile signalPr
 	return choice.algo, true
 }
 
-func (s *AdaptiveSelector) observeBundle(key bundleChoiceKey, profile signalProfile, algo wire.Algo, reused bool, encodedBytes, referenceBytes int) {
+func (s *AdaptiveSelector) observeBundle(key bundleChoiceKey, profile SignalProfile, algo wire.Algo, reused bool, encodedBytes, referenceBytes int) {
 	choice, exists := s.bundles[key]
 	if !exists && len(s.bundles) >= maxBundleChoices {
 		s.evictOldestBundleChoice()
@@ -268,11 +285,14 @@ func (s *AdaptiveSelector) evictOldestBundleChoice() {
 // entry is still auditable. Bundle decisions also depend on the current exact
 // separate-channel byte budget, so they retain per-block comparison.
 func (s *AdaptiveSelector) TryCachedBundleInt16(ids []uint16, channels [][]int16, sampleRate float64, maxEncodedBytes int) (result BundleEncoding, decided bool, err error) {
+	return s.tryCachedBundleInt16(ids, channels, profileBundle(channels), sampleRate, maxEncodedBytes)
+}
+
+func (s *AdaptiveSelector) tryCachedBundleInt16(ids []uint16, channels [][]int16, profile SignalProfile, sampleRate float64, maxEncodedBytes int) (result BundleEncoding, decided bool, err error) {
 	if len(channels) == 0 || len(ids) != len(channels) || maxEncodedBytes <= 0 {
 		return BundleEncoding{}, false, nil
 	}
 	key := bundleKey(wire.DataTypeADC_RAW_INT16, ids, len(channels[0]), sampleRate)
-	profile := profileBundle(channels)
 	preferred, reuse := s.preferredBundle(key, profile, maxEncodedBytes)
 	if !reuse {
 		return BundleEncoding{}, false, nil
@@ -292,11 +312,14 @@ func (s *AdaptiveSelector) TryCachedBundleInt16(ids []uint16, channels [][]int16
 
 // TryCachedBundleInt32 is the INT24-host equivalent.
 func (s *AdaptiveSelector) TryCachedBundleInt32(ids []uint16, channels [][]int32, sampleRate float64, maxEncodedBytes int) (result BundleEncoding, decided bool, err error) {
+	return s.tryCachedBundleInt32(ids, channels, profileBundle(channels), sampleRate, maxEncodedBytes)
+}
+
+func (s *AdaptiveSelector) tryCachedBundleInt32(ids []uint16, channels [][]int32, profile SignalProfile, sampleRate float64, maxEncodedBytes int) (result BundleEncoding, decided bool, err error) {
 	if len(channels) == 0 || len(ids) != len(channels) || maxEncodedBytes <= 0 {
 		return BundleEncoding{}, false, nil
 	}
 	key := bundleKey(wire.DataTypeADC_RAW_INT24, ids, len(channels[0]), sampleRate)
-	profile := profileBundle(channels)
 	preferred, reuse := s.preferredBundle(key, profile, maxEncodedBytes)
 	if !reuse {
 		return BundleEncoding{}, false, nil
@@ -317,11 +340,14 @@ func (s *AdaptiveSelector) TryCachedBundleInt32(ids []uint16, channels [][]int32
 // ExploreBundleInt16 estimates eligible bundle codecs against a previously
 // encoded separate-channel budget, encodes one winner, and records the result.
 func (s *AdaptiveSelector) ExploreBundleInt16(ids []uint16, channels [][]int16, sampleRate float64, maxEncodedBytes int) (BundleEncoding, error) {
+	return s.exploreBundleInt16(ids, channels, profileBundle(channels), sampleRate, maxEncodedBytes)
+}
+
+func (s *AdaptiveSelector) exploreBundleInt16(ids []uint16, channels [][]int16, profile SignalProfile, sampleRate float64, maxEncodedBytes int) (BundleEncoding, error) {
 	if len(channels) == 0 || len(ids) != len(channels) {
 		return BundleEncoding{}, nil
 	}
 	key := bundleKey(wire.DataTypeADC_RAW_INT16, ids, len(channels[0]), sampleRate)
-	profile := profileBundle(channels)
 	preferred, _ := s.preferredBundle(key, profile, maxEncodedBytes)
 	result, err := encodeAdaptiveBundleInt16WithProfile(channels, ids, sampleRate, adaptiveBlockCodec(s.mode), preferred, maxEncodedBytes, s.mode, profile)
 	if err == nil {
@@ -333,11 +359,14 @@ func (s *AdaptiveSelector) ExploreBundleInt16(ids []uint16, channels [][]int16, 
 
 // ExploreBundleInt32 is the INT24-host equivalent.
 func (s *AdaptiveSelector) ExploreBundleInt32(ids []uint16, channels [][]int32, sampleRate float64, maxEncodedBytes int) (BundleEncoding, error) {
+	return s.exploreBundleInt32(ids, channels, profileBundle(channels), sampleRate, maxEncodedBytes)
+}
+
+func (s *AdaptiveSelector) exploreBundleInt32(ids []uint16, channels [][]int32, profile SignalProfile, sampleRate float64, maxEncodedBytes int) (BundleEncoding, error) {
 	if len(channels) == 0 || len(ids) != len(channels) {
 		return BundleEncoding{}, nil
 	}
 	key := bundleKey(wire.DataTypeADC_RAW_INT24, ids, len(channels[0]), sampleRate)
-	profile := profileBundle(channels)
 	preferred, _ := s.preferredBundle(key, profile, maxEncodedBytes)
 	result, err := encodeAdaptiveBundleInt24WithProfile(channels, ids, sampleRate, adaptiveBlockCodec(s.mode), preferred, maxEncodedBytes, s.mode, profile)
 	if err == nil {

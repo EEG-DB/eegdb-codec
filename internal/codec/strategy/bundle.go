@@ -36,7 +36,7 @@ func encodeAdaptiveBundleInt16WithPolicy(channels [][]int16, ids []uint16, sampl
 	return encodeAdaptiveBundleInt16WithProfile(channels, ids, sampleRate, policy, preferred, maxEncodedBytes, mode, profile)
 }
 
-func encodeAdaptiveBundleInt16WithProfile(channels [][]int16, ids []uint16, sampleRate float64, policy block.BlockCodec, preferred wire.Algo, maxEncodedBytes int, mode SelectionMode, profile signalProfile) (BundleEncoding, error) {
+func encodeAdaptiveBundleInt16WithProfile(channels [][]int16, ids []uint16, sampleRate float64, policy block.BlockCodec, preferred wire.Algo, maxEncodedBytes int, mode SelectionMode, profile SignalProfile) (BundleEncoding, error) {
 	if len(channels) == 0 {
 		return BundleEncoding{}, nil
 	}
@@ -56,7 +56,7 @@ func encodeAdaptiveBundleInt24WithPolicy(channels [][]int32, ids []uint16, sampl
 	return encodeAdaptiveBundleInt24WithProfile(channels, ids, sampleRate, policy, preferred, maxEncodedBytes, mode, profile)
 }
 
-func encodeAdaptiveBundleInt24WithProfile(channels [][]int32, ids []uint16, sampleRate float64, policy block.BlockCodec, preferred wire.Algo, maxEncodedBytes int, mode SelectionMode, profile signalProfile) (BundleEncoding, error) {
+func encodeAdaptiveBundleInt24WithProfile(channels [][]int32, ids []uint16, sampleRate float64, policy block.BlockCodec, preferred wire.Algo, maxEncodedBytes int, mode SelectionMode, profile SignalProfile) (BundleEncoding, error) {
 	if len(channels) == 0 {
 		return BundleEncoding{}, nil
 	}

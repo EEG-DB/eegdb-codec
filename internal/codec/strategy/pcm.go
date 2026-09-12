@@ -61,7 +61,7 @@ type encodedPCMPlan struct {
 	estimate  int
 }
 
-func encodeInt16AdaptiveEstimated(samples []int16, sampleRate, segmentDurationSec float64, profile signalProfile, policy SelectionMode, preferred wire.Algo, scales estimateScales) (adaptivePCMResult, error) {
+func encodeInt16AdaptiveEstimated(samples []int16, sampleRate, segmentDurationSec float64, profile SignalProfile, policy SelectionMode, preferred wire.Algo, scales estimateScales) (adaptivePCMResult, error) {
 	segmentSize := segment.SamplesForRate(sampleRate, segmentDurationSec)
 	estimates := calibratePayloadEstimates(estimateInt16Candidates(profile, len(samples), segmentSize), scales)
 	if policy != SelectionFast && len(samples) >= minPredictiveSamples {
@@ -115,7 +115,7 @@ func encodeInt16AdaptiveEstimated(samples []int16, sampleRate, segmentDurationSe
 	return encodeEstimatedPCMPlans(plans, policy, preferred)
 }
 
-func encodeInt32AdaptiveEstimated(samples []int32, sampleRate, segmentDurationSec float64, profile signalProfile, policy SelectionMode, preferred wire.Algo, scales estimateScales) (adaptivePCMResult, error) {
+func encodeInt32AdaptiveEstimated(samples []int32, sampleRate, segmentDurationSec float64, profile SignalProfile, policy SelectionMode, preferred wire.Algo, scales estimateScales) (adaptivePCMResult, error) {
 	segmentSize := segment.SamplesForRate(sampleRate, segmentDurationSec)
 	estimates := calibratePayloadEstimates(estimateInt32Candidates(profile, len(samples), segmentSize), scales)
 	if policy != SelectionFast && len(samples) >= minPredictiveSamples {

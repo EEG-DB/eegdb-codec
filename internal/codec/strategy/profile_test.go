@@ -90,9 +90,22 @@ func TestSignalProfileDetectsDistributionDrift(t *testing.T) {
 	require.True(t, profileDrifted(profileValues(stable, 512), profileValues(noisy, 512)))
 }
 
+func TestBundleProfileReuseMatchesFullProfile(t *testing.T) {
+	channels := make([][]int16, 4)
+	profiles := make([]SignalProfile, len(channels))
+	for channel := range channels {
+		channels[channel] = make([]int16, 4096)
+		for index := range channels[channel] {
+			channels[channel][index] = int16(index/8 + channel*3)
+		}
+		profiles[channel] = profileValues(channels[channel], len(channels[channel]))
+	}
+	require.Equal(t, profileBundle(channels), profileBundleFromProfiles(channels, profiles))
+}
+
 func TestBlendProfileIncludesEstimatorFeatures(t *testing.T) {
-	a := signalProfile{deltaP90Bits: 4, secondP90Bits: 8}
-	b := signalProfile{deltaP90Bits: 8, secondP90Bits: 12}
+	a := SignalProfile{deltaP90Bits: 4, secondP90Bits: 8}
+	b := SignalProfile{deltaP90Bits: 8, secondP90Bits: 12}
 
 	blended := blendProfile(a, b)
 	require.Equal(t, uint8(5), blended.deltaP90Bits)
