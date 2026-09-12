@@ -55,7 +55,7 @@ pkg/wire                        ← 常量真源（无向上依赖）
 
 Adaptive selector 对每个当前 chunk 只计算一次有界信号画像：数据较短时扫描全部相邻转移，较长时在首尾及中间位置抽取最多 32 个连续窗口。`fast` 最多分析 384 个真实相邻转移；`balanced` 先分析 768 个，仅在最优候选估值相差 6% 以内时细化到 2048 个；`smallest` 直接分析最多 2048 个。`fast` 仅使用低成本候选并禁用多通道 bundle；`balanced` 用成本模型判断额外压缩收益是否值得；`smallest` 以最小估算载荷为目标。稳定且画像未漂移的 stream 在审计期限前复用实际胜者，漂移或达到审计期限时恢复规划。
 
-LPC-Rice 胜出后，selector 同时缓存其 EncodingPlan（partition 边界、阶数和系数）。后续稳定 chunk 复用模型，只重新计算当前 bias、residual 和 Rice 参数，并与一阶预测兜底比较。LPC partition 由 256 点帧的局部 roughness 动态组成：孤立瞬态使用短 partition，连续平稳帧合并到最多 2048 点；首次分析会将动态布局与固定布局精确比较并保留更小者，帧布局变化会使动态计划失效并触发完整分析。
+LPC-Rice 胜出后，selector 同时缓存其 EncodingPlan（partition 边界、阶数和系数）。后续稳定 chunk 复用模型，只重新计算当前 bias、residual 和 Rice 参数，并与一阶预测兜底比较。LPC partition 由 256 点帧的局部 roughness 动态组成：孤立瞬态使用短 partition，连续平稳帧合并到最多 2048 点；帧布局变化会立即使旧计划失效并触发完整分析。该路径优先压缩速度，不额外完整分析固定布局。
 
 本阶段不改变 wire/SSTable 格式，也不在一个 chunk 内增加动态段目录。当前多通道候选仍以调用方给出的对齐通道组为边界；相关通道子组和动态压缩段属于后续阶段。
 5. `cmd/eegdb-codec` 不写业务逻辑，只把 C 参数转成 Go 再调 `pkg/codec`。
