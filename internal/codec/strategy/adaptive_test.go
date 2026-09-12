@@ -76,7 +76,7 @@ func TestAdaptiveChunkChoiceCacheIsBounded(t *testing.T) {
 	selector := NewAdaptiveSelector(1, block.BlockCodecSmallest)
 	for i := 1; i <= maxChunkChoices+32; i++ {
 		key := chunkKey(uint64(i), wire.DataTypeADC_RAW_INT16, 1, 256)
-		selector.observeChunk(key, SignalProfile{}, wire.AlgoNone, wire.AlgoNone, false, 2, 2, 4)
+		selector.observeChunk(key, SignalProfile{}, wire.AlgoNone, wire.AlgoNone, false, 2, 2, 4, EncodingPlan{})
 	}
 	require.Len(t, selector.chunks, maxChunkChoices)
 }

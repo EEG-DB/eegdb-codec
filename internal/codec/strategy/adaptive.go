@@ -23,6 +23,7 @@ type adaptiveChoice struct {
 	lastUse            uint64
 	nextAudit          uint32
 	estimateScales     estimateScales
+	encodingPlan       EncodingPlan
 }
 
 type chunkChoiceKey struct {
@@ -63,18 +64,18 @@ func NewAdaptiveSelector(segmentDurationSec float64, codec block.BlockCodec) *Ad
 	return &AdaptiveSelector{chunks: make(map[chunkChoiceKey]adaptiveChoice), bundles: make(map[bundleChoiceKey]adaptiveChoice), segmentDurationSec: segmentDurationSec, mode: selectionMode(codec)}
 }
 
-func (s *AdaptiveSelector) preferredChunk(key chunkChoiceKey, profile SignalProfile) (wire.Algo, estimateScales, bool) {
+func (s *AdaptiveSelector) preferredChunk(key chunkChoiceKey, profile SignalProfile) (adaptiveChoice, bool) {
 	choice, ok := s.chunks[key]
 	if !ok || profileDrifted(choice.profile, profile) {
-		return wire.AlgoNone, estimateScales{}, false
+		return adaptiveChoice{}, false
 	}
 	if choice.nextAudit > 0 && choice.uses >= choice.nextAudit {
-		return wire.AlgoNone, choice.estimateScales, false
+		return choice, false
 	}
-	return choice.algo, choice.estimateScales, true
+	return choice, true
 }
 
-func (s *AdaptiveSelector) observeChunk(key chunkChoiceKey, profile SignalProfile, algo, plannedAlgo wire.Algo, reused bool, winnerBytes, winnerEstimate, runnerUpBytes int) {
+func (s *AdaptiveSelector) observeChunk(key chunkChoiceKey, profile SignalProfile, algo, plannedAlgo wire.Algo, reused bool, winnerBytes, winnerEstimate, runnerUpBytes int, encodingPlan EncodingPlan) {
 	choice, exists := s.chunks[key]
 	if !exists && len(s.chunks) >= maxChunkChoices {
 		s.evictOldestChunkChoice()
@@ -87,9 +88,12 @@ func (s *AdaptiveSelector) observeChunk(key chunkChoiceKey, profile SignalProfil
 	}
 	algorithmChanged := exists && choice.algo != algo
 	if !reused || algorithmChanged {
-		choice.algo, choice.profile = algo, profile
+		choice.algo, choice.profile, choice.encodingPlan = algo, profile, encodingPlan
 	} else {
 		choice.profile = blendProfile(choice.profile, profile)
+		if encodingPlan.lpc != nil {
+			choice.encodingPlan = encodingPlan
+		}
 	}
 	if !reused {
 		choice.lastEncodedBytes, choice.lastReferenceBytes = winnerBytes, runnerUpBytes
@@ -105,22 +109,22 @@ func (s *AdaptiveSelector) EncodeInt16(streamKey uint64, samples []int16, sample
 	key := chunkKey(streamKey, wire.DataTypeADC_RAW_INT16, len(samples), sampleRate)
 	segmentSamples := segment.SamplesForRate(sampleRate, s.segmentDurationSec)
 	profile := profileValuesForMode(samples, segmentSamples, 2, s.mode)
-	preferred, scales, reuse := s.preferredChunk(key, profile)
+	choice, reuse := s.preferredChunk(key, profile)
 	if reuse {
-		payload, algo, err := EncodeInt16Preferred(samples, preferred, sampleRate, s.segmentDurationSec)
+		payload, algo, encodingPlan, err := encodeInt16PreferredWithPlan(samples, choice.algo, sampleRate, s.segmentDurationSec, choice.encodingPlan)
 		if err == nil {
 			payload, algo = enforceInt16Baselines(samples, sampleRate, s.segmentDurationSec, payload, algo)
-			reused := algo == preferred
-			s.observeChunk(key, profile, algo, preferred, reused, len(payload), 0, s.chunks[key].lastReferenceBytes)
+			reused := algo == choice.algo
+			s.observeChunk(key, profile, algo, choice.algo, reused, len(payload), 0, choice.lastReferenceBytes, encodingPlan)
 			return AdaptiveEncoding{Payload: payload, Algo: algo, Reused: reused, Profile: profile}, nil
 		}
 	}
-	result, err := encodeAdaptivePCM16(samples, sampleRate, s.segmentDurationSec, profile, preferred, scales, s.mode)
+	result, err := encodeAdaptivePCM16(samples, sampleRate, s.segmentDurationSec, profile, choice.algo, choice.estimateScales, s.mode)
 	if err != nil {
 		return AdaptiveEncoding{}, err
 	}
-	reused := reuse && result.algo == preferred
-	s.observeChunk(key, profile, result.algo, result.plannedAlgo, reused, result.winnerBytes, result.winnerEstimate, result.runnerUpBytes)
+	reused := reuse && result.algo == choice.algo
+	s.observeChunk(key, profile, result.algo, result.plannedAlgo, reused, result.winnerBytes, result.winnerEstimate, result.runnerUpBytes, result.encodingPlan)
 	return AdaptiveEncoding{Payload: result.payload, Algo: result.algo, Reused: reused, Profile: profile}, nil
 }
 
@@ -129,22 +133,22 @@ func (s *AdaptiveSelector) EncodeInt32(streamKey uint64, samples []int32, sample
 	key := chunkKey(streamKey, wire.DataTypeADC_RAW_INT24, len(samples), sampleRate)
 	segmentSamples := segment.SamplesForRate(sampleRate, s.segmentDurationSec)
 	profile := profileValuesForMode(samples, segmentSamples, 3, s.mode)
-	preferred, scales, reuse := s.preferredChunk(key, profile)
+	choice, reuse := s.preferredChunk(key, profile)
 	if reuse {
-		payload, algo, err := EncodeInt32Preferred(samples, preferred, sampleRate, s.segmentDurationSec)
+		payload, algo, encodingPlan, err := encodeInt32PreferredWithPlan(samples, choice.algo, sampleRate, s.segmentDurationSec, choice.encodingPlan)
 		if err == nil {
 			payload, algo = enforceInt32Baselines(samples, sampleRate, s.segmentDurationSec, payload, algo)
-			reused := algo == preferred
-			s.observeChunk(key, profile, algo, preferred, reused, len(payload), 0, s.chunks[key].lastReferenceBytes)
+			reused := algo == choice.algo
+			s.observeChunk(key, profile, algo, choice.algo, reused, len(payload), 0, choice.lastReferenceBytes, encodingPlan)
 			return AdaptiveEncoding{Payload: payload, Algo: algo, Reused: reused, Profile: profile}, nil
 		}
 	}
-	result, err := encodeAdaptivePCM32(samples, sampleRate, s.segmentDurationSec, profile, preferred, scales, s.mode)
+	result, err := encodeAdaptivePCM32(samples, sampleRate, s.segmentDurationSec, profile, choice.algo, choice.estimateScales, s.mode)
 	if err != nil {
 		return AdaptiveEncoding{}, err
 	}
-	reused := reuse && result.algo == preferred
-	s.observeChunk(key, profile, result.algo, result.plannedAlgo, reused, result.winnerBytes, result.winnerEstimate, result.runnerUpBytes)
+	reused := reuse && result.algo == choice.algo
+	s.observeChunk(key, profile, result.algo, result.plannedAlgo, reused, result.winnerBytes, result.winnerEstimate, result.runnerUpBytes, result.encodingPlan)
 	return AdaptiveEncoding{Payload: result.payload, Algo: result.algo, Reused: reused, Profile: profile}, nil
 }
 

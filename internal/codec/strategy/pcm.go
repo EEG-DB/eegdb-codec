@@ -30,6 +30,13 @@ type adaptivePCMResult struct {
 	winnerBytes    int
 	winnerEstimate int
 	runnerUpBytes  int
+	encodingPlan   EncodingPlan
+}
+
+// EncodingPlan retains codec-specific analysis that can be reused while a
+// stream's signal profile remains stable.
+type EncodingPlan struct {
+	lpc *lpcrice.Plan
 }
 
 func encodeInt16Adaptive(samples []int16, sampleRate, segmentDurationSec float64) ([]byte, wire.Algo, error) {
@@ -52,13 +59,15 @@ func encodeInt32AdaptiveDetailed(samples []int32, sampleRate, segmentDurationSec
 
 type estimatedPCMPlan struct {
 	payloadEstimate
-	encode func() ([]byte, wire.Algo, error)
+	encode       func() ([]byte, wire.Algo, error)
+	preparedPlan *EncodingPlan
 }
 
 type encodedPCMPlan struct {
 	candidate pcmCandidate
 	planned   wire.Algo
 	estimate  int
+	plan      EncodingPlan
 }
 
 func encodeInt16AdaptiveEstimated(samples []int16, sampleRate, segmentDurationSec float64, profile SignalProfile, policy SelectionMode, preferred wire.Algo, scales estimateScales) (adaptivePCMResult, error) {
@@ -88,9 +97,14 @@ func encodeInt16AdaptiveEstimated(samples []int16, sampleRate, segmentDurationSe
 				return payload, wire.AlgoPredictiveRice, err
 			}
 		case wire.AlgoLPCRice:
+			plan.preparedPlan = &EncodingPlan{}
 			plan.encode = func() ([]byte, wire.Algo, error) {
-				payload, err := lpcrice.EncodeInt16(samples)
-				return payload, wire.AlgoLPCRice, err
+				prepared, err := lpcrice.PrepareInt16(samples)
+				if err != nil {
+					return nil, wire.AlgoLPCRice, err
+				}
+				plan.preparedPlan.lpc = prepared.Plan()
+				return prepared.Encode(), wire.AlgoLPCRice, nil
 			}
 		case wire.AlgoFLAC:
 			plan.encode = func() ([]byte, wire.Algo, error) {
@@ -145,9 +159,14 @@ func encodeInt32AdaptiveEstimated(samples []int32, sampleRate, segmentDurationSe
 				return payload, wire.AlgoPredictiveRice, err
 			}
 		case wire.AlgoLPCRice:
+			plan.preparedPlan = &EncodingPlan{}
 			plan.encode = func() ([]byte, wire.Algo, error) {
-				payload, err := lpcrice.EncodeInt32(samples)
-				return payload, wire.AlgoLPCRice, err
+				prepared, err := lpcrice.PrepareInt32(samples)
+				if err != nil {
+					return nil, wire.AlgoLPCRice, err
+				}
+				plan.preparedPlan.lpc = prepared.Plan()
+				return prepared.Encode(), wire.AlgoLPCRice, nil
 			}
 		case wire.AlgoFLAC:
 			plan.encode = func() ([]byte, wire.Algo, error) {
@@ -211,7 +230,11 @@ func encodeEstimatedPCMPlans(plans []estimatedPCMPlan, policy SelectionMode, pre
 			}
 			continue
 		}
-		encoded = append(encoded, encodedPCMPlan{candidate: pcmCandidate{payload: payload, algo: algo}, planned: estimate.algo, estimate: estimate.bytes})
+		var encodingPlan EncodingPlan
+		if plan.preparedPlan != nil {
+			encodingPlan = *plan.preparedPlan
+		}
+		encoded = append(encoded, encodedPCMPlan{candidate: pcmCandidate{payload: payload, algo: algo}, planned: estimate.algo, estimate: estimate.bytes, plan: encodingPlan})
 		if primaryRank < 0 {
 			primaryRank = index
 			if policy == SelectionFast {
@@ -243,7 +266,7 @@ func encodeEstimatedPCMPlans(plans []estimatedPCMPlan, policy SelectionMode, pre
 				}
 			}
 		}
-		return adaptivePCMResult{payload: winner.candidate.payload, algo: winner.candidate.algo, plannedAlgo: winner.planned, winnerBytes: len(winner.candidate.payload), winnerEstimate: winner.estimate, runnerUpBytes: runnerUpBytes}, nil
+		return adaptivePCMResult{payload: winner.candidate.payload, algo: winner.candidate.algo, plannedAlgo: winner.planned, winnerBytes: len(winner.candidate.payload), winnerEstimate: winner.estimate, runnerUpBytes: runnerUpBytes, encodingPlan: winner.plan}, nil
 	}
 	if firstErr != nil {
 		return adaptivePCMResult{}, firstErr
@@ -288,6 +311,28 @@ func chooseEncodedPCMPlan(plans []encodedPCMPlan, policy SelectionMode) int {
 		return expensive
 	}
 	return cheap
+}
+
+func encodeInt16PreferredWithPlan(samples []int16, preferred wire.Algo, sampleRate, segmentDurationSec float64, plan EncodingPlan) ([]byte, wire.Algo, EncodingPlan, error) {
+	if preferred == wire.AlgoLPCRice && plan.lpc != nil {
+		prepared, err := lpcrice.PrepareInt16WithPlan(samples, plan.lpc)
+		if err == nil {
+			return prepared.Encode(), wire.AlgoLPCRice, EncodingPlan{lpc: prepared.Plan()}, nil
+		}
+	}
+	payload, algo, err := EncodeInt16Preferred(samples, preferred, sampleRate, segmentDurationSec)
+	return payload, algo, EncodingPlan{}, err
+}
+
+func encodeInt32PreferredWithPlan(samples []int32, preferred wire.Algo, sampleRate, segmentDurationSec float64, plan EncodingPlan) ([]byte, wire.Algo, EncodingPlan, error) {
+	if preferred == wire.AlgoLPCRice && plan.lpc != nil {
+		prepared, err := lpcrice.PrepareInt32WithPlan(samples, plan.lpc)
+		if err == nil {
+			return prepared.Encode(), wire.AlgoLPCRice, EncodingPlan{lpc: prepared.Plan()}, nil
+		}
+	}
+	payload, algo, err := EncodeInt32Preferred(samples, preferred, sampleRate, segmentDurationSec)
+	return payload, algo, EncodingPlan{}, err
 }
 
 // EncodeInt16Preferred forces a previously selected algorithm. New storage

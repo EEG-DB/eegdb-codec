@@ -113,6 +113,32 @@ func TestPreparedInt32MatchesDirectEncoding(t *testing.T) {
 	assert.Equal(t, samples[503:3001], decoded)
 }
 
+func TestPreparedPlanReusesModelWithoutChangingStablePayload(t *testing.T) {
+	samples := benchmarkSamples(10_000)
+	prepared, err := PrepareInt32(samples)
+	require.NoError(t, err)
+
+	reused, err := PrepareInt32WithPlan(samples, prepared.Plan())
+	require.NoError(t, err)
+	assert.Equal(t, prepared.Encode(), reused.Encode())
+}
+
+func TestPreparedPlanAdaptsRiceParametersToNewSamples(t *testing.T) {
+	first := benchmarkSamples(10_000)
+	second := append([]int32(nil), first...)
+	for index := range second {
+		second[index] += int32(index%19 - 9)
+	}
+	prepared, err := PrepareInt32(first)
+	require.NoError(t, err)
+	reused, err := PrepareInt32WithPlan(second, prepared.Plan())
+	require.NoError(t, err)
+
+	decoded, err := DecodeInt32Range(reused.Encode(), len(second), 0, len(second))
+	require.NoError(t, err)
+	assert.Equal(t, second, decoded)
+}
+
 func TestAdaptivePartitionSize(t *testing.T) {
 	smooth := benchmarkSamples(10_000)
 	assert.Equal(t, lpcRiceLargePartitionSize, selectPartitionSize(smooth))

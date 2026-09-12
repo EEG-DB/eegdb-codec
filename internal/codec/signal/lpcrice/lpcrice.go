@@ -103,6 +103,14 @@ type Prepared struct {
 	size          int
 }
 
+// Plan retains the expensive LPC model selection from a prepared chunk. It can
+// be applied to a later, similarly shaped chunk while recomputing its bias,
+// residuals and Rice parameter from the new samples.
+type Plan struct {
+	partitionSize int
+	coefficients  [][]int16
+}
+
 // PrepareInt16 analyzes signed 16-bit samples for LPC-Rice encoding.
 func PrepareInt16(samples []int16) (*Prepared, error) {
 	values := make([]int32, len(samples))
@@ -115,6 +123,20 @@ func PrepareInt16(samples []int16) (*Prepared, error) {
 // PrepareInt32 analyzes INT24-domain samples held in int32 values.
 func PrepareInt32(samples []int32) (*Prepared, error) {
 	return prepare(samples, 31)
+}
+
+// PrepareInt16WithPlan reuses LPC models selected for an earlier stable chunk.
+func PrepareInt16WithPlan(samples []int16, plan *Plan) (*Prepared, error) {
+	values := make([]int32, len(samples))
+	for i, value := range samples {
+		values[i] = int32(value)
+	}
+	return prepareWithPlan(values, 16, plan)
+}
+
+// PrepareInt32WithPlan reuses LPC models selected for an earlier stable chunk.
+func PrepareInt32WithPlan(samples []int32, plan *Plan) (*Prepared, error) {
+	return prepareWithPlan(samples, 31, plan)
 }
 
 func prepare(samples []int32, maxK uint8) (*Prepared, error) {
@@ -172,6 +194,66 @@ func prepareWithPartitionSize(samples []int32, maxK uint8, partitionSize int) (*
 		prepared.size += lpcPartitionHeader + candidate.order*6 + int((candidate.bitCost+7)/8)
 	}
 	return prepared, nil
+}
+
+func prepareWithPlan(samples []int32, maxK uint8, plan *Plan) (*Prepared, error) {
+	if plan == nil || plan.partitionSize <= 0 || len(plan.coefficients) == 0 {
+		return nil, fmt.Errorf("invalid LPC-Rice plan")
+	}
+	parts := (len(samples) + plan.partitionSize - 1) / plan.partitionSize
+	if parts != len(plan.coefficients) {
+		return nil, fmt.Errorf("LPC-Rice plan has %d partitions, need %d", len(plan.coefficients), parts)
+	}
+	prepared, err := newPrepared(samples, maxK, plan.partitionSize, parts)
+	if err != nil {
+		return nil, err
+	}
+	for start, partition := 0, 0; start < len(samples); start, partition = start+plan.partitionSize, partition+1 {
+		end := min(start+plan.partitionSize, len(samples))
+		part := samples[start:end]
+		coefficients := plan.coefficients[partition]
+		if len(coefficients) == 0 || len(coefficients) >= len(part) {
+			coefficients = []int16{1 << lpcCoefficientShift}
+		}
+		bias := partitionMean(part)
+		candidate := makeCandidate(part, bias, coefficients, maxK)
+		baseline := makeCandidate(part, bias, []int16{1 << lpcCoefficientShift}, maxK)
+		if baseline.order*6+int((baseline.bitCost+7)/8) < candidate.order*6+int((candidate.bitCost+7)/8) {
+			candidate = baseline
+		}
+		prepared.addPartition(start, end, candidate)
+	}
+	return prepared, nil
+}
+
+func newPrepared(samples []int32, maxK uint8, partitionSize, parts int) (*Prepared, error) {
+	if len(samples) == 0 {
+		return nil, fmt.Errorf("empty LPC-Rice samples")
+	}
+	if uint64(len(samples)) > math.MaxUint32 {
+		return nil, fmt.Errorf("LPC-Rice input exceeds wire limits")
+	}
+	if partitionSize <= 0 || partitionSize > math.MaxUint16 {
+		return nil, fmt.Errorf("invalid LPC-Rice partition size %d", partitionSize)
+	}
+	return &Prepared{samples: samples, maxK: maxK, partitionSize: partitionSize, partitions: make([]preparedPartition, 0, parts), size: lpcHeaderSize}, nil
+}
+
+func (prepared *Prepared) addPartition(start, end int, candidate partitionEncoding) {
+	prepared.partitions = append(prepared.partitions, preparedPartition{start: start, end: end, encoding: candidate})
+	prepared.size += lpcPartitionHeader + candidate.order*6 + int((candidate.bitCost+7)/8)
+}
+
+// Plan returns a detached model plan safe to retain after Encode completes.
+func (prepared *Prepared) Plan() *Plan {
+	if prepared == nil {
+		return nil
+	}
+	plan := &Plan{partitionSize: prepared.partitionSize, coefficients: make([][]int16, len(prepared.partitions))}
+	for index, partition := range prepared.partitions {
+		plan.coefficients[index] = append([]int16(nil), partition.encoding.coefficients...)
+	}
+	return plan
 }
 
 // EncodedSize returns the exact wire payload size.
