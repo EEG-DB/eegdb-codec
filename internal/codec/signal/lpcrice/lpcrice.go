@@ -96,20 +96,22 @@ type preparedPartition struct {
 // and later encode it without repeating coefficient or residual analysis. The
 // source samples must not be mutated until Encode returns.
 type Prepared struct {
-	samples       []int32
-	maxK          uint8
-	partitionSize int
-	partitions    []preparedPartition
-	size          int
+	samples        []int32
+	maxK           uint8
+	partitionSize  int
+	partitions     []preparedPartition
+	size           int
+	adaptiveLayout bool
 }
 
 // Plan retains the expensive LPC model selection from a prepared chunk. It can
 // be applied to a later, similarly shaped chunk while recomputing its bias,
 // residuals and Rice parameter from the new samples.
 type Plan struct {
-	partitionSize int
-	counts        []int
-	coefficients  [][]int16
+	partitionSize  int
+	counts         []int
+	coefficients   [][]int16
+	adaptiveLayout bool
 }
 
 // PrepareInt16 analyzes signed 16-bit samples for LPC-Rice encoding.
@@ -141,8 +143,23 @@ func PrepareInt32WithPlan(samples []int32, plan *Plan) (*Prepared, error) {
 }
 
 func prepare(samples []int32, maxK uint8) (*Prepared, error) {
-	ranges := dynamicPartitionRanges(samples)
-	prepared, err := newPrepared(samples, maxK, lpcRiceLargePartitionSize, len(ranges))
+	dynamic, err := prepareRanges(samples, maxK, dynamicPartitionRanges(samples), true)
+	if err != nil {
+		return nil, err
+	}
+	fixedSize := legacyPartitionSize(samples)
+	fixed, err := prepareRanges(samples, maxK, fixedPartitionRanges(len(samples), fixedSize), false)
+	if err != nil {
+		return nil, err
+	}
+	if fixed.EncodedSize() < dynamic.EncodedSize() {
+		return fixed, nil
+	}
+	return dynamic, nil
+}
+
+func prepareRanges(samples []int32, maxK uint8, ranges [][2]int, adaptive bool) (*Prepared, error) {
+	prepared, err := newPrepared(samples, maxK, lpcRiceLargePartitionSize, len(ranges), adaptive)
 	if err != nil {
 		return nil, err
 	}
@@ -150,6 +167,37 @@ func prepare(samples []int32, maxK uint8) (*Prepared, error) {
 		prepared.addPartition(bounds[0], bounds[1], choosePartition(samples[bounds[0]:bounds[1]], maxK))
 	}
 	return prepared, nil
+}
+
+func fixedPartitionRanges(sampleCount, partitionSize int) [][2]int {
+	ranges := make([][2]int, 0, (sampleCount+partitionSize-1)/partitionSize)
+	for start := 0; start < sampleCount; start += partitionSize {
+		ranges = append(ranges, [2]int{start, min(start+partitionSize, sampleCount)})
+	}
+	return ranges
+}
+
+func legacyPartitionSize(samples []int32) int {
+	var total, maximum uint64
+	blocks := 0
+	for start := 0; start < len(samples); start += lpcRiceSmallPartitionSize {
+		end := min(start+lpcRiceSmallPartitionSize, len(samples))
+		var roughness uint64
+		for index := start + 1; index < end; index++ {
+			delta := int64(samples[index]) - int64(samples[index-1])
+			if delta < 0 {
+				delta = -delta
+			}
+			roughness += uint64(delta)
+		}
+		total += roughness
+		maximum = max(maximum, roughness)
+		blocks++
+	}
+	if total > 0 && maximum*uint64(blocks)*1000 >= total*3000 {
+		return lpcRiceSmallPartitionSize
+	}
+	return lpcRiceLargePartitionSize
 }
 
 func dynamicPartitionRanges(samples []int32) [][2]int {
@@ -216,16 +264,28 @@ func prepareWithPlan(samples []int32, maxK uint8, plan *Plan) (*Prepared, error)
 	if plan == nil || plan.partitionSize <= 0 || len(plan.coefficients) == 0 || len(plan.counts) != len(plan.coefficients) {
 		return nil, fmt.Errorf("invalid LPC-Rice plan")
 	}
-	ranges := dynamicPartitionRanges(samples)
-	if len(ranges) != len(plan.counts) {
-		return nil, fmt.Errorf("LPC-Rice frame layout drifted")
-	}
-	for index, bounds := range ranges {
-		if bounds[1]-bounds[0] != plan.counts[index] {
+	var ranges [][2]int
+	if plan.adaptiveLayout {
+		ranges = dynamicPartitionRanges(samples)
+		if len(ranges) != len(plan.counts) {
 			return nil, fmt.Errorf("LPC-Rice frame layout drifted")
 		}
+		for index, bounds := range ranges {
+			if bounds[1]-bounds[0] != plan.counts[index] {
+				return nil, fmt.Errorf("LPC-Rice frame layout drifted")
+			}
+		}
+	} else {
+		start := 0
+		for _, count := range plan.counts {
+			ranges = append(ranges, [2]int{start, start + count})
+			start += count
+		}
+		if start != len(samples) {
+			return nil, fmt.Errorf("LPC-Rice plan sample count drifted")
+		}
 	}
-	prepared, err := newPrepared(samples, maxK, plan.partitionSize, len(ranges))
+	prepared, err := newPrepared(samples, maxK, plan.partitionSize, len(ranges), plan.adaptiveLayout)
 	if err != nil {
 		return nil, err
 	}
@@ -247,7 +307,7 @@ func prepareWithPlan(samples []int32, maxK uint8, plan *Plan) (*Prepared, error)
 	return prepared, nil
 }
 
-func newPrepared(samples []int32, maxK uint8, partitionSize, parts int) (*Prepared, error) {
+func newPrepared(samples []int32, maxK uint8, partitionSize, parts int, adaptive bool) (*Prepared, error) {
 	if len(samples) == 0 {
 		return nil, fmt.Errorf("empty LPC-Rice samples")
 	}
@@ -257,7 +317,7 @@ func newPrepared(samples []int32, maxK uint8, partitionSize, parts int) (*Prepar
 	if partitionSize <= 0 || partitionSize > math.MaxUint16 {
 		return nil, fmt.Errorf("invalid LPC-Rice partition size %d", partitionSize)
 	}
-	return &Prepared{samples: samples, maxK: maxK, partitionSize: partitionSize, partitions: make([]preparedPartition, 0, parts), size: lpcHeaderSize}, nil
+	return &Prepared{samples: samples, maxK: maxK, partitionSize: partitionSize, partitions: make([]preparedPartition, 0, parts), size: lpcHeaderSize, adaptiveLayout: adaptive}, nil
 }
 
 func (prepared *Prepared) addPartition(start, end int, candidate partitionEncoding) {
@@ -270,7 +330,7 @@ func (prepared *Prepared) Plan() *Plan {
 	if prepared == nil {
 		return nil
 	}
-	plan := &Plan{partitionSize: prepared.partitionSize, counts: make([]int, len(prepared.partitions)), coefficients: make([][]int16, len(prepared.partitions))}
+	plan := &Plan{partitionSize: prepared.partitionSize, counts: make([]int, len(prepared.partitions)), coefficients: make([][]int16, len(prepared.partitions)), adaptiveLayout: prepared.adaptiveLayout}
 	for index, partition := range prepared.partitions {
 		plan.counts[index] = partition.end - partition.start
 		plan.coefficients[index] = append([]int16(nil), partition.encoding.coefficients...)

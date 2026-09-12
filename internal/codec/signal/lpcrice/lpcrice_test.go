@@ -157,8 +157,12 @@ func TestDynamicPartitionsIsolateTransientFrames(t *testing.T) {
 	assert.Contains(t, transientRanges, [2]int{3840, 4096})
 
 	for _, samples := range [][]int32{smooth, transient} {
-		payload, err := EncodeInt32(samples)
+		prepared, err := PrepareInt32(samples)
 		require.NoError(t, err)
+		fixed, err := prepareRanges(samples, 31, fixedPartitionRanges(len(samples), legacyPartitionSize(samples)), false)
+		require.NoError(t, err)
+		assert.LessOrEqual(t, prepared.EncodedSize(), fixed.EncodedSize())
+		payload := prepared.Encode()
 		assert.Equal(t, uint16(lpcRiceLargePartitionSize), binary.LittleEndian.Uint16(payload[6:8]))
 		for _, bounds := range [][2]int{{0, 1}, {3, 10}, {203, 7011}, {9999, 10000}} {
 			decoded, err := DecodeInt32Range(payload, len(samples), bounds[0], bounds[1])
