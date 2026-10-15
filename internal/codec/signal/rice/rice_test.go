@@ -215,7 +215,7 @@ func legacyEncodeAdaptivePredictiveRice(samples []int32, maxK uint8, partSize in
 		predictor, residuals, k := legacyChooseRicePredictor(part, maxK)
 		bw := riceBitWriter{}
 		for _, v := range residuals {
-			writeRiceCode(&bw, v, k)
+			legacyWriteRiceCode(&bw, v, k)
 		}
 		bits := bw.bytes()
 		hdr := make([]byte, 12)
@@ -334,4 +334,107 @@ func TestInt32EncoderReuseAndSizeLimit(t *testing.T) {
 	}
 	_, err := encoder.EncodeIfSmaller(nil, 0)
 	require.Error(t, err)
+}
+
+var benchmarkRicePayload []byte
+var benchmarkRiceSize int
+
+func BenchmarkPredictiveRiceOperations(b *testing.B) {
+	for _, count := range []int{256, 4096} {
+		samples := make([]int32, count)
+		for i := range samples {
+			samples[i] = int32(10000*math.Sin(float64(i)*0.07)) + int32(i%17)
+		}
+		b.Run(fmt.Sprintf("samples-%d", count), func(b *testing.B) {
+			b.Run("size-int32", func(b *testing.B) {
+				b.SetBytes(int64(count * 4))
+				b.ReportAllocs()
+				for i := 0; i < b.N; i++ {
+					size, err := PredictiveRiceInt32Size(samples)
+					if err != nil {
+						b.Fatal(err)
+					}
+					benchmarkRiceSize = size
+				}
+			})
+			b.Run("encode-int32", func(b *testing.B) {
+				b.SetBytes(int64(count * 4))
+				b.ReportAllocs()
+				for i := 0; i < b.N; i++ {
+					payload, err := EncodePredictiveRiceInt32(samples)
+					if err != nil {
+						b.Fatal(err)
+					}
+					benchmarkRicePayload = payload
+				}
+			})
+		})
+	}
+}
+
+func legacyWriteRiceCode(bw *riceBitWriter, v uint64, k uint8) {
+	q := v >> k
+	for i := uint64(0); i < q; i++ {
+		bw.writeBit(false)
+	}
+	bw.writeBit(true)
+	if k == 0 {
+		return
+	}
+	rem := v & ((uint64(1) << k) - 1)
+	for i := uint8(0); i < k; i++ {
+		bw.writeBit((rem & (uint64(1) << i)) != 0)
+	}
+}
+
+func (w *riceBitWriter) writeBit(v bool) {
+	if v {
+		w.cur |= 1 << w.n
+	}
+	w.n++
+	if w.n == 8 {
+		w.buf = append(w.buf, w.cur)
+		w.cur = 0
+		w.n = 0
+	}
+}
+
+func TestRiceWriterMatchesBitwiseEncoding(t *testing.T) {
+	for prefix := 0; prefix < 8; prefix++ {
+		for k := uint8(0); k <= 31; k++ {
+			for _, quotient := range []uint64{0, 1, 7, 8, 9, 63, 64, 65, 1024} {
+				var got, want riceBitWriter
+				for i := 0; i < prefix; i++ {
+					got.writeBit(i%2 == 0)
+					want.writeBit(i%2 == 0)
+				}
+				mask := (uint64(1) << k) - 1
+				value := (quotient << k) | (0xa5a5a5a5 & mask)
+				writeRiceCode(&got, value, k)
+				legacyWriteRiceCode(&want, value, k)
+				// Follow with another code to cover both sides of byte boundaries.
+				writeRiceCode(&got, 3, 1)
+				legacyWriteRiceCode(&want, 3, 1)
+				require.Equal(t, want.n, got.n)
+				require.Equal(t, want.cur, got.cur)
+				require.Equal(t, want.bytes(), got.bytes(), "prefix=%d k=%d quotient=%d", prefix, k, quotient)
+			}
+		}
+	}
+}
+
+func TestRiceSizeAnalysisMatchesLegacyPredictors(t *testing.T) {
+	for _, count := range []int{1, 2, 256, 2048, 5000} {
+		samples := make([]int32, count)
+		for i := range samples {
+			samples[i] = int32((i*7919)%65535 - 32768)
+		}
+		for _, maxK := range []uint8{16, 31} {
+			wantPredictor, residuals, wantK := legacyChooseRicePredictor(samples, maxK)
+			predictor, k, cost := chooseRicePredictorSize(samples, maxK)
+			require.Equal(t, wantPredictor, predictor)
+			require.Equal(t, wantK, k)
+			require.Equal(t, riceEncodedBitCost(residuals, wantK), cost)
+		}
+	}
 }

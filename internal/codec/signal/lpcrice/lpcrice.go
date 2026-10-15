@@ -146,8 +146,9 @@ func prepare(samples []int32, maxK uint8) (*Prepared, error) {
 	if err != nil {
 		return nil, err
 	}
+	var scratch []uint64
 	for _, bounds := range ranges {
-		prepared.addPartition(bounds[0], bounds[1], choosePartition(samples[bounds[0]:bounds[1]], maxK))
+		prepared.addPartition(bounds[0], bounds[1], choosePartitionWithScratch(samples[bounds[0]:bounds[1]], maxK, &scratch))
 	}
 	return prepared, nil
 }
@@ -229,6 +230,7 @@ func prepareWithPlan(samples []int32, maxK uint8, plan *Plan) (*Prepared, error)
 	if err != nil {
 		return nil, err
 	}
+	var scratch []uint64
 	for partition, bounds := range ranges {
 		start, end := bounds[0], bounds[1]
 		part := samples[start:end]
@@ -238,9 +240,14 @@ func prepareWithPlan(samples []int32, maxK uint8, plan *Plan) (*Prepared, error)
 		}
 		bias := partitionMean(part)
 		candidate := makeCandidate(part, bias, coefficients, maxK)
-		baseline := makeCandidate(part, bias, []int16{1 << lpcCoefficientShift}, maxK)
-		if baseline.order*6+int((baseline.bitCost+7)/8) < candidate.order*6+int((candidate.bitCost+7)/8) {
-			candidate = baseline
+		// A unity first-order model is already the baseline.
+		if len(coefficients) != 1 || coefficients[0] != 1<<lpcCoefficientShift {
+			baseline := makeCandidateInto(part, bias, []int16{1 << lpcCoefficientShift}, maxK, scratch)
+			if baseline.order*6+int((baseline.bitCost+7)/8) < candidate.order*6+int((candidate.bitCost+7)/8) {
+				scratch, candidate = candidate.residuals, baseline
+			} else {
+				scratch = baseline.residuals
+			}
 		}
 		prepared.addPartition(start, end, candidate)
 	}
@@ -300,16 +307,12 @@ func (prepared *Prepared) Encode() []byte {
 
 	for _, partition := range prepared.partitions {
 		candidate := partition.encoding
-		writer := bitWriter{buffer: make([]byte, 0, (candidate.bitCost+7)/8)}
-		for _, residual := range candidate.residuals {
-			writeRice(&writer, residual, candidate.k)
-		}
-		bits := writer.bytes()
+		byteCount := int((candidate.bitCost + 7) / 8)
 		var header [lpcPartitionHeader]byte
 		binary.LittleEndian.PutUint16(header[0:2], uint16(partition.end-partition.start))
 		header[2], header[3] = uint8(candidate.order), candidate.k
 		binary.LittleEndian.PutUint32(header[4:8], uint32(candidate.bias))
-		binary.LittleEndian.PutUint32(header[8:12], uint32(len(bits)))
+		binary.LittleEndian.PutUint32(header[8:12], uint32(byteCount))
 		out = append(out, header[:]...)
 		for _, coefficient := range candidate.coefficients {
 			var encoded [2]byte
@@ -321,12 +324,22 @@ func (prepared *Prepared) Encode() []byte {
 			binary.LittleEndian.PutUint32(encoded[:], uint32(value))
 			out = append(out, encoded[:]...)
 		}
-		out = append(out, bits...)
+		// Encode directly into the final output instead of copying a partition buffer.
+		writer := bitWriter{buffer: out[len(out) : len(out) : len(out)+byteCount]}
+		for _, residual := range candidate.residuals {
+			writeRice(&writer, residual, candidate.k)
+		}
+		out = out[:len(out)+len(writer.bytes())]
 	}
 	return out
 }
 
 func choosePartition(samples []int32, maxK uint8) partitionEncoding {
+	var scratch []uint64
+	return choosePartitionWithScratch(samples, maxK, &scratch)
+}
+
+func choosePartitionWithScratch(samples []int32, maxK uint8, scratch *[]uint64) partitionEncoding {
 	bias := partitionMean(samples)
 	best := makeCandidate(samples, bias, []int16{1 << lpcCoefficientShift}, maxK)
 	maxOrder := min(lpcOrders[len(lpcOrders)-1], len(samples)-1)
@@ -339,19 +352,31 @@ func choosePartition(samples []int32, maxK uint8) partitionEncoding {
 		if !ok {
 			continue
 		}
-		candidate := makeCandidate(samples, bias, coefficients, maxK)
+		candidate := makeCandidateInto(samples, bias, coefficients, maxK, *scratch)
 		bestBytes := best.order*6 + int((best.bitCost+7)/8)
 		candidateBytes := candidate.order*6 + int((candidate.bitCost+7)/8)
 		if candidateBytes < bestBytes {
-			best = candidate
+			// Retain only the winner; reuse the displaced residual buffer.
+			*scratch, best = best.residuals, candidate
+		} else {
+			*scratch = candidate.residuals
 		}
 	}
 	return best
 }
 
 func makeCandidate(samples []int32, bias int32, coefficients []int16, maxK uint8) partitionEncoding {
+	return makeCandidateInto(samples, bias, coefficients, maxK, nil)
+}
+
+func makeCandidateInto(samples []int32, bias int32, coefficients []int16, maxK uint8, residuals []uint64) partitionEncoding {
 	order := len(coefficients)
-	residuals := make([]uint64, 0, len(samples)-order)
+	count := len(samples) - order
+	if cap(residuals) < count {
+		residuals = make([]uint64, 0, count)
+	} else {
+		residuals = residuals[:0]
+	}
 	for i := order; i < len(samples); i++ {
 		prediction := predict(samples, i, bias, coefficients)
 		residuals = append(residuals, zigZagEncode(int64(samples[i])-prediction))
@@ -556,19 +581,33 @@ func predictHistory(history []int32, next int, bias int32, coefficients []int16)
 }
 
 func chooseKAndBitCost(values []uint64, maxK uint8) (uint8, uint64) {
-	var bestK uint8
-	bestBits := ^uint64(0)
-	for k := uint8(0); k <= maxK; k++ {
-		// Future k values cannot beat their quotient-free lower bound.
-		if uint64(len(values))*(uint64(k)+1) >= bestBits {
-			break
+	// C(k+1)-C(k) = n-sum((v>>k)-(v>>(k+1))) is nondecreasing.
+	// Find its first nonnegative value to keep the lowest-k tie break.
+	low, high := uint8(0), maxK
+	for low < high {
+		mid := low + (high-low)/2
+		remaining := uint64(len(values))
+		decreasing := false
+		for _, value := range values {
+			saving := (value >> mid) - (value >> (mid + 1))
+			if saving > remaining {
+				decreasing = true
+				break
+			}
+			remaining -= saving
 		}
-		cost := encodedBitCost(values, k)
-		if cost < bestBits {
-			bestK, bestBits = k, cost
+		if decreasing {
+			low = mid + 1
+		} else {
+			high = mid
 		}
 	}
-	return bestK, bestBits
+	cost := encodedBitCost(values, low)
+	if cost == ^uint64(0) {
+		// Preserve the legacy k=0 result when every cost saturates.
+		return 0, cost
+	}
+	return low, cost
 }
 
 func encodedBitCost(values []uint64, k uint8) uint64 {

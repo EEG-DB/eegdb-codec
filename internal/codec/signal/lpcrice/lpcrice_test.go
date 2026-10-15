@@ -1,7 +1,9 @@
 package lpcrice
 
 import (
+	"crypto/sha256"
 	"encoding/binary"
+	"fmt"
 	"math"
 	"math/rand"
 	"testing"
@@ -253,4 +255,157 @@ func TestRejectsCorruptPayload(t *testing.T) {
 	badVersion[4]++
 	_, err = DecodeInt32Range(badVersion, 6, 0, 6)
 	assert.ErrorContains(t, err, "unsupported LPC-Rice version")
+}
+
+func TestLPCEncodingGolden(t *testing.T) {
+	for _, config := range []struct {
+		count  int
+		maxK   uint8
+		digest string
+	}{
+		{1, 16, "4315d8d28bf6fbf8c724a921d387e6c7d6ce1a24a4492c3baff21cdd82faf8a4"}, {257, 16, "2ddf0f1653a402efebe7fc90af8ed8d4a274973a0d092d0fed945791a72c7eee"}, {4097, 16, "ee54363d776072e26e52bb425f818802cecb9a5d4843efc7446e52c3f5928c98"}, {8193, 31, "f951d0cbddc27ca3ecced4b6144b8bc9a391e081f398d7712295a5d6e25f8c73"},
+	} {
+		samples := make([]int32, config.count)
+		for i := range samples {
+			samples[i] = int32(12000*math.Sin(float64(i)*0.037)) + int32(i%13-6)
+			if config.maxK == 31 {
+				samples[i] *= 64
+			}
+			if i%521 == 0 {
+				samples[i] = int32(i*7919%65535 - 32768)
+			}
+		}
+		prepared, err := prepare(samples, config.maxK)
+		require.NoError(t, err)
+		payload := prepared.Encode()
+		digest := fmt.Sprintf("%x", sha256.Sum256(payload))
+		require.Equal(t, config.digest, digest)
+		reused, err := prepareWithPlan(samples, config.maxK, prepared.Plan())
+		require.NoError(t, err)
+		require.Equal(t, payload, reused.Encode())
+		decoded, err := DecodeInt32Range(payload, len(samples), 0, len(samples))
+		require.NoError(t, err)
+		require.Equal(t, samples, decoded)
+	}
+}
+
+func legacyChoosePartition(samples []int32, maxK uint8) partitionEncoding {
+	bias := partitionMean(samples)
+	best := legacyMakeCandidate(samples, bias, []int16{1 << lpcCoefficientShift}, maxK)
+	maxOrder := min(lpcOrders[len(lpcOrders)-1], len(samples)-1)
+	autocorrelation := partitionAutocorrelation(samples, bias, maxOrder)
+	for _, order := range lpcOrders[1:] {
+		if order >= len(samples) {
+			break
+		}
+		coefficients, ok := estimateCoefficients(autocorrelation, order)
+		if !ok {
+			continue
+		}
+		candidate := legacyMakeCandidate(samples, bias, coefficients, maxK)
+		bestBytes := best.order*6 + int((best.bitCost+7)/8)
+		candidateBytes := candidate.order*6 + int((candidate.bitCost+7)/8)
+		if candidateBytes < bestBytes {
+			best = candidate
+		}
+	}
+	return best
+}
+
+func legacyMakeCandidate(samples []int32, bias int32, coefficients []int16, maxK uint8) partitionEncoding {
+	order := len(coefficients)
+	residuals := make([]uint64, 0, len(samples)-order)
+	for i := order; i < len(samples); i++ {
+		prediction := predict(samples, i, bias, coefficients)
+		residuals = append(residuals, zigZagEncode(int64(samples[i])-prediction))
+	}
+	k := chooseKExhaustive(residuals, maxK)
+	bitCost := encodedBitCost(residuals, k)
+	return partitionEncoding{
+		order:        order,
+		k:            k,
+		bias:         bias,
+		coefficients: coefficients,
+		residuals:    residuals,
+		bitCost:      bitCost,
+	}
+}
+
+func TestLPCPartitionScratchMatchesLegacySelection(t *testing.T) {
+	rng := rand.New(rand.NewSource(20261015))
+	var scratch []uint64
+	var retained []partitionEncoding
+	var snapshots [][]uint64
+	for _, count := range []int{1, 2, 4, 13, 256, 2048, 17, 512} {
+		for mode := 0; mode < 4; mode++ {
+			samples := make([]int32, count)
+			for i := range samples {
+				switch mode {
+				case 1:
+					samples[i] = int32(12000*math.Sin(float64(i)*0.037)) + int32(i%13)
+				case 2:
+					samples[i] = rng.Int31() - 1<<30
+				case 3:
+					if i%2 == 0 {
+						samples[i] = math.MinInt32
+					} else {
+						samples[i] = math.MaxInt32
+					}
+				}
+			}
+			for _, maxK := range []uint8{16, 31} {
+				want := legacyChoosePartition(samples, maxK)
+				got := choosePartitionWithScratch(samples, maxK, &scratch)
+				if len(want.residuals) == 0 {
+					want.residuals, got.residuals = nil, nil
+				}
+				require.Equal(t, want, got, "count=%d mode=%d maxK=%d", count, mode, maxK)
+				retained = append(retained, got)
+				snapshots = append(snapshots, append([]uint64(nil), got.residuals...))
+			}
+		}
+	}
+	for i, candidate := range retained {
+		if len(candidate.residuals) > 0 {
+			require.Equal(t, snapshots[i], candidate.residuals, "scratch overwrote a retained partition")
+		}
+	}
+}
+
+func TestLPCPreparedBuffersAndCachedBaseline(t *testing.T) {
+	samples := benchmarkSamples(8193)
+	prepared, err := PrepareInt32(samples)
+	require.NoError(t, err)
+	payload := prepared.Encode()
+	second := prepared.Encode()
+	require.Equal(t, payload, second)
+	second[0] ^= 0xff
+	require.Equal(t, payload, prepared.Encode(), "Encode results share storage")
+
+	plan := prepared.Plan()
+	// Force cached models to lose to the unity first-order baseline.
+	for i := range plan.coefficients {
+		plan.coefficients[i] = []int16{-1 << lpcCoefficientShift}
+	}
+	reused, err := PrepareInt32WithPlan(samples, plan)
+	require.NoError(t, err)
+	for _, partition := range reused.partitions {
+		part := samples[partition.start:partition.end]
+		want := makeCandidate(part, partitionMean(part), []int16{1 << lpcCoefficientShift}, 31)
+		require.Equal(t, want, partition.encoding)
+	}
+	decoded, err := DecodeInt32Range(reused.Encode(), len(samples), 0, len(samples))
+	require.NoError(t, err)
+	require.Equal(t, samples, decoded)
+}
+
+func TestLPCChooseKEdgeCases(t *testing.T) {
+	for _, values := range [][]uint64{nil, {0, 0, 0}, {1, 1, 1}, {1 << 55, 1 << 55}, {1 << 63, 1 << 63}} {
+		for _, maxK := range []uint8{0, 1, 16, 31} {
+			want := chooseKExhaustive(values, maxK)
+			k, cost := chooseKAndBitCost(values, maxK)
+			require.Equal(t, want, k)
+			require.Equal(t, encodedBitCost(values, want), cost)
+		}
+	}
 }
