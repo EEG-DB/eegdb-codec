@@ -98,13 +98,14 @@ func encodeGraphRiceFrame(channels [][]int32, channelIDs []uint16, bits uint8, s
 	}
 
 	var err error
-	payloads[0], err = rice.EncodePredictiveRiceInt32(channels[0])
+	var encoder rice.Int32Encoder
+	payloads[0], err = encoder.EncodeIfSmaller(channels[0], 0)
 	if err != nil {
 		return nil, err
 	}
 	residual := make([]int32, n)
 	for ch := 1; ch < nCh; ch++ {
-		bestPayload, err := rice.EncodePredictiveRiceInt32(channels[ch])
+		bestPayload, err := encoder.EncodeIfSmaller(channels[ch], 0)
 		if err != nil {
 			return nil, err
 		}
@@ -116,11 +117,11 @@ func encodeGraphRiceFrame(channels [][]int32, channelIDs []uint16, bits uint8, s
 			for i := 0; i < n; i++ {
 				residual[i] = src[i] - graphScaleSample(ref[i], coeff)
 			}
-			payload, err := rice.EncodePredictiveRiceInt32(residual)
+			payload, err := encoder.EncodeIfSmaller(residual, len(bestPayload))
 			if err != nil {
 				return err
 			}
-			if len(payload) < len(bestPayload) {
+			if payload != nil {
 				bestPayload = payload
 				bestParent = int16(parent)
 				bestCoeff = coeff

@@ -1,7 +1,9 @@
 package multichannel
 
 import (
+	"crypto/sha256"
 	"encoding/binary"
+	"fmt"
 	"testing"
 	"time"
 
@@ -180,4 +182,36 @@ func TestGraphRiceRejectsUnframedGRRB(t *testing.T) {
 	require.NoError(t, err)
 	_, err = DecodeGraphRiceInt24Channel(frame, 0, 0, 3)
 	require.ErrorContains(t, err, "only GRF2")
+}
+
+func TestGraphRiceEncodingGolden(t *testing.T) {
+	for _, config := range []struct {
+		samples, rate int
+		digest        string
+	}{
+		{256, 256, "ee6114de1f809511b0523e195884223fe5aa456cadf330093c646161f68b07f1"}, {769, 512, "6d7693ef1fb2f9894cda4a48b9a7e0d0b6413751fa95050e0d097c71c49e5978"}, {2049, 2048, "4db936c749e331e1734cb14454e92a321a4cbfd6fbe62657336c06570a746837"},
+	} {
+		channels := make([][]int32, 12)
+		ids := make([]uint16, len(channels))
+		for ch := range channels {
+			ids[ch] = uint16(ch + 10)
+			channels[ch] = make([]int32, config.samples)
+			for i := range channels[ch] {
+				base := int32((i*7919)%20000 - 10000)
+				channels[ch][i] = base*int32(ch%3-1) + int32((i+ch)%7-3)
+				if ch%4 == 0 {
+					channels[ch][i] = int32((i*(97+ch*41))%65535 - 32768)
+				}
+			}
+		}
+		payload, err := EncodeGraphRiceInt24(channels, ids, float64(config.rate))
+		require.NoError(t, err)
+		digest := fmt.Sprintf("%x", sha256.Sum256(payload))
+		require.Equal(t, config.digest, digest)
+		for ch := range channels {
+			got, err := DecodeGraphRiceInt24Channel(payload, ch, 0, config.samples)
+			require.NoError(t, err)
+			require.Equal(t, channels[ch], got)
+		}
+	}
 }

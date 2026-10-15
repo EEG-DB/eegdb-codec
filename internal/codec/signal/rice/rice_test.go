@@ -232,11 +232,11 @@ func legacyEncodeAdaptivePredictiveRice(samples []int32, maxK uint8, partSize in
 func legacyChooseRicePredictor(samples []int32, maxK uint8) (uint8, []uint64, uint8) {
 	bestPredictor := ricePredictPrevious
 	bestResiduals := legacyRiceResidualsForPredictor(samples, bestPredictor)
-	bestK := chooseRiceK(bestResiduals, maxK)
+	bestK := legacyChooseRiceK(bestResiduals, maxK)
 	bestBits := riceEncodedBitCost(bestResiduals, bestK)
 	for _, predictor := range []uint8{ricePredictLinear, ricePredictQuadratic, ricePredictZero} {
 		residuals := legacyRiceResidualsForPredictor(samples, predictor)
-		k := chooseRiceK(residuals, maxK)
+		k := legacyChooseRiceK(residuals, maxK)
 		cost := riceEncodedBitCost(residuals, k)
 		if cost < bestBits {
 			bestPredictor, bestResiduals, bestK, bestBits = predictor, residuals, k, cost
@@ -252,4 +252,86 @@ func legacyRiceResidualsForPredictor(samples []int32, predictor uint8) []uint64 
 		out = append(out, zigZagEncode64(int64(samples[i])-pred))
 	}
 	return out
+}
+
+func legacyChooseRiceK(values []uint64, maxK uint8) uint8 {
+	var bestK uint8
+	bestBits := uint64(^uint64(0))
+	for k := uint8(0); k <= maxK; k++ {
+		bits := uint64(0)
+		for _, v := range values {
+			bits += (v >> k) + 1 + uint64(k)
+			if bits >= bestBits {
+				break
+			}
+		}
+		if bits < bestBits {
+			bestBits = bits
+			bestK = k
+		}
+	}
+	return bestK
+}
+
+func TestRiceKMatchesExhaustiveSearch(t *testing.T) {
+	state := uint64(1234567)
+	for _, count := range []int{0, 1, 3, 255, 2047} {
+		for mode := 0; mode < 4; mode++ {
+			values := make([]uint64, count)
+			for i := range values {
+				state = state*6364136223846793005 + 1
+				switch mode {
+				case 1:
+					values[i] = state >> 44
+				case 2:
+					values[i] = state >> 30
+				case 3:
+					if i%31 == 0 {
+						values[i] = state >> 30
+					}
+				}
+			}
+			for _, maxK := range []uint8{0, 1, 8, 16, 31} {
+				want := uint8(0)
+				best := ^uint64(0)
+				for k := uint8(0); k <= maxK; k++ {
+					cost := riceEncodedBitCost(values, k)
+					if cost < best {
+						want, best = k, cost
+					}
+				}
+				require.Equal(t, want, chooseRiceK(values, maxK), "count=%d mode=%d maxK=%d", count, mode, maxK)
+			}
+		}
+	}
+	// C(0) == C(1) for residual 1: ties must select k=0.
+	require.Zero(t, chooseRiceK([]uint64{1}, 31))
+}
+
+func TestInt32EncoderReuseAndSizeLimit(t *testing.T) {
+	var encoder Int32Encoder
+	var previous, saved []byte
+	for _, count := range []int{1, 257, 5000, 31, 2049, 256} {
+		samples := make([]int32, count)
+		for i := range samples {
+			samples[i] = int32(10000*math.Sin(float64(i)*0.07)) + int32(i%17)
+		}
+		want, err := legacyEncodePredictiveRice(samples, 31)
+		require.NoError(t, err)
+		for _, limit := range []int{0, 1, len(want), len(want) + 1} {
+			got, err := encoder.EncodeIfSmaller(samples, limit)
+			require.NoError(t, err)
+			if previous != nil {
+				require.Equal(t, saved, previous, "reuse mutated an earlier result")
+			}
+			if limit > 0 && limit <= len(want) {
+				require.Nil(t, got)
+			} else {
+				require.Equal(t, want, got)
+				previous, saved = got, append([]byte(nil), got...)
+			}
+		}
+	}
+	_, err := encoder.EncodeIfSmaller(nil, 0)
+	require.Error(t, err)
 }
