@@ -28,7 +28,7 @@ type adaptivePCMResult struct {
 	algo           wire.Algo
 	plannedAlgo    wire.Algo
 	winnerBytes    int
-	winnerEstimate int
+	winnerEstimate int // Uncalibrated estimate used to update the correction scale.
 	runnerUpBytes  int
 	encodingPlan   EncodingPlan
 }
@@ -64,19 +64,20 @@ type estimatedPCMPlan struct {
 }
 
 type encodedPCMPlan struct {
-	candidate pcmCandidate
-	planned   wire.Algo
-	estimate  int
-	plan      EncodingPlan
+	candidate    pcmCandidate
+	planned      wire.Algo
+	estimate     int
+	baseEstimate int
+	plan         EncodingPlan
 }
 
 func encodeInt16AdaptiveEstimated(samples []int16, sampleRate, segmentDurationSec float64, profile SignalProfile, policy SelectionMode, preferred wire.Algo, scales estimateScales) (adaptivePCMResult, error) {
 	segmentSize := segment.SamplesForRate(sampleRate, segmentDurationSec)
-	estimates := calibratePayloadEstimates(estimateInt16Candidates(profile, len(samples), segmentSize), scales)
+	estimates := estimateInt16Candidates(profile, len(samples), segmentSize)
 	if policy != SelectionFast && len(samples) >= minPredictiveSamples {
 		estimates = appendIfCompetitive(estimates, wire.AlgoLPCRice, estimateLPCPayload(profile, len(samples), 2), len(samples)*2, 1050)
 	}
-	estimates = filterEstimatesForMode(estimates, policy)
+	estimates = filterEstimatesForMode(calibratePayloadEstimates(estimates, scales), policy)
 	plans := make([]estimatedPCMPlan, 0, len(estimates))
 	for _, estimate := range estimates {
 		plan := estimatedPCMPlan{payloadEstimate: estimate}
@@ -131,11 +132,11 @@ func encodeInt16AdaptiveEstimated(samples []int16, sampleRate, segmentDurationSe
 
 func encodeInt32AdaptiveEstimated(samples []int32, sampleRate, segmentDurationSec float64, profile SignalProfile, policy SelectionMode, preferred wire.Algo, scales estimateScales) (adaptivePCMResult, error) {
 	segmentSize := segment.SamplesForRate(sampleRate, segmentDurationSec)
-	estimates := calibratePayloadEstimates(estimateInt32Candidates(profile, len(samples), segmentSize), scales)
+	estimates := estimateInt32Candidates(profile, len(samples), segmentSize)
 	if policy != SelectionFast && len(samples) >= minPredictiveSamples {
 		estimates = appendIfCompetitive(estimates, wire.AlgoLPCRice, estimateLPCPayload(profile, len(samples), 3), len(samples)*3, 1050)
 	}
-	estimates = filterEstimatesForMode(estimates, policy)
+	estimates = filterEstimatesForMode(calibratePayloadEstimates(estimates, scales), policy)
 	plans := make([]estimatedPCMPlan, 0, len(estimates))
 	for _, estimate := range estimates {
 		plan := estimatedPCMPlan{payloadEstimate: estimate}
@@ -208,9 +209,8 @@ func encodeEstimatedPCMPlans(plans []estimatedPCMPlan, policy SelectionMode, pre
 	}
 	ranked := rankPayloadEstimates(estimates, policy, preferred)
 	if len(ranked) > 1 && ranked[0].algo == wire.AlgoLPCRice {
-		// LPC has an exact estimate, while Delta+adaptive may become dramatically
-		// smaller after its fixed-width stream is compressed. Always put Delta
-		// in the challenger slot so an exact LPC estimate cannot mask that gain.
+		// Delta+adaptive may become dramatically smaller after its fixed-width
+		// stream is compressed. Keep Delta in the challenger slot when LPC leads.
 		for index := 1; index < len(ranked); index++ {
 			if ranked[index].algo == wire.AlgoDeltaBitPack {
 				ranked[1], ranked[index] = ranked[index], ranked[1]
@@ -234,7 +234,11 @@ func encodeEstimatedPCMPlans(plans []estimatedPCMPlan, policy SelectionMode, pre
 		if plan.preparedPlan != nil {
 			encodingPlan = *plan.preparedPlan
 		}
-		encoded = append(encoded, encodedPCMPlan{candidate: pcmCandidate{payload: payload, algo: algo}, planned: estimate.algo, estimate: estimate.bytes, plan: encodingPlan})
+		baseEstimate := estimate.baseBytes
+		if baseEstimate == 0 {
+			baseEstimate = estimate.bytes
+		}
+		encoded = append(encoded, encodedPCMPlan{candidate: pcmCandidate{payload: payload, algo: algo}, planned: estimate.algo, estimate: estimate.bytes, baseEstimate: baseEstimate, plan: encodingPlan})
 		if primaryRank < 0 {
 			primaryRank = index
 			if policy == SelectionFast {
@@ -266,7 +270,7 @@ func encodeEstimatedPCMPlans(plans []estimatedPCMPlan, policy SelectionMode, pre
 				}
 			}
 		}
-		return adaptivePCMResult{payload: winner.candidate.payload, algo: winner.candidate.algo, plannedAlgo: winner.planned, winnerBytes: len(winner.candidate.payload), winnerEstimate: winner.estimate, runnerUpBytes: runnerUpBytes, encodingPlan: winner.plan}, nil
+		return adaptivePCMResult{payload: winner.candidate.payload, algo: winner.candidate.algo, plannedAlgo: winner.planned, winnerBytes: len(winner.candidate.payload), winnerEstimate: winner.baseEstimate, runnerUpBytes: runnerUpBytes, encodingPlan: winner.plan}, nil
 	}
 	if firstErr != nil {
 		return adaptivePCMResult{}, firstErr

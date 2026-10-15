@@ -149,3 +149,24 @@ func estimateBytesFor(estimates []payloadEstimate, algo wire.Algo) int {
 	}
 	return 0
 }
+
+func TestPCMCalibrationRetainsCorrectionAcrossAudits(t *testing.T) {
+	for _, algo := range []wire.Algo{wire.AlgoPredictiveRice, wire.AlgoLPCRice} {
+		for _, actualBytes := range []int{50, 200} {
+			var scales estimateScales
+			for audit := 0; audit < 20; audit++ {
+				estimates := calibratePayloadEstimates([]payloadEstimate{{algo: algo, bytes: 100}, {algo: wire.AlgoNone, bytes: 1000}}, scales)
+				plans := []estimatedPCMPlan{
+					{payloadEstimate: estimates[0], encode: func() ([]byte, wire.Algo, error) { return make([]byte, actualBytes), algo, nil }},
+					{payloadEstimate: estimates[1], encode: func() ([]byte, wire.Algo, error) { return make([]byte, 1000), wire.AlgoNone, nil }},
+				}
+				result, err := encodeEstimatedPCMPlans(plans, SelectionSmallest, wire.AlgoNone)
+				require.NoError(t, err)
+				require.Equal(t, algo, result.plannedAlgo)
+				require.Equal(t, 100, result.winnerEstimate)
+				scales = observeEstimateScale(scales, result.plannedAlgo, result.winnerBytes, result.winnerEstimate)
+				require.Equal(t, uint16(actualBytes*10), scales[algo])
+			}
+		}
+	}
+}

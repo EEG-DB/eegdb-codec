@@ -21,6 +21,8 @@ const (
 type payloadEstimate struct {
 	algo  wire.Algo
 	bytes int
+	// baseBytes retains the uncalibrated estimate for observation feedback.
+	baseBytes int
 }
 
 type estimateScales [estimateScaleSlots]uint16
@@ -28,6 +30,7 @@ type estimateScales [estimateScaleSlots]uint16
 func calibratePayloadEstimates(estimates []payloadEstimate, scales estimateScales) []payloadEstimate {
 	calibrated := append([]payloadEstimate(nil), estimates...)
 	for index := range calibrated {
+		calibrated[index].baseBytes = calibrated[index].bytes
 		slot := int(calibrated[index].algo)
 		if slot < 0 || slot >= len(scales) || scales[slot] == 0 {
 			continue

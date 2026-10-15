@@ -2,6 +2,7 @@ package rice
 
 import (
 	"encoding/binary"
+	"fmt"
 	"math"
 	"testing"
 
@@ -134,4 +135,121 @@ func TestPredictiveRiceSizeMatchesPayload(t *testing.T) {
 	payload32, err := EncodePredictiveRiceInt32(values32)
 	require.NoError(t, err)
 	require.Equal(t, len(payload32), size32)
+}
+
+// Compare with the previous encoder, including predictor ties and partition
+// layout selection, to protect the existing wire representation.
+func TestPredictiveRiceMatchesLegacyEncoding(t *testing.T) {
+	for _, count := range []int{1, 2, 255, 256, 257, 512, 513, 1024, 1025, 2048, 2049, 4096} {
+		for _, maxK := range []uint8{16, 31} {
+			for mode := 0; mode < 4; mode++ {
+				samples := make([]int32, count)
+				for i := range samples {
+					switch mode {
+					case 1:
+						samples[i] = int32(2000*math.Sin(float64(i)*0.021)) + int32(i%13)
+					case 2:
+						samples[i] = int32((i*7919)%65535 - 32768)
+					case 3:
+						if maxK == 16 {
+							samples[i] = int32((i%2)*65535 - 32768)
+						} else {
+							samples[i] = int32((int64(i%2)*2 - 1) * 2147483647)
+						}
+					}
+				}
+				want, err := legacyEncodePredictiveRice(samples, maxK)
+				require.NoError(t, err)
+				got, err := encodePredictiveRice(samples, maxK)
+				require.NoError(t, err)
+				require.Equal(t, want, got, "count=%d maxK=%d mode=%d", count, maxK, mode)
+				size, err := predictiveRiceSize(samples, maxK)
+				require.NoError(t, err)
+				require.Equal(t, len(got), size)
+				start, end := count/3, count-count/4
+				decoded, err := decodePredictiveRice(got, count, start, end)
+				require.NoError(t, err)
+				require.Equal(t, samples[start:end], decoded)
+			}
+		}
+	}
+}
+
+func legacyEncodePredictiveRice(samples []int32, maxK uint8) ([]byte, error) {
+	if len(samples) == 0 {
+		return nil, fmt.Errorf("empty predictive rice samples")
+	}
+	partSize := choosePredictiveRicePartitionSize(samples)
+	payload := legacyEncodeAdaptivePredictiveRice(samples, maxK, partSize)
+	if partSize != predictiveRicePartitionStable {
+		stableSize := predictiveRicePayloadSize(samples, maxK, predictiveRicePartitionStable)
+		if stableSize > 0 && (len(payload) == 0 || stableSize < len(payload)) {
+			payload = legacyEncodeAdaptivePredictiveRice(samples, maxK, predictiveRicePartitionStable)
+		}
+	}
+	if len(payload) == 0 {
+		return nil, fmt.Errorf("predictive rice input exceeds wire limits")
+	}
+	return payload, nil
+}
+
+func legacyEncodeAdaptivePredictiveRice(samples []int32, maxK uint8, partSize int) []byte {
+	if len(samples) == 0 || partSize <= 0 {
+		return nil
+	}
+	parts := (len(samples) + partSize - 1) / partSize
+	if parts > 0xffff || partSize > 0xffff {
+		return nil
+	}
+	out := make([]byte, 16)
+	copy(out[:4], predictiveRiceMagic)
+	out[4] = predictiveRiceVersion
+	binary.LittleEndian.PutUint16(out[12:14], uint16(partSize))
+	binary.LittleEndian.PutUint16(out[14:16], uint16(parts))
+	for start := 0; start < len(samples); start += partSize {
+		end := start + partSize
+		if end > len(samples) {
+			end = len(samples)
+		}
+		part := samples[start:end]
+		predictor, residuals, k := legacyChooseRicePredictor(part, maxK)
+		bw := riceBitWriter{}
+		for _, v := range residuals {
+			writeRiceCode(&bw, v, k)
+		}
+		bits := bw.bytes()
+		hdr := make([]byte, 12)
+		binary.LittleEndian.PutUint16(hdr[0:2], uint16(len(part)))
+		hdr[2], hdr[3] = predictor, k
+		binary.LittleEndian.PutUint32(hdr[4:8], uint32(len(bits)))
+		binary.LittleEndian.PutUint32(hdr[8:12], uint32(part[0]))
+		out = append(out, hdr...)
+		out = append(out, bits...)
+	}
+	return out
+}
+
+func legacyChooseRicePredictor(samples []int32, maxK uint8) (uint8, []uint64, uint8) {
+	bestPredictor := ricePredictPrevious
+	bestResiduals := legacyRiceResidualsForPredictor(samples, bestPredictor)
+	bestK := chooseRiceK(bestResiduals, maxK)
+	bestBits := riceEncodedBitCost(bestResiduals, bestK)
+	for _, predictor := range []uint8{ricePredictLinear, ricePredictQuadratic, ricePredictZero} {
+		residuals := legacyRiceResidualsForPredictor(samples, predictor)
+		k := chooseRiceK(residuals, maxK)
+		cost := riceEncodedBitCost(residuals, k)
+		if cost < bestBits {
+			bestPredictor, bestResiduals, bestK, bestBits = predictor, residuals, k, cost
+		}
+	}
+	return bestPredictor, bestResiduals, bestK
+}
+
+func legacyRiceResidualsForPredictor(samples []int32, predictor uint8) []uint64 {
+	out := make([]uint64, 0, len(samples)-1)
+	for i := 1; i < len(samples); i++ {
+		pred := ricePrediction(samples, i, predictor)
+		out = append(out, zigZagEncode64(int64(samples[i])-pred))
+	}
+	return out
 }
