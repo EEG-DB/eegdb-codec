@@ -110,7 +110,6 @@ type Plan struct {
 	partitionSize int
 	counts        []int
 	coefficients  [][]int16
-	layout        [][2]int
 }
 
 // PrepareInt16 analyzes signed 16-bit samples for LPC-Rice encoding.
@@ -149,40 +148,9 @@ func prepare(samples []int32, maxK uint8) (*Prepared, error) {
 	}
 	var scratch []uint64
 	for _, bounds := range ranges {
-		parts, _ := choosePartitionTree(samples, bounds[0], bounds[1], maxK, &scratch)
-		for _, part := range parts {
-			prepared.addPartition(part.start, part.end, part.encoding)
-		}
+		prepared.addPartition(bounds[0], bounds[1], choosePartitionWithScratch(samples[bounds[0]:bounds[1]], maxK, &scratch))
 	}
 	return prepared, nil
-}
-
-// Compare complete wire costs, including model, warm-up and partition headers.
-// The original unsplit partition remains a candidate, so splitting cannot grow it.
-func choosePartitionTree(samples []int32, start, end int, maxK uint8, scratch *[]uint64) ([]preparedPartition, int) {
-	candidate := choosePartitionWithScratch(samples[start:end], maxK, scratch)
-	cost := lpcPartitionHeader + candidate.order*6 + int((candidate.bitCost+7)/8)
-	whole := []preparedPartition{{start: start, end: end, encoding: candidate}}
-	if end-start < 2*lpcRiceSmallPartitionSize {
-		return whole, cost
-	}
-	mid := start + ((end-start)/2/lpcRiceSmallPartitionSize)*lpcRiceSmallPartitionSize
-	// Only retrain child models when changing Rice parameters already promises
-	// enough savings to pay for another model/header. Stationary EEG should not
-	// incur a full tree of LPC fits for a handful of potentially saved bytes.
-	cut := mid - start - candidate.order
-	_, leftBits := chooseKAndBitCost(candidate.residuals[:cut], maxK)
-	_, rightBits := chooseKAndBitCost(candidate.residuals[cut:], maxK)
-	extra := uint64((lpcPartitionHeader + candidate.order*6) * 8)
-	if leftBits+rightBits+extra >= candidate.bitCost {
-		return whole, cost
-	}
-	left, lc := choosePartitionTree(samples, start, mid, maxK, scratch)
-	right, rc := choosePartitionTree(samples, mid, end, maxK, scratch)
-	if lc+rc < cost {
-		return append(left, right...), lc + rc
-	}
-	return whole, cost
 }
 
 func dynamicPartitionRanges(samples []int32) [][2]int {
@@ -250,25 +218,13 @@ func prepareWithPlan(samples []int32, maxK uint8, plan *Plan) (*Prepared, error)
 		return nil, fmt.Errorf("invalid LPC-Rice plan")
 	}
 	ranges := dynamicPartitionRanges(samples)
-	if len(ranges) != len(plan.layout) {
+	if len(ranges) != len(plan.counts) {
 		return nil, fmt.Errorf("LPC-Rice frame layout drifted")
 	}
 	for index, bounds := range ranges {
-		if bounds != plan.layout[index] {
+		if bounds[1]-bounds[0] != plan.counts[index] {
 			return nil, fmt.Errorf("LPC-Rice frame layout drifted")
 		}
-	}
-	ranges = make([][2]int, len(plan.counts))
-	position := 0
-	for index, count := range plan.counts {
-		if count <= 0 || count > plan.partitionSize || count > len(samples)-position {
-			return nil, fmt.Errorf("invalid LPC-Rice plan partition")
-		}
-		ranges[index] = [2]int{position, position + count}
-		position += count
-	}
-	if position != len(samples) {
-		return nil, fmt.Errorf("LPC-Rice frame layout drifted")
 	}
 	prepared, err := newPrepared(samples, maxK, plan.partitionSize, len(ranges))
 	if err != nil {
@@ -323,7 +279,7 @@ func (prepared *Prepared) Plan() *Plan {
 	if prepared == nil {
 		return nil
 	}
-	plan := &Plan{partitionSize: prepared.partitionSize, counts: make([]int, len(prepared.partitions)), coefficients: make([][]int16, len(prepared.partitions)), layout: dynamicPartitionRanges(prepared.samples)}
+	plan := &Plan{partitionSize: prepared.partitionSize, counts: make([]int, len(prepared.partitions)), coefficients: make([][]int16, len(prepared.partitions))}
 	for index, partition := range prepared.partitions {
 		plan.counts[index] = partition.end - partition.start
 		plan.coefficients[index] = append([]int16(nil), partition.encoding.coefficients...)
