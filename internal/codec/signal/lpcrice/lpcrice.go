@@ -344,13 +344,17 @@ func choosePartitionWithScratch(samples []int32, maxK uint8, scratch *[]uint64) 
 	best := makeCandidate(samples, bias, []int16{1 << lpcCoefficientShift}, maxK)
 	maxOrder := min(lpcOrders[len(lpcOrders)-1], len(samples)-1)
 	autocorrelation := partitionAutocorrelation(samples, bias, maxOrder)
+	var recursion coefficientRecursion
 	for _, order := range lpcOrders[1:] {
 		if order >= len(samples) {
 			break
 		}
-		coefficients, ok := estimateCoefficients(autocorrelation, order)
+		if !recursion.advance(autocorrelation, order) {
+			break // A failed recursion prefix also invalidates every higher order.
+		}
+		coefficients, ok := quantizeCoefficients(recursion.current[:], order)
 		if !ok {
-			continue
+			continue // Quantization failure at this order need not invalidate later orders.
 		}
 		candidate := makeCandidateInto(samples, bias, coefficients, maxK, *scratch)
 		bestBytes := best.order*6 + int((best.bitCost+7)/8)
@@ -414,36 +418,55 @@ func partitionAutocorrelation(samples []int32, bias int32, maxOrder int) []float
 	return r
 }
 
-// estimateCoefficients solves the autocorrelation normal equations with the
-// Levinson-Durbin recursion, then stores a fixed-point predictor in the stream.
-func estimateCoefficients(r []float64, order int) ([]int16, bool) {
+// coefficientRecursion preserves each completed prefix so successive target
+// orders share the same Levinson-Durbin steps and floating-point operation order.
+type coefficientRecursion struct {
+	current, next [13]float64
+	order         int
+	errorPower    float64
+}
+
+func (recursion *coefficientRecursion) advance(r []float64, order int) bool {
 	if r[0] <= 0 || math.IsInf(r[0], 0) {
-		return nil, false
+		return false
 	}
-	var current, nextBuffer [13]float64
-	a, next := current[:order+1], nextBuffer[:order+1]
-	a[0] = 1
-	errorPower := r[0]
-	for i := 1; i <= order; i++ {
+	if recursion.order == 0 {
+		recursion.current[0] = 1
+		recursion.errorPower = r[0]
+	}
+	for i := recursion.order + 1; i <= order; i++ {
 		reflection := r[i]
 		for j := 1; j < i; j++ {
-			reflection -= a[j] * r[i-j]
+			reflection -= recursion.current[j] * r[i-j]
 		}
-		reflection /= errorPower
+		reflection /= recursion.errorPower
 		if math.IsNaN(reflection) || math.IsInf(reflection, 0) || math.Abs(reflection) >= 0.9999 {
-			return nil, false
+			return false
 		}
-		copy(next, a)
+		copy(recursion.next[:], recursion.current[:])
 		for j := 1; j < i; j++ {
-			next[j] = a[j] - reflection*a[i-j]
+			recursion.next[j] = recursion.current[j] - reflection*recursion.current[i-j]
 		}
-		next[i] = reflection
-		a, next = next, a
-		errorPower *= 1 - reflection*reflection
-		if errorPower <= r[0]*1e-12 {
-			return nil, false
+		recursion.next[i] = reflection
+		recursion.current, recursion.next = recursion.next, recursion.current
+		recursion.errorPower *= 1 - reflection*reflection
+		if recursion.errorPower <= r[0]*1e-12 {
+			return false
 		}
+		recursion.order = i
 	}
+	return true
+}
+
+func estimateCoefficients(r []float64, order int) ([]int16, bool) {
+	var recursion coefficientRecursion
+	if !recursion.advance(r, order) {
+		return nil, false
+	}
+	return quantizeCoefficients(recursion.current[:], order)
+}
+
+func quantizeCoefficients(a []float64, order int) ([]int16, bool) {
 	coefficients := make([]int16, order)
 	for i := range coefficients {
 		quantized := math.Round(a[i+1] * (1 << lpcCoefficientShift))
