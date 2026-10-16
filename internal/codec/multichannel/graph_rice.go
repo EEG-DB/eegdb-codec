@@ -200,6 +200,15 @@ func encodeGraphRiceFrameModels(channels [][]int32, channelIDs []uint16, bits ui
 	}
 
 	hdrSize := grrbHeaderSize(nCh)
+	if allowLPC {
+		hdrSize = grrbHeaderFixedSize + 4
+		for _, parent := range parents {
+			hdrSize += 8
+			if parent != grrbNoParent {
+				hdrSize += 4
+			}
+		}
+	}
 	payloadStart := hdrSize
 	total := hdrSize + 4 // bundle CRC
 	for _, p := range payloads {
@@ -208,11 +217,8 @@ func encodeGraphRiceFrameModels(channels [][]int32, channelIDs []uint16, bits ui
 	out := make([]byte, total)
 	copy(out[0:4], grrbMagic)
 	out[4] = grrbVersion
-	for _, p := range payloads {
-		if len(p) >= 4 && string(p[:4]) == "ELPC" {
-			out[4] = 2
-			break
-		}
+	if allowLPC {
+		out[4] = 3
 	}
 	out[5] = bits
 	binary.LittleEndian.PutUint16(out[6:8], uint16(nCh))
@@ -224,17 +230,27 @@ func encodeGraphRiceFrameModels(channels [][]int32, channelIDs []uint16, bits ui
 	binary.LittleEndian.PutUint32(out[12:16], uint32(n))
 
 	pos := payloadStart
+	entryOff := grrbHeaderFixedSize
 	for i, id := range channelIDs {
-		entryOff := grrbHeaderFixedSize + i*grrbEntrySize
 		binary.LittleEndian.PutUint16(out[entryOff:entryOff+2], id)
 		binary.LittleEndian.PutUint16(out[entryOff+2:entryOff+4], uint16(parents[i]))
-		binary.LittleEndian.PutUint32(out[entryOff+4:entryOff+8], uint32(pos))
-		binary.LittleEndian.PutUint32(out[entryOff+8:entryOff+12], uint32(len(payloads[i])))
-		binary.LittleEndian.PutUint32(out[entryOff+12:entryOff+16], uint32(coefficients[i]))
+		if allowLPC {
+			binary.LittleEndian.PutUint32(out[entryOff+4:entryOff+8], uint32(len(payloads[i])))
+			entryOff += 8
+			if parents[i] != grrbNoParent {
+				binary.LittleEndian.PutUint32(out[entryOff:entryOff+4], uint32(coefficients[i]))
+				entryOff += 4
+			}
+		} else {
+			binary.LittleEndian.PutUint32(out[entryOff+4:entryOff+8], uint32(pos))
+			binary.LittleEndian.PutUint32(out[entryOff+8:entryOff+12], uint32(len(payloads[i])))
+			binary.LittleEndian.PutUint32(out[entryOff+12:entryOff+16], uint32(coefficients[i]))
+			entryOff += grrbEntrySize
+		}
 		copy(out[pos:], payloads[i])
 		pos += len(payloads[i])
 	}
-	hdrCRCOff := grrbHeaderFixedSize + nCh*grrbEntrySize
+	hdrCRCOff := hdrSize - 4
 	binary.LittleEndian.PutUint32(out[hdrCRCOff:hdrCRCOff+4], crc32.ChecksumIEEE(out[:hdrCRCOff]))
 	binary.LittleEndian.PutUint32(out[pos:pos+4], crc32.ChecksumIEEE(out[:pos]))
 	return out, nil
@@ -306,7 +322,7 @@ func parseGraphRiceFrame(data []byte) (GraphRiceHeader, error) {
 	if string(data[:4]) != grrbMagic {
 		return GraphRiceHeader{}, fmt.Errorf("grrb: bad magic")
 	}
-	if data[4] != grrbVersion && data[4] != 2 {
+	if data[4] != grrbVersion && data[4] != 2 && data[4] != 3 {
 		return GraphRiceHeader{}, fmt.Errorf("grrb: unsupported version %d", data[4])
 	}
 	bits := data[5]
@@ -315,6 +331,20 @@ func parseGraphRiceFrame(data []byte) (GraphRiceHeader, error) {
 		return GraphRiceHeader{}, fmt.Errorf("grrb: invalid channel count %d", nCh)
 	}
 	hdrCRCOff := grrbHeaderFixedSize + nCh*grrbEntrySize
+	compact := data[4] == 3
+	if compact {
+		hdrCRCOff = grrbHeaderFixedSize
+		for i := 0; i < nCh; i++ {
+			if hdrCRCOff+8 > len(data)-8 {
+				return GraphRiceHeader{}, fmt.Errorf("grrb: truncated compact entry")
+			}
+			parent := int16(binary.LittleEndian.Uint16(data[hdrCRCOff+2 : hdrCRCOff+4]))
+			hdrCRCOff += 8
+			if parent != grrbNoParent {
+				hdrCRCOff += 4
+			}
+		}
+	}
 	hdrSize := hdrCRCOff + 4
 	if len(data) < hdrSize+4 {
 		return GraphRiceHeader{}, fmt.Errorf("grrb: truncated header")
@@ -328,13 +358,24 @@ func parseGraphRiceFrame(data []byte) (GraphRiceHeader, error) {
 	parents := make([]int16, nCh)
 	coefficients := make([]int32, nCh)
 	payloads := make([][]byte, nCh)
+	entryOff, payloadPosition := grrbHeaderFixedSize, hdrSize
 	for i := 0; i < nCh; i++ {
-		entryOff := grrbHeaderFixedSize + i*grrbEntrySize
 		ids[i] = binary.LittleEndian.Uint16(data[entryOff : entryOff+2])
 		parents[i] = int16(binary.LittleEndian.Uint16(data[entryOff+2 : entryOff+4]))
-		coefficients[i] = int32(binary.LittleEndian.Uint32(data[entryOff+12 : entryOff+16]))
-		payloadOff := int(binary.LittleEndian.Uint32(data[entryOff+4 : entryOff+8]))
-		payloadSize := int(binary.LittleEndian.Uint32(data[entryOff+8 : entryOff+12]))
+		payloadOff, payloadSize := payloadPosition, 0
+		if compact {
+			payloadSize = int(binary.LittleEndian.Uint32(data[entryOff+4 : entryOff+8]))
+			entryOff += 8
+			if parents[i] != grrbNoParent {
+				coefficients[i] = int32(binary.LittleEndian.Uint32(data[entryOff : entryOff+4]))
+				entryOff += 4
+			}
+		} else {
+			coefficients[i] = int32(binary.LittleEndian.Uint32(data[entryOff+12 : entryOff+16]))
+			payloadOff = int(binary.LittleEndian.Uint32(data[entryOff+4 : entryOff+8]))
+			payloadSize = int(binary.LittleEndian.Uint32(data[entryOff+8 : entryOff+12]))
+			entryOff += grrbEntrySize
+		}
 		if parents[i] != grrbNoParent && (parents[i] < 0 || int(parents[i]) >= i) {
 			return GraphRiceHeader{}, fmt.Errorf("grrb: invalid parent %d for channel %d", parents[i], i)
 		}
@@ -342,6 +383,10 @@ func parseGraphRiceFrame(data []byte) (GraphRiceHeader, error) {
 			return GraphRiceHeader{}, fmt.Errorf("grrb: invalid payload span for channel %d", i)
 		}
 		payloads[i] = data[payloadOff : payloadOff+payloadSize]
+		payloadPosition = payloadOff + payloadSize
+	}
+	if compact && payloadPosition != len(data)-4 {
+		return GraphRiceHeader{}, fmt.Errorf("grrb: invalid compact payload length")
 	}
 	wantBundleCRC := binary.LittleEndian.Uint32(data[len(data)-4:])
 	if crc32.ChecksumIEEE(data[:len(data)-4]) != wantBundleCRC {
@@ -409,7 +454,7 @@ func decodeGraphRiceFrameChannel(bundle []byte, channelIndex int, sampleStart, s
 		var values []int32
 		var err error
 		p := hdr.Payloads[idx]
-		if bundle[4] == 2 && len(p) >= 4 && string(p[:4]) == "ELPC" {
+		if bundle[4] >= 2 && len(p) >= 4 && string(p[:4]) == "ELPC" {
 			values, err = lpcrice.DecodeInt32Range(p, n, sampleStart, sampleEnd)
 		} else {
 			values, err = rice.DecodePredictiveRiceInt32Range(p, n, sampleStart, sampleEnd)
