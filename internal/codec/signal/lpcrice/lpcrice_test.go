@@ -496,3 +496,33 @@ func TestCenteredAutocorrelationMatchesOriginal(t *testing.T) {
 		require.Equal(t, legacyPartitionAutocorrelation(samples, bias, 12), partitionAutocorrelation(samples, bias, 12))
 	}
 }
+
+func TestPartitionTreeNeverGrowsPayload(t *testing.T) {
+	saved := false
+	for _, count := range []int{1, 255, 256, 511, 512, 1025, 2048, 4097} {
+		samples := make([]int32, count)
+		for i := range samples {
+			amplitude := int32(2)
+			if i%2048 >= 1024 {
+				amplitude = 200
+			}
+			samples[i] = int32(i*7919%31-15)*amplitude + 123456
+		}
+		prepared, err := PrepareInt32(samples)
+		require.NoError(t, err)
+		legacySize := lpcHeaderSize
+		for _, bounds := range dynamicPartitionRanges(samples) {
+			p := choosePartition(samples[bounds[0]:bounds[1]], 31)
+			legacySize += lpcPartitionHeader + p.order*6 + int((p.bitCost+7)/8)
+		}
+		require.LessOrEqual(t, prepared.EncodedSize(), legacySize)
+		saved = saved || prepared.EncodedSize() < legacySize
+		decoded, err := DecodeInt32Range(prepared.Encode(), count, 0, count)
+		require.NoError(t, err)
+		require.Equal(t, samples, decoded)
+		reused, err := PrepareInt32WithPlan(samples, prepared.Plan())
+		require.NoError(t, err)
+		require.Equal(t, prepared.Encode(), reused.Encode())
+	}
+	require.True(t, saved, "fixture should exercise a beneficial split")
+}
