@@ -21,6 +21,31 @@ const (
 	adaptiveProbeSize  = 4 * 1024
 )
 
+// Scratch buffers never escape to callers; compressed results retain compact
+// backing storage. Bound retained capacity so rare large chunks do not pin memory.
+const maxPooledCompressionSize = 1 << 20
+
+type compressionScratch struct{ data []byte }
+
+var compressionScratchPool = sync.Pool{New: func() any { return &compressionScratch{} }}
+
+func acquireCompressionScratch(size int) *compressionScratch {
+	scratch := compressionScratchPool.Get().(*compressionScratch)
+	if cap(scratch.data) < size {
+		scratch.data = make([]byte, size)
+	} else {
+		scratch.data = scratch.data[:size]
+	}
+	return scratch
+}
+
+func releaseCompressionScratch(scratch *compressionScratch) {
+	if cap(scratch.data) > maxPooledCompressionSize {
+		scratch.data = nil
+	}
+	compressionScratchPool.Put(scratch)
+}
+
 func initZstd() {
 	zstdOnce.Do(func() {
 		var err error
@@ -108,7 +133,9 @@ func wrapLZ4(inner []byte, signalAlgo wire.Algo) ([]byte, wire.Algo, error) {
 
 func compressLZ4(inner []byte, signalAlgo wire.Algo) ([]byte, bool, error) {
 	lz4Bound := lz4.CompressBlockBound(len(inner))
-	buf := make([]byte, HeaderSize+lz4Bound)
+	scratch := acquireCompressionScratch(HeaderSize + lz4Bound)
+	defer releaseCompressionScratch(scratch)
+	buf := scratch.data
 	buf[0] = byte(signalAlgo)
 	binary.LittleEndian.PutUint32(buf[1:HeaderSize], uint32(len(inner)))
 	n, err := lz4.CompressBlock(inner, buf[HeaderSize:], nil)
@@ -132,11 +159,12 @@ func wrapZstd(inner []byte, signalAlgo wire.Algo) ([]byte, wire.Algo, error) {
 
 func compressZstd(inner []byte, signalAlgo wire.Algo) []byte {
 	initZstd()
-	compressed := zstdEnc.EncodeAll(inner, nil)
-	out := make([]byte, HeaderSize+len(compressed))
-	out[0] = byte(signalAlgo)
-	binary.LittleEndian.PutUint32(out[1:HeaderSize], uint32(len(inner)))
-	copy(out[HeaderSize:], compressed)
+	scratch := acquireCompressionScratch(HeaderSize + zstdEnc.MaxEncodedSize(len(inner)))
+	defer releaseCompressionScratch(scratch)
+	scratch.data[0] = byte(signalAlgo)
+	binary.LittleEndian.PutUint32(scratch.data[1:HeaderSize], uint32(len(inner)))
+	scratch.data = zstdEnc.EncodeAll(inner, scratch.data[:HeaderSize])
+	out := append([]byte(nil), scratch.data...)
 	return out
 }
 
