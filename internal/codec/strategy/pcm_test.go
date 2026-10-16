@@ -1,7 +1,10 @@
 package strategy
 
 import (
+	"bytes"
 	"errors"
+	"github.com/eegdb/eegdb-codec/internal/codec/signal/lpcrice"
+	"github.com/stretchr/testify/require"
 	"math"
 	"testing"
 
@@ -166,5 +169,36 @@ func countingEncoder(calls map[wire.Algo]int, algo wire.Algo, size int) func() (
 	return func() ([]byte, wire.Algo, error) {
 		calls[algo]++
 		return make([]byte, size), algo, nil
+	}
+}
+
+func TestPreparedLPCSelectionMaterializesOnlyWinner(t *testing.T) {
+	samples := make([]int16, 512)
+	for i := range samples {
+		samples[i] = int16(12000 * math.Sin(float64(i)*0.03))
+	}
+	prepared, err := lpcrice.PrepareInt16(samples)
+	require.NoError(t, err)
+	want := prepared.Encode()
+	for _, otherSize := range []int{len(want) - 1, len(want) + 1} {
+		preparedCalls := 0
+		plans := []estimatedPCMPlan{
+			{payloadEstimate: payloadEstimate{algo: wire.AlgoLPCRice, bytes: 1}, prepareLPC: func() (*lpcrice.Prepared, error) { preparedCalls++; return prepared, nil }},
+			{payloadEstimate: payloadEstimate{algo: wire.AlgoDeltaBitPack, bytes: 2}, encode: func() ([]byte, wire.Algo, error) {
+				return bytes.Repeat([]byte{7}, otherSize), wire.AlgoDeltaBitPack, nil
+			}},
+		}
+		result, err := encodeEstimatedPCMPlans(plans, SelectionSmallest, wire.AlgoNone)
+		require.NoError(t, err)
+		require.Equal(t, 1, preparedCalls)
+		if otherSize < len(want) {
+			require.Equal(t, wire.AlgoDeltaBitPack, result.algo)
+			require.Nil(t, result.encodingPlan.lpc)
+			require.Equal(t, len(want), result.runnerUpBytes)
+		} else {
+			require.Equal(t, wire.AlgoLPCRice, result.algo)
+			require.Equal(t, want, result.payload)
+			require.NotNil(t, result.encodingPlan.lpc)
+		}
 	}
 }

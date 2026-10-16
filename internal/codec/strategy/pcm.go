@@ -19,8 +19,16 @@ import (
 
 // pcmCandidate 是一次编码尝试的结果。
 type pcmCandidate struct {
-	payload []byte
-	algo    wire.Algo
+	payload  []byte
+	algo     wire.Algo
+	prepared *lpcrice.Prepared
+}
+
+func (candidate pcmCandidate) size() int {
+	if candidate.prepared != nil {
+		return candidate.prepared.EncodedSize()
+	}
+	return len(candidate.payload)
 }
 
 type adaptivePCMResult struct {
@@ -59,8 +67,8 @@ func encodeInt32AdaptiveDetailed(samples []int32, sampleRate, segmentDurationSec
 
 type estimatedPCMPlan struct {
 	payloadEstimate
-	encode       func() ([]byte, wire.Algo, error)
-	preparedPlan *EncodingPlan
+	encode     func() ([]byte, wire.Algo, error)
+	prepareLPC func() (*lpcrice.Prepared, error)
 }
 
 type encodedPCMPlan struct {
@@ -68,7 +76,6 @@ type encodedPCMPlan struct {
 	planned      wire.Algo
 	estimate     int
 	baseEstimate int
-	plan         EncodingPlan
 }
 
 func encodeInt16AdaptiveEstimated(samples []int16, sampleRate, segmentDurationSec float64, profile SignalProfile, policy SelectionMode, preferred wire.Algo, scales estimateScales) (adaptivePCMResult, error) {
@@ -98,15 +105,7 @@ func encodeInt16AdaptiveEstimated(samples []int16, sampleRate, segmentDurationSe
 				return payload, wire.AlgoPredictiveRice, err
 			}
 		case wire.AlgoLPCRice:
-			plan.preparedPlan = &EncodingPlan{}
-			plan.encode = func() ([]byte, wire.Algo, error) {
-				prepared, err := lpcrice.PrepareInt16(samples)
-				if err != nil {
-					return nil, wire.AlgoLPCRice, err
-				}
-				plan.preparedPlan.lpc = prepared.Plan()
-				return prepared.Encode(), wire.AlgoLPCRice, nil
-			}
+			plan.prepareLPC = func() (*lpcrice.Prepared, error) { return lpcrice.PrepareInt16(samples) }
 		case wire.AlgoFLAC:
 			plan.encode = func() ([]byte, wire.Algo, error) {
 				payload, err := flac.EncodeInt16(samples, sampleRate)
@@ -123,7 +122,7 @@ func encodeInt16AdaptiveEstimated(samples []int16, sampleRate, segmentDurationSe
 				return payload, wire.AlgoAdaptivePCM, err
 			}
 		}
-		if plan.encode != nil {
+		if plan.encode != nil || plan.prepareLPC != nil {
 			plans = append(plans, plan)
 		}
 	}
@@ -160,15 +159,7 @@ func encodeInt32AdaptiveEstimated(samples []int32, sampleRate, segmentDurationSe
 				return payload, wire.AlgoPredictiveRice, err
 			}
 		case wire.AlgoLPCRice:
-			plan.preparedPlan = &EncodingPlan{}
-			plan.encode = func() ([]byte, wire.Algo, error) {
-				prepared, err := lpcrice.PrepareInt32(samples)
-				if err != nil {
-					return nil, wire.AlgoLPCRice, err
-				}
-				plan.preparedPlan.lpc = prepared.Plan()
-				return prepared.Encode(), wire.AlgoLPCRice, nil
-			}
+			plan.prepareLPC = func() (*lpcrice.Prepared, error) { return lpcrice.PrepareInt32(samples) }
 		case wire.AlgoFLAC:
 			plan.encode = func() ([]byte, wire.Algo, error) {
 				payload, err := flac.EncodeInt24(samples, sampleRate)
@@ -190,7 +181,7 @@ func encodeInt32AdaptiveEstimated(samples []int32, sampleRate, segmentDurationSe
 				return payload, wire.AlgoFrameBitPack, err
 			}
 		}
-		if plan.encode != nil {
+		if plan.encode != nil || plan.prepareLPC != nil {
 			plans = append(plans, plan)
 		}
 	}
@@ -223,29 +214,33 @@ func encodeEstimatedPCMPlans(plans []estimatedPCMPlan, policy SelectionMode, pre
 	primaryRank := -1
 	for index, estimate := range ranked {
 		plan := byAlgorithm[estimate.algo]
-		payload, algo, err := plan.encode()
+		var candidate pcmCandidate
+		var err error
+		if plan.prepareLPC != nil {
+			candidate.algo = wire.AlgoLPCRice
+			candidate.prepared, err = plan.prepareLPC()
+		} else {
+			candidate.payload, candidate.algo, err = plan.encode()
+		}
 		if err != nil {
 			if firstErr == nil {
 				firstErr = err
 			}
 			continue
 		}
-		var encodingPlan EncodingPlan
-		if plan.preparedPlan != nil {
-			encodingPlan = *plan.preparedPlan
-		}
+
 		baseEstimate := estimate.baseBytes
 		if baseEstimate == 0 {
 			baseEstimate = estimate.bytes
 		}
-		encoded = append(encoded, encodedPCMPlan{candidate: pcmCandidate{payload: payload, algo: algo}, planned: estimate.algo, estimate: estimate.bytes, baseEstimate: baseEstimate, plan: encodingPlan})
+		encoded = append(encoded, encodedPCMPlan{candidate: candidate, planned: estimate.algo, estimate: estimate.bytes, baseEstimate: baseEstimate})
 		if primaryRank < 0 {
 			primaryRank = index
 			if policy == SelectionFast {
 				break
 			}
 			forceDeltaValidation := estimate.algo == wire.AlgoLPCRice && index+1 < len(ranked) && ranked[index+1].algo == wire.AlgoDeltaBitPack
-			if !forceDeltaValidation && !shouldValidatePCMChallenger(ranked, index, len(payload), byAlgorithm[wire.AlgoNone].bytes) {
+			if !forceDeltaValidation && !shouldValidatePCMChallenger(ranked, index, candidate.size(), byAlgorithm[wire.AlgoNone].bytes) {
 				break
 			}
 			continue
@@ -257,20 +252,25 @@ func encodeEstimatedPCMPlans(plans []estimatedPCMPlan, policy SelectionMode, pre
 		winner := encoded[winnerIndex]
 		runnerUpBytes := winner.estimate
 		if len(encoded) > 1 {
-			runnerUpBytes = len(encoded[1-winnerIndex].candidate.payload)
+			runnerUpBytes = encoded[1-winnerIndex].candidate.size()
 		} else if primaryRank+1 < len(ranked) {
 			runnerUpBytes = ranked[primaryRank+1].bytes
 		}
 		if winner.planned != wire.AlgoNone {
 			rawPlan, ok := byAlgorithm[wire.AlgoNone]
-			if ok && len(winner.candidate.payload) >= rawPlan.bytes {
+			if ok && winner.candidate.size() >= rawPlan.bytes {
 				rawPayload, rawAlgo, rawErr := rawPlan.encode()
 				if rawErr == nil {
-					return adaptivePCMResult{payload: rawPayload, algo: rawAlgo, plannedAlgo: wire.AlgoNone, winnerBytes: len(rawPayload), winnerEstimate: rawPlan.bytes, runnerUpBytes: len(winner.candidate.payload)}, nil
+					return adaptivePCMResult{payload: rawPayload, algo: rawAlgo, plannedAlgo: wire.AlgoNone, winnerBytes: len(rawPayload), winnerEstimate: rawPlan.bytes, runnerUpBytes: winner.candidate.size()}, nil
 				}
 			}
 		}
-		return adaptivePCMResult{payload: winner.candidate.payload, algo: winner.candidate.algo, plannedAlgo: winner.planned, winnerBytes: len(winner.candidate.payload), winnerEstimate: winner.baseEstimate, runnerUpBytes: runnerUpBytes, encodingPlan: winner.plan}, nil
+		var encodingPlan EncodingPlan
+		if winner.candidate.prepared != nil {
+			winner.candidate.payload = winner.candidate.prepared.Encode()
+			encodingPlan.lpc = winner.candidate.prepared.Plan()
+		}
+		return adaptivePCMResult{payload: winner.candidate.payload, algo: winner.candidate.algo, plannedAlgo: winner.planned, winnerBytes: winner.candidate.size(), winnerEstimate: winner.baseEstimate, runnerUpBytes: runnerUpBytes, encodingPlan: encodingPlan}, nil
 	}
 	if firstErr != nil {
 		return adaptivePCMResult{}, firstErr
@@ -300,7 +300,7 @@ func chooseEncodedPCMPlan(plans []encodedPCMPlan, policy SelectionMode) int {
 		return 0
 	}
 	if policy == SelectionSmallest || policy == SelectionFast {
-		if len(plans[1].candidate.payload) < len(plans[0].candidate.payload) {
+		if plans[1].candidate.size() < plans[0].candidate.size() {
 			return 1
 		}
 		return 0
@@ -311,7 +311,7 @@ func chooseEncodedPCMPlan(plans []encodedPCMPlan, policy SelectionMode) int {
 	if secondCost < firstCost {
 		cheap, expensive = 1, 0
 	}
-	if worthwhileUpgrade(len(plans[cheap].candidate.payload), len(plans[expensive].candidate.payload), candidateCost(plans[cheap].candidate.algo), candidateCost(plans[expensive].candidate.algo)) {
+	if worthwhileUpgrade(plans[cheap].candidate.size(), plans[expensive].candidate.size(), candidateCost(plans[cheap].candidate.algo), candidateCost(plans[expensive].candidate.algo)) {
 		return expensive
 	}
 	return cheap
@@ -481,17 +481,17 @@ func EncodeInt16(samples []int16, blockCodec block.BlockCodec, sampleRate, segme
 		if err != nil {
 			return nil, 0, err
 		}
-		candidates = append(candidates, pcmCandidate{p, a})
+		candidates = append(candidates, pcmCandidate{payload: p, algo: a})
 	}
 
 	if blockCodec == block.BlockCodecFLAC {
 		if p, err := flac.EncodeInt16(samples, sampleRate); err == nil {
-			candidates = append(candidates, pcmCandidate{p, wire.AlgoFLAC})
+			candidates = append(candidates, pcmCandidate{payload: p, algo: wire.AlgoFLAC})
 		}
 	}
 	if blockCodec == block.BlockCodecWavPack {
 		if p, err := wavpack.EncodeInt16(samples, sampleRate); err == nil {
-			candidates = append(candidates, pcmCandidate{p, wire.AlgoWavPack})
+			candidates = append(candidates, pcmCandidate{payload: p, algo: wire.AlgoWavPack})
 		}
 	}
 
@@ -519,17 +519,17 @@ func EncodeInt32(samples []int32, blockCodec block.BlockCodec, sampleRate, segme
 		if err != nil {
 			return nil, 0, err
 		}
-		candidates = append(candidates, pcmCandidate{p, a})
+		candidates = append(candidates, pcmCandidate{payload: p, algo: a})
 	}
 
 	if blockCodec == block.BlockCodecFLAC {
 		if p, err := flac.EncodeInt24(samples, sampleRate); err == nil {
-			candidates = append(candidates, pcmCandidate{p, wire.AlgoFLAC})
+			candidates = append(candidates, pcmCandidate{payload: p, algo: wire.AlgoFLAC})
 		}
 	}
 	if blockCodec == block.BlockCodecWavPack {
 		if p, err := wavpack.EncodeInt24(samples, sampleRate); err == nil {
-			candidates = append(candidates, pcmCandidate{p, wire.AlgoWavPack})
+			candidates = append(candidates, pcmCandidate{payload: p, algo: wire.AlgoWavPack})
 		}
 	}
 
