@@ -298,7 +298,7 @@ func legacyChoosePartition(samples []int32, maxK uint8) partitionEncoding {
 		if order >= len(samples) {
 			break
 		}
-		coefficients, ok := estimateCoefficients(autocorrelation, order)
+		coefficients, ok := legacyEstimateCoefficients(autocorrelation, order)
 		if !ok {
 			continue
 		}
@@ -406,6 +406,66 @@ func TestLPCChooseKEdgeCases(t *testing.T) {
 			k, cost := chooseKAndBitCost(values, maxK)
 			require.Equal(t, want, k)
 			require.Equal(t, encodedBitCost(values, want), cost)
+		}
+	}
+}
+
+func legacyEstimateCoefficients(r []float64, order int) ([]int16, bool) {
+	if r[0] <= 0 || math.IsInf(r[0], 0) {
+		return nil, false
+	}
+	a := make([]float64, order+1)
+	a[0] = 1
+	errorPower := r[0]
+	for i := 1; i <= order; i++ {
+		reflection := r[i]
+		for j := 1; j < i; j++ {
+			reflection -= a[j] * r[i-j]
+		}
+		reflection /= errorPower
+		if math.IsNaN(reflection) || math.IsInf(reflection, 0) || math.Abs(reflection) >= 0.9999 {
+			return nil, false
+		}
+		next := append([]float64(nil), a...)
+		for j := 1; j < i; j++ {
+			next[j] = a[j] - reflection*a[i-j]
+		}
+		next[i] = reflection
+		a = next
+		errorPower *= 1 - reflection*reflection
+		if errorPower <= r[0]*1e-12 {
+			return nil, false
+		}
+	}
+	coefficients := make([]int16, order)
+	for i := range coefficients {
+		quantized := math.Round(a[i+1] * (1 << lpcCoefficientShift))
+		if quantized < math.MinInt16 || quantized > math.MaxInt16 {
+			return nil, false
+		}
+		coefficients[i] = int16(quantized)
+	}
+	return coefficients, true
+}
+
+func TestCoefficientRecursionMatchesLegacy(t *testing.T) {
+	for _, count := range []int{16, 256, 2048} {
+		for mode := 0; mode < 3; mode++ {
+			samples := benchmarkSamples(count)
+			for i := range samples {
+				if mode == 1 {
+					samples[i] = 123
+				} else if mode == 2 {
+					samples[i] = int32((i*7919)%65535 - 32768)
+				}
+			}
+			r := partitionAutocorrelation(samples, partitionMean(samples), 12)
+			for _, order := range lpcOrders[1:] {
+				want, valid := legacyEstimateCoefficients(r, order)
+				got, ok := estimateCoefficients(r, order)
+				require.Equal(t, valid, ok)
+				require.Equal(t, want, got)
+			}
 		}
 	}
 }

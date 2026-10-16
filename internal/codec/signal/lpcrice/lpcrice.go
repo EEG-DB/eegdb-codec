@@ -420,7 +420,8 @@ func estimateCoefficients(r []float64, order int) ([]int16, bool) {
 	if r[0] <= 0 || math.IsInf(r[0], 0) {
 		return nil, false
 	}
-	a := make([]float64, order+1)
+	var current, nextBuffer [13]float64
+	a, next := current[:order+1], nextBuffer[:order+1]
 	a[0] = 1
 	errorPower := r[0]
 	for i := 1; i <= order; i++ {
@@ -432,12 +433,12 @@ func estimateCoefficients(r []float64, order int) ([]int16, bool) {
 		if math.IsNaN(reflection) || math.IsInf(reflection, 0) || math.Abs(reflection) >= 0.9999 {
 			return nil, false
 		}
-		next := append([]float64(nil), a...)
+		copy(next, a)
 		for j := 1; j < i; j++ {
 			next[j] = a[j] - reflection*a[i-j]
 		}
 		next[i] = reflection
-		a = next
+		a, next = next, a
 		errorPower *= 1 - reflection*reflection
 		if errorPower <= r[0]*1e-12 {
 			return nil, false
