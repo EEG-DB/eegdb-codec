@@ -469,3 +469,30 @@ func TestCoefficientRecursionMatchesLegacy(t *testing.T) {
 		}
 	}
 }
+
+func legacyPartitionAutocorrelation(samples []int32, bias int32, maxOrder int) []float64 {
+	r := make([]float64, maxOrder+1)
+	for lag := 0; lag <= maxOrder; lag++ {
+		for i := lag; i < len(samples); i++ {
+			x := float64(int64(samples[i]) - int64(bias))
+			y := float64(int64(samples[i-lag]) - int64(bias))
+			r[lag] += x * y
+		}
+	}
+	return r
+}
+
+func TestCenteredAutocorrelationMatchesOriginal(t *testing.T) {
+	for _, count := range []int{1, 13, 256, 2048, 4097} {
+		samples := benchmarkSamples(count)
+		for i := range samples {
+			if i%17 == 0 {
+				samples[i] = math.MinInt32
+			} else if i%29 == 0 {
+				samples[i] = math.MaxInt32
+			}
+		}
+		bias := partitionMean(samples)
+		require.Equal(t, legacyPartitionAutocorrelation(samples, bias, 12), partitionAutocorrelation(samples, bias, 12))
+	}
+}

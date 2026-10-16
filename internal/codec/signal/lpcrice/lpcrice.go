@@ -231,6 +231,7 @@ func prepareWithPlan(samples []int32, maxK uint8, plan *Plan) (*Prepared, error)
 		return nil, err
 	}
 	var scratch []uint64
+	var centeredBuffer [lpcRiceLargePartitionSize]int64
 	for partition, bounds := range ranges {
 		start, end := bounds[0], bounds[1]
 		part := samples[start:end]
@@ -239,10 +240,11 @@ func prepareWithPlan(samples []int32, maxK uint8, plan *Plan) (*Prepared, error)
 			coefficients = []int16{1 << lpcCoefficientShift}
 		}
 		bias := partitionMean(part)
-		candidate := makeCandidate(part, bias, coefficients, maxK)
+		centered := centerSamples(part, bias, centeredBuffer[:])
+		candidate := makeCandidateCentered(part, centered, bias, coefficients, maxK, nil)
 		// A unity first-order model is already the baseline.
 		if len(coefficients) != 1 || coefficients[0] != 1<<lpcCoefficientShift {
-			baseline := makeCandidateInto(part, bias, []int16{1 << lpcCoefficientShift}, maxK, scratch)
+			baseline := makeCandidateCentered(part, centered, bias, []int16{1 << lpcCoefficientShift}, maxK, scratch)
 			if baseline.order*6+int((baseline.bitCost+7)/8) < candidate.order*6+int((candidate.bitCost+7)/8) {
 				scratch, candidate = candidate.residuals, baseline
 			} else {
@@ -341,9 +343,11 @@ func choosePartition(samples []int32, maxK uint8) partitionEncoding {
 
 func choosePartitionWithScratch(samples []int32, maxK uint8, scratch *[]uint64) partitionEncoding {
 	bias := partitionMean(samples)
-	best := makeCandidate(samples, bias, []int16{1 << lpcCoefficientShift}, maxK)
+	var centeredBuffer [lpcRiceLargePartitionSize]int64
+	centered := centerSamples(samples, bias, centeredBuffer[:])
+	best := makeCandidateCentered(samples, centered, bias, []int16{1 << lpcCoefficientShift}, maxK, nil)
 	maxOrder := min(lpcOrders[len(lpcOrders)-1], len(samples)-1)
-	autocorrelation := partitionAutocorrelation(samples, bias, maxOrder)
+	autocorrelation := partitionAutocorrelationCentered(centered, maxOrder)
 	var recursion coefficientRecursion
 	for _, order := range lpcOrders[1:] {
 		if order >= len(samples) {
@@ -356,7 +360,7 @@ func choosePartitionWithScratch(samples []int32, maxK uint8, scratch *[]uint64) 
 		if !ok {
 			continue // Quantization failure at this order need not invalidate later orders.
 		}
-		candidate := makeCandidateInto(samples, bias, coefficients, maxK, *scratch)
+		candidate := makeCandidateCentered(samples, centered, bias, coefficients, maxK, *scratch)
 		bestBytes := best.order*6 + int((best.bitCost+7)/8)
 		candidateBytes := candidate.order*6 + int((candidate.bitCost+7)/8)
 		if candidateBytes < bestBytes {
@@ -374,6 +378,11 @@ func makeCandidate(samples []int32, bias int32, coefficients []int16, maxK uint8
 }
 
 func makeCandidateInto(samples []int32, bias int32, coefficients []int16, maxK uint8, residuals []uint64) partitionEncoding {
+	var buffer [lpcRiceLargePartitionSize]int64
+	return makeCandidateCentered(samples, centerSamples(samples, bias, buffer[:]), bias, coefficients, maxK, residuals)
+}
+
+func makeCandidateCentered(samples []int32, centered []int64, bias int32, coefficients []int16, maxK uint8, residuals []uint64) partitionEncoding {
 	order := len(coefficients)
 	count := len(samples) - order
 	if cap(residuals) < count {
@@ -382,7 +391,7 @@ func makeCandidateInto(samples []int32, bias int32, coefficients []int16, maxK u
 		residuals = residuals[:0]
 	}
 	for i := order; i < len(samples); i++ {
-		prediction := predict(samples, i, bias, coefficients)
+		prediction := predictCentered(centered, i, bias, coefficients)
 		residuals = append(residuals, zigZagEncode(int64(samples[i])-prediction))
 	}
 	k, bitCost := chooseKAndBitCost(residuals, maxK)
@@ -406,13 +415,35 @@ func partitionMean(samples []int32) int32 {
 
 // partitionAutocorrelation computes every lag once so evaluating multiple LPC
 // orders does not repeatedly scan the same partition.
+func centerSamples(samples []int32, bias int32, buffer []int64) []int64 {
+	if len(buffer) < len(samples) {
+		buffer = make([]int64, len(samples))
+	}
+	centered := buffer[:len(samples)]
+	for i, value := range samples {
+		centered[i] = int64(value) - int64(bias)
+	}
+	return centered
+}
+
 func partitionAutocorrelation(samples []int32, bias int32, maxOrder int) []float64 {
+	var buffer [lpcRiceLargePartitionSize]int64
+	return partitionAutocorrelationCentered(centerSamples(samples, bias, buffer[:]), maxOrder)
+}
+
+func partitionAutocorrelationCentered(centered []int64, maxOrder int) []float64 {
+	var buffer [lpcRiceLargePartitionSize]float64
+	values := buffer[:min(len(centered), len(buffer))]
+	if len(centered) > len(buffer) {
+		values = make([]float64, len(centered))
+	}
+	for i, value := range centered {
+		values[i] = float64(value)
+	}
 	r := make([]float64, maxOrder+1)
 	for lag := 0; lag <= maxOrder; lag++ {
-		for i := lag; i < len(samples); i++ {
-			x := float64(int64(samples[i]) - int64(bias))
-			y := float64(int64(samples[i-lag]) - int64(bias))
-			r[lag] += x * y
+		for i := lag; i < len(values); i++ {
+			r[lag] += values[i] * values[i-lag]
 		}
 	}
 	return r
@@ -483,6 +514,20 @@ func predict(samples []int32, index int, bias int32, coefficients []int16) int64
 	for j, coefficient := range coefficients {
 		centered := int64(samples[index-1-j]) - int64(bias)
 		sum += int64(coefficient) * centered
+	}
+	half := int64(1 << (lpcCoefficientShift - 1))
+	if sum >= 0 {
+		sum = (sum + half) >> lpcCoefficientShift
+	} else {
+		sum = -((-sum + half) >> lpcCoefficientShift)
+	}
+	return int64(bias) + sum
+}
+
+func predictCentered(centered []int64, index int, bias int32, coefficients []int16) int64 {
+	var sum int64
+	for j, coefficient := range coefficients {
+		sum += int64(coefficient) * centered[index-1-j]
 	}
 	half := int64(1 << (lpcCoefficientShift - 1))
 	if sum >= 0 {
