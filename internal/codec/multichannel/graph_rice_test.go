@@ -204,14 +204,21 @@ func TestGraphRiceEncodingGolden(t *testing.T) {
 				}
 			}
 		}
-		payload, err := EncodeGraphRiceInt24(channels, ids, float64(config.rate))
+		// Preserve the legacy byte fingerprints and verify old streams still decode.
+		payload, err := encodeGraphRiceFramedModels(channels, ids, 24, float64(config.rate), false)
 		require.NoError(t, err)
 		digest := fmt.Sprintf("%x", sha256.Sum256(payload))
 		require.Equal(t, config.digest, digest)
+		mixed, err := EncodeGraphRiceInt24(channels, ids, float64(config.rate))
+		require.NoError(t, err)
+		require.LessOrEqual(t, len(mixed), len(payload))
 		for ch := range channels {
 			got, err := DecodeGraphRiceInt24Channel(payload, ch, 0, config.samples)
 			require.NoError(t, err)
 			require.Equal(t, channels[ch], got)
+			got, err = DecodeGraphRiceInt24Channel(mixed, ch, 1, config.samples-1)
+			require.NoError(t, err)
+			require.Equal(t, channels[ch][1:config.samples-1], got)
 		}
 	}
 }

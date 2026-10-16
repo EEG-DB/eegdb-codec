@@ -6,6 +6,7 @@ import (
 	"hash/crc32"
 	"math"
 
+	"github.com/eegdb/eegdb-codec/internal/codec/signal/lpcrice"
 	"github.com/eegdb/eegdb-codec/internal/codec/signal/rice"
 )
 
@@ -73,6 +74,10 @@ func encodeGraphRice(channels [][]int32, channelIDs []uint16, bits uint8, sample
 // encodeGraphRiceFrame encodes one GRF2 frame. GRRB is an internal frame
 // representation, not an accepted top-level bundle format.
 func encodeGraphRiceFrame(channels [][]int32, channelIDs []uint16, bits uint8, sampleRate float64) ([]byte, error) {
+	return encodeGraphRiceFrameModels(channels, channelIDs, bits, sampleRate, true)
+}
+
+func encodeGraphRiceFrameModels(channels [][]int32, channelIDs []uint16, bits uint8, sampleRate float64, allowLPC bool) ([]byte, error) {
 	if len(channels) != len(channelIDs) {
 		return nil, fmt.Errorf("grrb: channel data/id count mismatch")
 	}
@@ -99,7 +104,23 @@ func encodeGraphRiceFrame(channels [][]int32, channelIDs []uint16, bits uint8, s
 
 	var err error
 	var encoder rice.Int32Encoder
+	tryLPC := func(samples []int32, payload []byte) ([]byte, error) {
+		if !allowLPC {
+			return payload, nil
+		}
+		prepared, err := lpcrice.PrepareInt32(samples)
+		if err != nil {
+			return nil, err
+		}
+		if prepared.EncodedSize() < len(payload) {
+			payload = prepared.Encode()
+		}
+		return payload, nil
+	}
 	payloads[0], err = encoder.EncodeIfSmaller(channels[0], 0)
+	if err == nil {
+		payloads[0], err = tryLPC(channels[0], payloads[0])
+	}
 	if err != nil {
 		return nil, err
 	}
@@ -153,6 +174,26 @@ func encodeGraphRiceFrame(channels [][]int32, channelIDs []uint16, bits uint8, s
 				return nil, err
 			}
 		}
+		// Train LPC only on the Rice winner and the independent channel. Training
+		// every rejected parent multiplies model search cost with little benefit.
+		if bestParent != grrbNoParent {
+			for i, v := range channels[ch] {
+				residual[i] = v - graphScaleSample(channels[int(bestParent)][i], bestCoeff)
+			}
+			bestPayload, err = tryLPC(residual, bestPayload)
+			if err != nil {
+				return nil, err
+			}
+		}
+		independent, err := tryLPC(channels[ch], bestPayload)
+		if err != nil {
+			return nil, err
+		}
+		if len(independent) < len(bestPayload) {
+			bestPayload = independent
+			bestParent = grrbNoParent
+			bestCoeff = 0
+		}
 		payloads[ch] = bestPayload
 		parents[ch] = bestParent
 		coefficients[ch] = bestCoeff
@@ -167,6 +208,12 @@ func encodeGraphRiceFrame(channels [][]int32, channelIDs []uint16, bits uint8, s
 	out := make([]byte, total)
 	copy(out[0:4], grrbMagic)
 	out[4] = grrbVersion
+	for _, p := range payloads {
+		if len(p) >= 4 && string(p[:4]) == "ELPC" {
+			out[4] = 2
+			break
+		}
+	}
 	out[5] = bits
 	binary.LittleEndian.PutUint16(out[6:8], uint16(nCh))
 	rate := uint32(math.Round(sampleRate))
@@ -196,6 +243,10 @@ func encodeGraphRiceFrame(channels [][]int32, channelIDs []uint16, bits uint8, s
 // encodeGraphRiceFramed relearns the parent channel and Q12 coefficient for
 // every time frame.
 func encodeGraphRiceFramed(channels [][]int32, channelIDs []uint16, bits uint8, sampleRate float64) ([]byte, error) {
+	return encodeGraphRiceFramedModels(channels, channelIDs, bits, sampleRate, true)
+}
+
+func encodeGraphRiceFramedModels(channels [][]int32, channelIDs []uint16, bits uint8, sampleRate float64, allowLPC bool) ([]byte, error) {
 	if len(channels) < 2 || len(channels) != len(channelIDs) || len(channels[0]) == 0 {
 		return nil, fmt.Errorf("grf2: invalid channel set")
 	}
@@ -233,7 +284,7 @@ func encodeGraphRiceFramed(channels [][]int32, channelIDs []uint16, bits uint8, 
 			}
 			frameChannels[channel] = channels[channel][start:end]
 		}
-		payload, err := encodeGraphRiceFrame(frameChannels, channelIDs, bits, sampleRate)
+		payload, err := encodeGraphRiceFrameModels(frameChannels, channelIDs, bits, sampleRate, allowLPC)
 		if err != nil {
 			return nil, err
 		}
@@ -255,7 +306,7 @@ func parseGraphRiceFrame(data []byte) (GraphRiceHeader, error) {
 	if string(data[:4]) != grrbMagic {
 		return GraphRiceHeader{}, fmt.Errorf("grrb: bad magic")
 	}
-	if data[4] != grrbVersion {
+	if data[4] != grrbVersion && data[4] != 2 {
 		return GraphRiceHeader{}, fmt.Errorf("grrb: unsupported version %d", data[4])
 	}
 	bits := data[5]
@@ -355,7 +406,14 @@ func decodeGraphRiceFrameChannel(bundle []byte, channelIndex int, sampleStart, s
 		if values, ok := memo[idx]; ok {
 			return values, nil
 		}
-		values, err := rice.DecodePredictiveRiceInt32Range(hdr.Payloads[idx], n, sampleStart, sampleEnd)
+		var values []int32
+		var err error
+		p := hdr.Payloads[idx]
+		if bundle[4] == 2 && len(p) >= 4 && string(p[:4]) == "ELPC" {
+			values, err = lpcrice.DecodeInt32Range(p, n, sampleStart, sampleEnd)
+		} else {
+			values, err = rice.DecodePredictiveRiceInt32Range(p, n, sampleStart, sampleEnd)
+		}
 		if err != nil {
 			return nil, err
 		}
