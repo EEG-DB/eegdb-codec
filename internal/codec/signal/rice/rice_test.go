@@ -438,3 +438,30 @@ func TestRiceSizeAnalysisMatchesLegacyPredictors(t *testing.T) {
 		}
 	}
 }
+
+func TestLimitedRiceAnalysisPreservesExactSelection(t *testing.T) {
+	var encoder Int32Encoder
+	for _, count := range []int{1, 2, 255, 256, 257, 513, 1025, 2049, 4097} {
+		for mode := 0; mode < 3; mode++ {
+			samples := make([]int32, count)
+			for i := range samples {
+				if mode == 1 {
+					samples[i] = int32(12000 * math.Sin(float64(i)*0.03))
+				} else if mode == 2 && i > count/2 {
+					samples[i] = int32((i*7919)%65535 - 32768)
+				}
+			}
+			want, err := legacyEncodePredictiveRice(samples, 31)
+			require.NoError(t, err)
+			for _, limit := range []int{1, len(want) - 1, len(want), len(want) + 1, len(want) + 100, int(^uint(0) >> 1)} {
+				got, err := encoder.EncodeIfSmaller(samples, limit)
+				require.NoError(t, err)
+				if limit <= len(want) {
+					require.Nil(t, got)
+				} else {
+					require.Equal(t, want, got, "count=%d mode=%d limit=%d", count, mode, limit)
+				}
+			}
+		}
+	}
+}
