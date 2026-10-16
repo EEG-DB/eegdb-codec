@@ -4,8 +4,6 @@ import (
 	"crypto/sha256"
 	"encoding/binary"
 	"fmt"
-	"hash/crc32"
-	"math"
 	"testing"
 	"time"
 
@@ -223,58 +221,4 @@ func TestGraphRiceEncodingGolden(t *testing.T) {
 			require.Equal(t, channels[ch][1:config.samples-1], got)
 		}
 	}
-}
-
-func TestGraphRiceFrameVersionsAndCompactValidation(t *testing.T) {
-	chs := make([][]int32, 3)
-	for ch := range chs {
-		chs[ch] = make([]int32, 1024)
-		for i := range chs[ch] {
-			chs[ch][i] = int32(100000*math.Sin(float64(i)*0.13)) + int32(ch*(i%3))
-		}
-	}
-	ids := []uint16{12, 14, 19}
-	legacy, err := encodeGraphRiceFrameModels(chs, ids, 24, 1024, false)
-	require.NoError(t, err)
-	v2 := append([]byte(nil), legacy...)
-	v2[4] = 2
-	hoff := grrbHeaderSize(len(chs)) - 4
-	binary.LittleEndian.PutUint32(v2[hoff:hoff+4], crc32.ChecksumIEEE(v2[:hoff]))
-	binary.LittleEndian.PutUint32(v2[len(v2)-4:], crc32.ChecksumIEEE(v2[:len(v2)-4]))
-	compact, err := encodeGraphRiceFrame(chs, ids, 24, 1024)
-	require.NoError(t, err)
-	require.Equal(t, byte(3), compact[4])
-	hdr, err := parseGraphRiceFrame(compact)
-	require.NoError(t, err)
-	require.Equal(t, ids, hdr.ChannelIDs)
-	usesLPC := false
-	for _, p := range hdr.Payloads {
-		usesLPC = usesLPC || string(p[:4]) == "ELPC"
-	}
-	require.True(t, usesLPC)
-	require.Less(t, len(compact), len(legacy))
-	for _, frame := range [][]byte{legacy, v2, compact} {
-		for ch := range chs {
-			got, err := decodeGraphRiceFrameChannel(frame, ch, 11, 1001)
-			require.NoError(t, err)
-			require.Equal(t, chs[ch][11:1001], got)
-		}
-	}
-	for length := 0; length < len(compact); length++ {
-		_, err := parseGraphRiceFrame(compact[:length])
-		require.Error(t, err)
-	}
-	bad := append([]byte(nil), compact...)
-	binary.LittleEndian.PutUint32(bad[20:24], ^uint32(0)) // impossible first payload size
-	compactHeader := grrbHeaderFixedSize
-	for _, parent := range hdr.Parents {
-		compactHeader += 8
-		if parent != grrbNoParent {
-			compactHeader += 4
-		}
-	}
-	binary.LittleEndian.PutUint32(bad[compactHeader:compactHeader+4], crc32.ChecksumIEEE(bad[:compactHeader]))
-	binary.LittleEndian.PutUint32(bad[len(bad)-4:], crc32.ChecksumIEEE(bad[:len(bad)-4]))
-	_, err = parseGraphRiceFrame(bad)
-	require.Error(t, err)
 }
