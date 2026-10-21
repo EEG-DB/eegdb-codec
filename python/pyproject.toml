@@ -1,5 +1,5 @@
 [build-system]
-requires = ["setuptools>=68", "wheel"]
+requires = ["setuptools>=77", "wheel"]
 build-backend = "setuptools.build_meta"
 
 [project]
@@ -9,7 +9,8 @@ description = "Native read codec for EEGDB compressed TCP batches"
 requires-python = ">=3.9"
 dependencies = ["numpy>=1.23"]
 authors = [{ name = "EEGDB" }]
-license = { text = "MIT" }
+license = "Apache-2.0"
+license-files = ["LICENSE", "NOTICE", "WAVPACK-LICENSE"]
 
 [tool.setuptools]
 packages = ["eegdb_codec"]

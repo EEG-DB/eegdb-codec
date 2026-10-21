@@ -33,6 +33,7 @@ def main() -> int:
     wheel_name = f"{DIST}-{VERSION}-py3-none-{platform_tag}.whl"
     wheel_path = wheelhouse / wheel_name
     dist_info = f"{DIST}-{VERSION}.dist-info"
+    license_names = ["LICENSE", "NOTICE", "WAVPACK-LICENSE"]
 
     wheelhouse.mkdir(parents=True, exist_ok=True)
     records: list[tuple[str, str, str]] = []
@@ -50,18 +51,24 @@ def main() -> int:
             f"{dist_info}/METADATA",
             "\n".join(
                 [
-                    "Metadata-Version: 2.1",
+                    "Metadata-Version: 2.4",
                     f"Name: {NAME}",
                     f"Version: {VERSION}",
                     "Summary: Native read codec for EEGDB compressed TCP batches",
                     "Requires-Python: >=3.9",
                     "Requires-Dist: numpy>=1.23",
-                    "License: MIT",
+                    "License-Expression: Apache-2.0",
+                    *[f"License-File: {name}" for name in license_names],
                     "",
                 ]
             ),
             records,
         )
+        for name in license_names:
+            license_path = py_root / name
+            if not license_path.is_file():
+                raise FileNotFoundError(f"license file not found: {license_path}")
+            write_file(zf, license_path, f"{dist_info}/licenses/{name}", records)
         write_text(
             zf,
             f"{dist_info}/WHEEL",
