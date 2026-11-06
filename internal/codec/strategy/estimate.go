@@ -150,14 +150,7 @@ func estimatePCMCandidates(profile SignalProfile, sampleCount, segmentSamples, s
 }
 
 func estimateDeltaPayload(profile SignalProfile, sampleCount, segmentSamples, sampleBytes int) int {
-	effectiveBits := int(profile.segmentDeltaMeanBits)
-	effectiveBits += maxInt(0, int(profile.segmentDeltaP90Bits)-effectiveBits) / 4
-	effectiveBits = minInt(effectiveBits, sampleBytes*8+1)
-	segments := (sampleCount + segmentSamples - 1) / segmentSamples
-	signalBytes := sampleBytes + 1 + packedBytes(sampleCount-1, effectiveBits)
-	if segments > 1 {
-		signalBytes = 8 + segments*(4+sampleBytes+1) + packedBytes(maxInt(0, sampleCount-segments), effectiveBits)
-	}
+	signalBytes := estimateDeltaSignalPayload(profile, sampleCount, segmentSamples, sampleBytes)
 
 	// BlockCodecSmallest can compress a fixed-width stream far below its signal-layer
 	// size when deltas repeat or evolve smoothly. Keep this correction separate
@@ -167,6 +160,18 @@ func estimateDeltaPayload(profile SignalProfile, sampleCount, segmentSamples, sa
 	discountPermille := minInt(900, maxInt(repeatDiscount, smoothDiscount))
 	wrappedBytes := block.HeaderSize + signalBytes*(1000-discountPermille)/1000
 	return minInt(signalBytes, wrappedBytes)
+}
+
+func estimateDeltaSignalPayload(profile SignalProfile, sampleCount, segmentSamples, sampleBytes int) int {
+	effectiveBits := int(profile.segmentDeltaMeanBits)
+	effectiveBits += maxInt(0, int(profile.segmentDeltaP90Bits)-effectiveBits) / 4
+	effectiveBits = minInt(effectiveBits, sampleBytes*8+1)
+	segments := (sampleCount + segmentSamples - 1) / segmentSamples
+	signalBytes := sampleBytes + 1 + packedBytes(sampleCount-1, effectiveBits)
+	if segments > 1 {
+		signalBytes = 8 + segments*(4+sampleBytes+1) + packedBytes(maxInt(0, sampleCount-segments), effectiveBits)
+	}
+	return signalBytes
 }
 
 func estimatePredictivePayload(profile SignalProfile, sampleCount, sampleBytes int) int {
@@ -186,14 +191,28 @@ func estimatePredictivePayload(profile SignalProfile, sampleCount, sampleBytes i
 	return overhead + (bits+7999)/8000
 }
 
-func estimateLPCPayload(profile SignalProfile, sampleCount, sampleBytes int) int {
-	// LPC usually improves on the best fixed predictor, while its coefficients
-	// and warm-up samples add a small per-partition cost. This deliberately stays
-	// conservative: the exact LPC analysis is deferred until the plan is selected
-	// or enters the challenger slot.
-	partitions := (sampleCount + 2047) / 2048
-	predictive := estimatePredictivePayload(profile, sampleCount, sampleBytes)
-	return 16 + partitions*24 + predictive*92/100
+func estimateLPCPayload(profile SignalProfile, sampleCount, partitions int) int {
+	if sampleCount <= 0 || partitions <= 0 {
+		return 0
+	}
+	// The count comes from the encoder's proposed dynamic layout; smallest
+	// may subsequently reduce it with exact-cost merging.
+	// Order two is a prior, not an exact model: each coefficient and warm-up
+	// sample costs six bytes on this wire format, regardless of PCM domain.
+	const estimatedOrder = 2
+	overhead := 16 + partitions*(12+estimatedOrder*6)
+	residuals := maxInt(0, sampleCount-partitions*estimatedOrder)
+	bitsPermille := profile.riceBitsPermille
+	if bitsPermille == 0 {
+		bitsPermille = uint32(minInt(int(profile.deltaP90Bits), int(profile.secondP90Bits))+2) * 1000
+	}
+	bits := saturatingMultiply(residuals, int(bitsPermille))
+	if bits == math.MaxInt {
+		return math.MaxInt
+	}
+	// Keep the conservative residual improvement prior separate from structural
+	// costs so it never discounts headers, coefficients, or warm-up samples.
+	return overhead + (scaledBytes(bits, 920)+7999)/8000
 }
 
 func estimateAdaptivePayload(deltaBytes, predictiveBytes, sampleCount, frameSamples int) int {
@@ -274,10 +293,14 @@ func rankPayloadEstimates(estimates []payloadEstimate, policy SelectionMode, pre
 
 func estimateCandidateCost(algo wire.Algo, mode SelectionMode) int {
 	if algo == wire.AlgoDeltaBitPack {
-		if mode == SelectionFast {
+		switch mode {
+		case SelectionFast:
 			return candidateCost(wire.AlgoLZ4)
+		case SelectionBalanced:
+			return candidateCost(wire.AlgoDeltaBitPack)
+		default:
+			return candidateCost(wire.AlgoZstd)
 		}
-		return candidateCost(wire.AlgoZstd)
 	}
 	return candidateCost(algo)
 }

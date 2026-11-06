@@ -48,6 +48,18 @@ func TestDeltaEstimateUsesSegmentBitWidths(t *testing.T) {
 	require.Equal(t, uint8(2), profile.segmentDeltaMeanBits)
 }
 
+func TestBalancedDeltaEstimateUsesSignalLayerPayload(t *testing.T) {
+	values := make([]int16, 1024)
+	for i := range values {
+		values[i] = int16(i / 8)
+	}
+	profile := profileValues(values, 512)
+	estimates := applyPCMPolicyEstimates(estimateInt16Candidates(profile, len(values), 512), profile, len(values), 512, 2, SelectionBalanced)
+
+	require.Equal(t, estimateDeltaSignalPayload(profile, len(values), 512, 2), estimateBytesFor(estimates, wire.AlgoDeltaBitPack))
+	require.Equal(t, candidateCost(wire.AlgoDeltaBitPack), estimateCandidateCost(wire.AlgoDeltaBitPack, SelectionBalanced))
+}
+
 func TestRiceEstimateUsesSampledCodeLength(t *testing.T) {
 	values := make([]int16, 4096)
 	for i := range values {
@@ -86,7 +98,7 @@ func TestBalancedEstimateRequiresMaterialSavings(t *testing.T) {
 	}
 
 	ranked := rankPayloadEstimates(estimates, SelectionBalanced, wire.AlgoNone)
-	require.Equal(t, wire.AlgoZstd, ranked[0].algo)
+	require.Equal(t, wire.AlgoDeltaBitPack, ranked[0].algo)
 }
 
 func TestBalancedUpgradeSavingsScaleWithPayload(t *testing.T) {
@@ -169,4 +181,13 @@ func TestPCMCalibrationRetainsCorrectionAcrossAudits(t *testing.T) {
 			}
 		}
 	}
+}
+
+// A noisier layout must pay for its extra partitions even if its sampled
+// residual distribution is unchanged. The residual discount excludes metadata.
+func TestLPCLayoutEstimateSeparatesStructureAndResiduals(t *testing.T) {
+	profile := SignalProfile{riceBitsPermille: 8000}
+	require.Equal(t, 16+2*24+((4096-4)*8000*920/1000+7999)/8000, estimateLPCPayload(profile, 4096, 2))
+	require.Greater(t, estimateLPCPayload(profile, 4096, 8), estimateLPCPayload(profile, 4096, 2))
+	require.Zero(t, estimateLPCPayload(profile, 0, 0))
 }

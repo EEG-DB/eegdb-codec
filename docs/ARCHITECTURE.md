@@ -11,6 +11,11 @@
 
 编码时 `pkg/codec` 选算法并产出 `(payload, algo)`；解码时只看 `algo`，由 `internal/codec/registry` 派发到具体实现。
 
+显式共享 Huffman 路径使用 `AlgoSharedHuffman (0x1D)` 与自包含 SHF1 多帧载荷。
+码表和帧目录随 chunk 保存，范围读取只解码相交帧；重复读取可缓存已验证模型。
+它通过独立 opt-in API 和 EDF 导入选项启用，不改变默认单秒编码策略。
+格式、接口和升级顺序见 [SHARED_HUFFMAN.md](SHARED_HUFFMAN.md)。
+
 ## 目录总览
 
 ```
@@ -55,9 +60,15 @@ pkg/wire                        ← 常量真源（无向上依赖）
 
 Adaptive selector 对每个当前 chunk 只计算一次有界信号画像：数据较短时扫描全部相邻转移，较长时在首尾及中间位置抽取最多 32 个连续窗口。`fast` 最多分析 384 个真实相邻转移；`balanced` 先分析 768 个，仅在最优候选估值相差 6% 以内时细化到 2048 个；`smallest` 直接分析最多 2048 个。`fast` 仅使用低成本候选并禁用多通道 bundle；`balanced` 用成本模型判断额外压缩收益是否值得；`smallest` 以最小估算载荷为目标。稳定且画像未漂移的 stream 在审计期限前复用实际胜者，漂移或达到审计期限时恢复规划。
 
+LPC-Rice 候选在探索时复用编码器的动态分区规则计算候选 partition 数量，按线格式分别估算头部、系数/起始样本和残差成本；当前阶数仍使用二阶先验，残差收益使用保守近似，只有选中或验证候选时才进行完整 LPC 分析。该布局扫描覆盖当前 chunk，稳定复用路径不增加此项扫描。
+
 LPC-Rice 胜出后，selector 同时缓存其 EncodingPlan（partition 边界、阶数和系数）。后续稳定 chunk 复用模型，只重新计算当前 bias、residual 和 Rice 参数，并与一阶预测兜底比较。LPC partition 由 256 点帧的局部 roughness 动态组成：孤立瞬态使用短 partition，连续平稳帧合并到最多 2048 点；帧布局变化会立即使旧计划失效并触发完整分析。该路径优先压缩速度，不额外完整分析固定布局。
 
-本阶段不改变 wire/SSTable 格式，也不在一个 chunk 内增加动态段目录。当前多通道候选仍以调用方给出的对齐通道组为边界；相关通道子组和动态压缩段属于后续阶段。
+`smallest` 在 LPC 分析时额外做一轮互不重叠的相邻 partition 比较：合并后不超过 2048 点，且包含头部、系数、起始样本和字节对齐的实际码长严格更小时才合并。因此 LPC 载荷不会大于原候选布局，但不是全局最优分段搜索；`balanced` 与直接指定 LPC 的路径保留原布局。估算仍使用合并前的 partition 数量。缓存计划同时保存原候选布局和最终边界，以原布局检测漂移，复用最终边界和模型，不重复搜索合并。
+
+上述 LPC 布局优化不改变原算法的 wire/SSTable 格式。另行显式启用的 SHF1
+通过新算法号保存自己的帧目录，不改 SSTable 外层布局。当前多通道候选仍以
+调用方给出的对齐通道组为边界；相关通道子组属于后续阶段。
 5. `cmd/eegdb-codec` 不写业务逻辑，只把 C 参数转成 Go 再调 `pkg/codec`。
 
 ## 数据流
@@ -242,3 +253,5 @@ make gen
 | 4 registry + facade | Done |
 | 5 C ABI + Python | Done |
 | 6 benchmark + docs | Done |
+
+估算质量测试 `TestPCMEstimatorOracleCorpus` 对 LPC 使用生产估算公式，再与穷举实际编码大小比较；避免把 LPC 的精确大小提前提供给估算排序。当前语料是合成样例，不能代表真实 EEG 数据的总体收益。

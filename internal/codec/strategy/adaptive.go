@@ -13,6 +13,7 @@ import (
 const negativeBundleExploreInterval = 16
 const maxChunkChoices = 4096
 const maxBundleChoices = 1024
+const balancedMaxChunkAuditInterval = 64
 
 type adaptiveChoice struct {
 	algo               wire.Algo
@@ -54,10 +55,14 @@ type AdaptiveSelector struct {
 
 // AdaptiveEncoding is one atomic selector decision and encoding result.
 type AdaptiveEncoding struct {
-	Payload []byte
-	Algo    wire.Algo
-	Reused  bool
-	Profile SignalProfile
+	Payload        []byte
+	Algo           wire.Algo
+	Reused         bool
+	Profile        SignalProfile
+	Explored       bool
+	PlannedAlgo    wire.Algo
+	EstimatedBytes int
+	RunnerUpBytes  int
 }
 
 func NewAdaptiveSelector(segmentDurationSec float64, codec block.BlockCodec) *AdaptiveSelector {
@@ -97,7 +102,7 @@ func (s *AdaptiveSelector) observeChunk(key chunkChoiceKey, profile SignalProfil
 	}
 	if !reused {
 		choice.lastEncodedBytes, choice.lastReferenceBytes = winnerBytes, runnerUpBytes
-		choice.nextAudit = choice.uses + auditIntervalWithJitter(winnerBytes, runnerUpBytes, key.streamKey^uint64(key.samples))
+		choice.nextAudit = choice.uses + chunkAuditIntervalWithJitter(winnerBytes, runnerUpBytes, s.mode, key.streamKey^uint64(key.samples))
 	} else if algorithmChanged {
 		choice.nextAudit = choice.uses + 16
 	}
@@ -116,7 +121,7 @@ func (s *AdaptiveSelector) EncodeInt16(streamKey uint64, samples []int16, sample
 			payload, algo = enforceInt16Baselines(samples, sampleRate, s.segmentDurationSec, payload, algo)
 			reused := algo == choice.algo
 			s.observeChunk(key, profile, algo, choice.algo, reused, len(payload), 0, choice.lastReferenceBytes, encodingPlan)
-			return AdaptiveEncoding{Payload: payload, Algo: algo, Reused: reused, Profile: profile}, nil
+			return AdaptiveEncoding{Payload: payload, Algo: algo, Reused: reused, Profile: profile, PlannedAlgo: choice.algo}, nil
 		}
 	}
 	result, err := encodeAdaptivePCM16(samples, sampleRate, s.segmentDurationSec, profile, choice.algo, choice.estimateScales, s.mode)
@@ -125,7 +130,7 @@ func (s *AdaptiveSelector) EncodeInt16(streamKey uint64, samples []int16, sample
 	}
 	reused := reuse && result.algo == choice.algo
 	s.observeChunk(key, profile, result.algo, result.plannedAlgo, reused, result.winnerBytes, result.winnerEstimate, result.runnerUpBytes, result.encodingPlan)
-	return AdaptiveEncoding{Payload: result.payload, Algo: result.algo, Reused: reused, Profile: profile}, nil
+	return AdaptiveEncoding{Payload: result.payload, Algo: result.algo, Reused: reused, Profile: profile, Explored: true, PlannedAlgo: result.plannedAlgo, EstimatedBytes: result.decisionEstimate, RunnerUpBytes: result.runnerUpBytes}, nil
 }
 
 // EncodeInt32 is the INT24-host equivalent of EncodeInt16.
@@ -140,7 +145,7 @@ func (s *AdaptiveSelector) EncodeInt32(streamKey uint64, samples []int32, sample
 			payload, algo = enforceInt32Baselines(samples, sampleRate, s.segmentDurationSec, payload, algo)
 			reused := algo == choice.algo
 			s.observeChunk(key, profile, algo, choice.algo, reused, len(payload), 0, choice.lastReferenceBytes, encodingPlan)
-			return AdaptiveEncoding{Payload: payload, Algo: algo, Reused: reused, Profile: profile}, nil
+			return AdaptiveEncoding{Payload: payload, Algo: algo, Reused: reused, Profile: profile, PlannedAlgo: choice.algo}, nil
 		}
 	}
 	result, err := encodeAdaptivePCM32(samples, sampleRate, s.segmentDurationSec, profile, choice.algo, choice.estimateScales, s.mode)
@@ -149,7 +154,7 @@ func (s *AdaptiveSelector) EncodeInt32(streamKey uint64, samples []int32, sample
 	}
 	reused := reuse && result.algo == choice.algo
 	s.observeChunk(key, profile, result.algo, result.plannedAlgo, reused, result.winnerBytes, result.winnerEstimate, result.runnerUpBytes, result.encodingPlan)
-	return AdaptiveEncoding{Payload: result.payload, Algo: result.algo, Reused: reused, Profile: profile}, nil
+	return AdaptiveEncoding{Payload: result.payload, Algo: result.algo, Reused: reused, Profile: profile, Explored: true, PlannedAlgo: result.plannedAlgo, EstimatedBytes: result.decisionEstimate, RunnerUpBytes: result.runnerUpBytes}, nil
 }
 
 func (s *AdaptiveSelector) TryCachedBundleInt16WithProfiles(ids []uint16, channels [][]int16, profiles []SignalProfile, sampleRate float64, maxEncodedBytes int) (result BundleEncoding, decided bool, err error) {
@@ -417,6 +422,18 @@ func auditInterval(winnerBytes, runnerUpBytes int) uint32 {
 
 func auditIntervalWithJitter(winnerBytes, runnerUpBytes int, hash uint64) uint32 {
 	interval := auditInterval(winnerBytes, runnerUpBytes)
+	return addAuditJitter(interval, hash)
+}
+
+func chunkAuditIntervalWithJitter(winnerBytes, runnerUpBytes int, mode SelectionMode, hash uint64) uint32 {
+	interval := auditInterval(winnerBytes, runnerUpBytes)
+	if mode == SelectionBalanced && interval > balancedMaxChunkAuditInterval {
+		interval = balancedMaxChunkAuditInterval
+	}
+	return addAuditJitter(interval, hash)
+}
+
+func addAuditJitter(interval uint32, hash uint64) uint32 {
 	window := interval / 8
 	if window == 0 {
 		return interval

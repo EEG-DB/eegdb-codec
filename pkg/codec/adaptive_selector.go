@@ -17,10 +17,14 @@ func NewAdaptiveSelector(segmentDurationSec float64, mode BlockCodec) *AdaptiveS
 }
 
 type AdaptiveEncoding struct {
-	Payload []byte
-	Algo    wire.Algo
-	Reused  bool
-	Profile AdaptiveProfile
+	Payload        []byte
+	Algo           wire.Algo
+	Reused         bool
+	Profile        AdaptiveProfile
+	Explored       bool
+	PlannedAlgo    wire.Algo
+	EstimatedBytes int
+	RunnerUpBytes  int
 }
 
 // AdaptiveProfile is an opaque feature summary that can be reused by bundle
@@ -29,12 +33,12 @@ type AdaptiveProfile struct{ inner strategy.SignalProfile }
 
 func (s *AdaptiveSelector) EncodeInt16(key uint64, values []int16, rate float64) (AdaptiveEncoding, error) {
 	result, err := s.inner.EncodeInt16(key, values, rate)
-	return AdaptiveEncoding{Payload: result.Payload, Algo: result.Algo, Reused: result.Reused, Profile: AdaptiveProfile{inner: result.Profile}}, err
+	return AdaptiveEncoding{Payload: result.Payload, Algo: result.Algo, Reused: result.Reused, Profile: AdaptiveProfile{inner: result.Profile}, Explored: result.Explored, PlannedAlgo: result.PlannedAlgo, EstimatedBytes: result.EstimatedBytes, RunnerUpBytes: result.RunnerUpBytes}, err
 }
 
 func (s *AdaptiveSelector) EncodeInt24(key uint64, values []int32, rate float64) (AdaptiveEncoding, error) {
 	result, err := s.inner.EncodeInt32(key, values, rate)
-	return AdaptiveEncoding{Payload: result.Payload, Algo: result.Algo, Reused: result.Reused, Profile: AdaptiveProfile{inner: result.Profile}}, err
+	return AdaptiveEncoding{Payload: result.Payload, Algo: result.Algo, Reused: result.Reused, Profile: AdaptiveProfile{inner: result.Profile}, Explored: result.Explored, PlannedAlgo: result.PlannedAlgo, EstimatedBytes: result.EstimatedBytes, RunnerUpBytes: result.RunnerUpBytes}, err
 }
 
 func internalProfiles(profiles []AdaptiveProfile) []strategy.SignalProfile {

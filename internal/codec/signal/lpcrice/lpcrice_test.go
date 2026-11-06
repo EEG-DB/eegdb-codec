@@ -275,11 +275,19 @@ func TestLPCEncodingGolden(t *testing.T) {
 				samples[i] = int32(i*7919%65535 - 32768)
 			}
 		}
-		prepared, err := prepare(samples, config.maxK)
+		prepared, err := preparePartitions(samples, config.maxK, true)
 		require.NoError(t, err)
 		payload := prepared.Encode()
-		digest := fmt.Sprintf("%x", sha256.Sum256(payload))
+		// Keep the old encoder golden as a wire compatibility check while
+		// allowing the new planner to emit smaller, differently framed data.
+		legacy := prepareProposedLayout(t, samples, config.maxK)
+		legacyPayload := legacy.Encode()
+		digest := fmt.Sprintf("%x", sha256.Sum256(legacyPayload))
 		require.Equal(t, config.digest, digest)
+		legacyDecoded, err := DecodeInt32Range(legacyPayload, len(samples), 0, len(samples))
+		require.NoError(t, err)
+		require.Equal(t, samples, legacyDecoded)
+		require.LessOrEqual(t, len(payload), len(legacyPayload))
 		reused, err := prepareWithPlan(samples, config.maxK, prepared.Plan())
 		require.NoError(t, err)
 		require.Equal(t, payload, reused.Encode())
@@ -494,5 +502,140 @@ func TestCenteredAutocorrelationMatchesOriginal(t *testing.T) {
 		}
 		bias := partitionMean(samples)
 		require.Equal(t, legacyPartitionAutocorrelation(samples, bias, 12), partitionAutocorrelation(samples, bias, 12))
+	}
+}
+
+func TestProposedPartitionCountBoundsWireLayout(t *testing.T) {
+	for _, size := range []int{1, 255, 256, 257, 2048, 8193} {
+		values := make([]int16, size)
+		for i := range values {
+			if i%1024 == 0 {
+				values[i] = 30000
+			}
+		}
+		payload, err := EncodeInt16(values)
+		require.NoError(t, err)
+		require.LessOrEqual(t, int(binary.LittleEndian.Uint32(payload[12:16])), PartitionCount(values))
+		wide := make([]int32, size)
+		for i, v := range values {
+			wide[i] = int32(v)
+		}
+		require.Equal(t, PartitionCount(values), PartitionCount(wide))
+	}
+	require.Zero(t, PartitionCount([]int16(nil)))
+}
+
+func BenchmarkPartitionCount(b *testing.B) {
+	values := benchmarkSamples(30000)
+	b.ReportAllocs()
+	b.ResetTimer()
+	for i := 0; i < b.N; i++ {
+		PartitionCount(values)
+	}
+}
+
+// The pre-merge layout remains an independent size ceiling for every proposal.
+func prepareProposedLayout(t testing.TB, samples []int32, maxK uint8) *Prepared {
+	t.Helper()
+	ranges := dynamicPartitionRanges(samples)
+	prepared, err := newPrepared(samples, maxK, lpcRiceLargePartitionSize, len(ranges))
+	require.NoError(t, err)
+	prepared.layoutCounts = partitionCounts(ranges)
+	var scratch []uint64
+	for _, bounds := range ranges {
+		prepared.addPartition(bounds[0], bounds[1], choosePartitionWithScratch(samples[bounds[0]:bounds[1]], maxK, &scratch))
+	}
+	return prepared
+}
+
+func TestCostMergingNeverExceedsProposedLayout(t *testing.T) {
+	rng := rand.New(rand.NewSource(42))
+	saved := 0
+	for caseID := 0; caseID < 12; caseID++ {
+		samples := benchmarkSamples(4097 + caseID*113)
+		for i := range samples {
+			switch caseID % 3 {
+			case 0:
+				if i%521 == 0 {
+					samples[i] += 300000
+				}
+			case 1:
+				if i >= 1200 && i < 1500 {
+					samples[i] = int32(rng.Intn(800000) - 400000)
+				}
+			case 2:
+				if i >= 2048 {
+					samples[i] += 2000000
+				}
+			}
+		}
+		baseline := prepareProposedLayout(t, samples, 31)
+		prepared, err := PrepareInt32Smallest(samples)
+		require.NoError(t, err)
+		require.LessOrEqual(t, prepared.EncodedSize(), baseline.EncodedSize())
+		saved += baseline.EncodedSize() - prepared.EncodedSize()
+		for _, part := range prepared.partitions {
+			require.LessOrEqual(t, part.end-part.start, lpcRiceLargePartitionSize)
+		}
+		payload := prepared.Encode()
+		require.Len(t, payload, prepared.EncodedSize())
+		decoded, err := DecodeInt32Range(payload, len(samples), 0, len(samples))
+		require.NoError(t, err)
+		require.Equal(t, samples, decoded)
+		decoded, err = DecodeInt32Range(payload, len(samples), 240, 2200)
+		require.NoError(t, err)
+		require.Equal(t, samples[240:2200], decoded)
+		reused, err := PrepareInt32WithPlan(samples, prepared.Plan())
+		require.NoError(t, err)
+		require.Equal(t, payload, reused.Encode())
+		shifted := append([]int32(nil), samples...)
+		for i := range shifted {
+			shifted[i] += 53
+		}
+		reused, err = PrepareInt32WithPlan(shifted, prepared.Plan())
+		require.NoError(t, err)
+		decoded, err = DecodeInt32Range(reused.Encode(), len(shifted), 0, len(shifted))
+		require.NoError(t, err)
+		require.Equal(t, shifted, decoded)
+	}
+	require.Positive(t, saved, "cost search must improve at least one proposal")
+	t.Logf("12 synthetic layouts: saved %d bytes", saved)
+}
+
+func TestMergedPlanRejectsProposalDrift(t *testing.T) {
+	samples := make([]int32, 4096)
+	prepared, err := PrepareInt32Smallest(samples)
+	require.NoError(t, err)
+	samples[512] = 4000000
+	_, err = PrepareInt32WithPlan(samples, prepared.Plan())
+	require.ErrorContains(t, err, "layout drifted")
+}
+
+func BenchmarkBoundaryPlanning(b *testing.B) {
+	for _, transient := range []bool{false, true} {
+		samples := benchmarkSamples(30000)
+		name := "smooth"
+		if transient {
+			name = "transient"
+			for i := 0; i < len(samples); i += 521 {
+				samples[i] += 300000
+			}
+		}
+		b.Run(name+"/proposal", func(b *testing.B) {
+			b.ReportAllocs()
+			for i := 0; i < b.N; i++ {
+				prepareProposedLayout(b, samples, 31).Encode()
+			}
+		})
+		b.Run(name+"/cost", func(b *testing.B) {
+			b.ReportAllocs()
+			for i := 0; i < b.N; i++ {
+				prepared, err := PrepareInt32Smallest(samples)
+				if err != nil {
+					b.Fatal(err)
+				}
+				prepared.Encode()
+			}
+		})
 	}
 }

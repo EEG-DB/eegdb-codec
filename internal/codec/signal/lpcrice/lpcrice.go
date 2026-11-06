@@ -100,6 +100,7 @@ type Prepared struct {
 	maxK          uint8
 	partitionSize int
 	partitions    []preparedPartition
+	layoutCounts  []int
 	size          int
 }
 
@@ -109,6 +110,7 @@ type Prepared struct {
 type Plan struct {
 	partitionSize int
 	counts        []int
+	layoutCounts  []int
 	coefficients  [][]int16
 }
 
@@ -140,20 +142,85 @@ func PrepareInt32WithPlan(samples []int32, plan *Plan) (*Prepared, error) {
 	return prepareWithPlan(samples, 31, plan)
 }
 
+// PrepareInt16Smallest additionally compares exact costs of adjacent partitions.
+// It trades extra LPC analysis for a payload no larger than PrepareInt16.
+func PrepareInt16Smallest(samples []int16) (*Prepared, error) {
+	values := make([]int32, len(samples))
+	for i, value := range samples {
+		values[i] = int32(value)
+	}
+	return preparePartitions(values, 16, true)
+}
+
+// PrepareInt32Smallest is the INT24-host counterpart of PrepareInt16Smallest.
+func PrepareInt32Smallest(samples []int32) (*Prepared, error) {
+	return preparePartitions(samples, 31, true)
+}
+
 func prepare(samples []int32, maxK uint8) (*Prepared, error) {
+	return preparePartitions(samples, maxK, false)
+}
+
+func preparePartitions(samples []int32, maxK uint8, merge bool) (*Prepared, error) {
 	ranges := dynamicPartitionRanges(samples)
 	prepared, err := newPrepared(samples, maxK, lpcRiceLargePartitionSize, len(ranges))
 	if err != nil {
 		return nil, err
 	}
+	prepared.layoutCounts = partitionCounts(ranges)
 	var scratch []uint64
+	if !merge {
+		for _, bounds := range ranges {
+			prepared.addPartition(bounds[0], bounds[1], choosePartitionWithScratch(samples[bounds[0]:bounds[1]], maxK, &scratch))
+		}
+		return prepared, nil
+	}
+	// Analyze the proposed layout once, retaining the original candidates as
+	// a size ceiling. Scratch never aliases a retained partition's residuals.
+	parts := make([]preparedPartition, 0, len(ranges))
 	for _, bounds := range ranges {
-		prepared.addPartition(bounds[0], bounds[1], choosePartitionWithScratch(samples[bounds[0]:bounds[1]], maxK, &scratch))
+		parts = append(parts, preparedPartition{bounds[0], bounds[1], choosePartitionWithScratch(samples[bounds[0]:bounds[1]], maxK, &scratch)})
+	}
+	for i := 0; i < len(parts); i++ {
+		part := parts[i]
+		// One disjoint adjacent-pair pass bounds additional analysis to at most
+		// one more pass over the samples; never grow a partition beyond 2048.
+		if i+1 < len(parts) && parts[i+1].end-part.start <= lpcRiceLargePartitionSize {
+			right := parts[i+1]
+			merged := choosePartitionWithScratch(samples[part.start:right.end], maxK, &scratch)
+			if partitionBytes(merged) < partitionBytes(part.encoding)+partitionBytes(right.encoding) {
+				part.end, part.encoding = right.end, merged
+			} else {
+				prepared.addPartition(part.start, part.end, part.encoding)
+				part = right
+			}
+			i++
+		}
+		prepared.addPartition(part.start, part.end, part.encoding)
 	}
 	return prepared, nil
 }
 
-func dynamicPartitionRanges(samples []int32) [][2]int {
+func partitionBytes(candidate partitionEncoding) int {
+	return lpcPartitionHeader + candidate.order*6 + int((candidate.bitCost+7)/8)
+}
+
+func partitionCounts(ranges [][2]int) []int {
+	counts := make([]int, len(ranges))
+	for i, bounds := range ranges {
+		counts[i] = bounds[1] - bounds[0]
+	}
+	return counts
+}
+
+// PartitionCount returns the proposed dynamic layout size without fitting LPC
+// coefficients or computing residuals. Exact-cost merging may reduce this count.
+// Both PCM domains share the same proposal rules.
+func PartitionCount[T ~int16 | ~int32](samples []T) int {
+	return len(dynamicPartitionRanges(samples))
+}
+
+func dynamicPartitionRanges[T ~int16 | ~int32](samples []T) [][2]int {
 	if len(samples) == 0 {
 		return nil
 	}
@@ -218,18 +285,33 @@ func prepareWithPlan(samples []int32, maxK uint8, plan *Plan) (*Prepared, error)
 		return nil, fmt.Errorf("invalid LPC-Rice plan")
 	}
 	ranges := dynamicPartitionRanges(samples)
-	if len(ranges) != len(plan.counts) {
+	if len(ranges) != len(plan.layoutCounts) {
 		return nil, fmt.Errorf("LPC-Rice frame layout drifted")
 	}
 	for index, bounds := range ranges {
-		if bounds[1]-bounds[0] != plan.counts[index] {
+		if bounds[1]-bounds[0] != plan.layoutCounts[index] {
 			return nil, fmt.Errorf("LPC-Rice frame layout drifted")
 		}
+	}
+	// Validate drift against the original proposal, then reuse the chosen
+	// merged boundaries without repeating coefficient or merge searches.
+	ranges = make([][2]int, len(plan.counts))
+	position := 0
+	for i, count := range plan.counts {
+		if count <= 0 || count > lpcRiceLargePartitionSize || count > len(samples)-position {
+			return nil, fmt.Errorf("invalid LPC-Rice cached partition")
+		}
+		ranges[i] = [2]int{position, position + count}
+		position += count
+	}
+	if position != len(samples) {
+		return nil, fmt.Errorf("LPC-Rice frame layout drifted")
 	}
 	prepared, err := newPrepared(samples, maxK, plan.partitionSize, len(ranges))
 	if err != nil {
 		return nil, err
 	}
+	prepared.layoutCounts = append([]int(nil), plan.layoutCounts...)
 	var scratch []uint64
 	var centeredBuffer [lpcRiceLargePartitionSize]int64
 	for partition, bounds := range ranges {
@@ -271,7 +353,7 @@ func newPrepared(samples []int32, maxK uint8, partitionSize, parts int) (*Prepar
 
 func (prepared *Prepared) addPartition(start, end int, candidate partitionEncoding) {
 	prepared.partitions = append(prepared.partitions, preparedPartition{start: start, end: end, encoding: candidate})
-	prepared.size += lpcPartitionHeader + candidate.order*6 + int((candidate.bitCost+7)/8)
+	prepared.size += partitionBytes(candidate)
 }
 
 // Plan returns a detached model plan safe to retain after Encode completes.
@@ -279,7 +361,7 @@ func (prepared *Prepared) Plan() *Plan {
 	if prepared == nil {
 		return nil
 	}
-	plan := &Plan{partitionSize: prepared.partitionSize, counts: make([]int, len(prepared.partitions)), coefficients: make([][]int16, len(prepared.partitions))}
+	plan := &Plan{partitionSize: prepared.partitionSize, layoutCounts: append([]int(nil), prepared.layoutCounts...), counts: make([]int, len(prepared.partitions)), coefficients: make([][]int16, len(prepared.partitions))}
 	for index, partition := range prepared.partitions {
 		plan.counts[index] = partition.end - partition.start
 		plan.coefficients[index] = append([]int16(nil), partition.encoding.coefficients...)

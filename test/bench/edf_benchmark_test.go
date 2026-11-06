@@ -172,7 +172,7 @@ func BenchmarkDigitalEDF(b *testing.B) {
 			}
 			n := len(chs[0])
 			raw := n * len(chs) * bits / 8
-			for _, name := range []string{"rice", "lpc", "graph"} {
+			for _, name := range []string{"rice", "lpc", "lpc-smallest", "graph"} {
 				b.Run(name, func(b *testing.B) {
 					encode := func() ([][]byte, error) {
 						if name == "graph" {
@@ -182,7 +182,13 @@ func BenchmarkDigitalEDF(b *testing.B) {
 						ps := make([][]byte, len(chs))
 						for i, c := range chs {
 							var e error
-							if name == "lpc" {
+							if name == "lpc-smallest" {
+								prepared, prepareErr := lpcrice.PrepareInt32Smallest(c)
+								if prepareErr != nil {
+									return nil, prepareErr
+								}
+								ps[i] = prepared.Encode()
+							} else if name == "lpc" {
 								ps[i], e = lpcrice.EncodeInt32(c)
 							} else {
 								ps[i], e = rice.EncodePredictiveRiceInt32(c)
@@ -208,7 +214,7 @@ func BenchmarkDigitalEDF(b *testing.B) {
 							var e error
 							if name == "graph" {
 								got, e = codec.DecodeGraphRiceInt24Channel(ps[0], ch, start, end)
-							} else if name == "lpc" {
+							} else if name == "lpc" || name == "lpc-smallest" {
 								got, e = lpcrice.DecodeInt32Range(ps[ch], n, start, end)
 							} else {
 								got, e = rice.DecodePredictiveRiceInt32Range(ps[ch], n, start, end)

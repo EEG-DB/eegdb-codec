@@ -20,9 +20,11 @@ const (
 	graphCoeffLimit     = int32(8 << graphCoeffShift)
 
 	// graphRiceParentWindow：父通道只在前 K 路（外加通道 0）中搜索，复杂度 O(n·K)。
-	graphRiceParentWindow = 8
-	graphRiceFramedMagic  = "GRF2"
-	graphRiceFramedHeader = 16
+	graphRiceParentWindow     = 8
+	graphRiceExactParents     = 2
+	graphRiceProbeTransitions = 96
+	graphRiceFramedMagic      = "GRF2"
+	graphRiceFramedHeader     = 16
 )
 
 type graphRiceEntry struct {
@@ -143,12 +145,16 @@ func encodeGraphRiceFrame(channels [][]int32, channelIDs []uint16, bits uint8, s
 		if err := tryParentCoefficients(0); err != nil {
 			return nil, err
 		}
-		// Bounded recent-window search (skip 0 if already tried).
+		// Use a cheap transition-residual probe to shortlist the recent window,
+		// then pay the full Rice cost only for the strongest candidates.
 		start := ch - graphRiceParentWindow
 		if start < 1 {
 			start = 1
 		}
-		for parent := start; parent < ch; parent++ {
+		for _, parent := range shortlistGraphRiceParents(channels[ch], channels, start, ch) {
+			if parent < 0 {
+				continue
+			}
 			if err := tryParentCoefficients(parent); err != nil {
 				return nil, err
 			}
@@ -191,6 +197,50 @@ func encodeGraphRiceFrame(channels [][]int32, channelIDs []uint16, bits uint8, s
 	binary.LittleEndian.PutUint32(out[hdrCRCOff:hdrCRCOff+4], crc32.ChecksumIEEE(out[:hdrCRCOff]))
 	binary.LittleEndian.PutUint32(out[pos:pos+4], crc32.ChecksumIEEE(out[:pos]))
 	return out, nil
+}
+
+func shortlistGraphRiceParents(values []int32, channels [][]int32, first, end int) [graphRiceExactParents]int {
+	selected := [graphRiceExactParents]int{-1, -1}
+	scores := [graphRiceExactParents]uint64{math.MaxUint64, math.MaxUint64}
+	for parent := first; parent < end; parent++ {
+		if parent < 0 || parent >= len(channels) || len(channels[parent]) != len(values) {
+			continue
+		}
+		score := graphRiceParentScore(values, channels[parent])
+		for slot := range selected {
+			if score >= scores[slot] {
+				continue
+			}
+			for move := len(selected) - 1; move > slot; move-- {
+				selected[move], scores[move] = selected[move-1], scores[move-1]
+			}
+			selected[slot], scores[slot] = parent, score
+			break
+		}
+	}
+	return selected
+}
+
+func graphRiceParentScore(values, reference []int32) uint64 {
+	if len(values) < 2 || len(values) != len(reference) {
+		return math.MaxUint64
+	}
+	transitions := min(len(values)-1, graphRiceProbeTransitions)
+	var score uint64
+	for sample := 0; sample < transitions; sample++ {
+		index := 1 + sample*(len(values)-2)/max(1, transitions-1)
+		residual := int64(values[index]) - int64(reference[index])
+		previous := int64(values[index-1]) - int64(reference[index-1])
+		delta := residual - previous
+		if delta < 0 {
+			delta = -delta
+		}
+		if uint64(delta) > math.MaxUint64-score {
+			return math.MaxUint64
+		}
+		score += uint64(delta)
+	}
+	return score
 }
 
 // encodeGraphRiceFramed relearns the parent channel and Q12 coefficient for

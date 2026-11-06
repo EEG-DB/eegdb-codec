@@ -17,6 +17,9 @@ func TestAdaptiveSelectorReusesStableWinnerAndDetectsDrift(t *testing.T) {
 	first, err := selector.EncodeInt16(3, stable, 1000)
 	require.NoError(t, err)
 	require.False(t, first.Reused)
+	require.True(t, first.Explored)
+	require.NotZero(t, first.EstimatedBytes)
+	require.NotZero(t, first.RunnerUpBytes)
 	key := chunkKey(3, wire.DataTypeADC_RAW_INT16, len(stable), 1000)
 	planned := first.Algo
 	if planned == wire.AlgoLZ4 || planned == wire.AlgoZstd {
@@ -26,6 +29,9 @@ func TestAdaptiveSelectorReusesStableWinnerAndDetectsDrift(t *testing.T) {
 	second, err := selector.EncodeInt16(3, stable, 1000)
 	require.NoError(t, err)
 	require.True(t, second.Reused)
+	require.False(t, second.Explored)
+	require.Zero(t, second.EstimatedBytes)
+	require.Equal(t, first.Algo, second.PlannedAlgo)
 	require.Equal(t, first.Algo, second.Algo)
 
 	drifted := make([]int16, len(stable))
@@ -35,6 +41,7 @@ func TestAdaptiveSelectorReusesStableWinnerAndDetectsDrift(t *testing.T) {
 	driftedResult, err := selector.EncodeInt16(3, drifted, 1000)
 	require.NoError(t, err)
 	require.False(t, driftedResult.Reused)
+	require.True(t, driftedResult.Explored)
 }
 
 func TestAdaptiveSelectorReplansWhenCachedAlgorithmIsNotEligible(t *testing.T) {
@@ -205,6 +212,14 @@ func TestAuditIntervalTracksWinnerMargin(t *testing.T) {
 	require.Equal(t, uint32(64), auditInterval(970, 1000))
 	require.Equal(t, uint32(256), auditInterval(900, 1000))
 	require.Equal(t, uint32(1024), auditInterval(800, 1000))
+}
+
+func TestBalancedChunkAuditIntervalIsCappedAndJittered(t *testing.T) {
+	balanced := chunkAuditIntervalWithJitter(800, 1000, SelectionBalanced, 7)
+	require.GreaterOrEqual(t, balanced, uint32(balancedMaxChunkAuditInterval))
+	require.LessOrEqual(t, balanced, uint32(balancedMaxChunkAuditInterval+balancedMaxChunkAuditInterval/8))
+	require.Greater(t, chunkAuditIntervalWithJitter(800, 1000, SelectionSmallest, 7), balanced)
+	require.Equal(t, auditIntervalWithJitter(970, 1000, 7), chunkAuditIntervalWithJitter(970, 1000, SelectionBalanced, 7))
 }
 
 func TestAdaptiveChunkStoresDynamicAuditDeadline(t *testing.T) {
