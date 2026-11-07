@@ -129,13 +129,12 @@ func simple8bEncode(values []uint64) ([]uint64, error) {
 				n -= 240
 				i += 240
 			}
-			if n >= 120 {
-				out = append(out, 1<<60)
-				i += 120
-				n -= 120
-			}
 			if n > 0 {
-				word, consumed, err := packWord(values[i:], 0)
+				// Selector 0 represents 240 zeroes, while selector 1 represents
+				// 120 ones. A short zero run followed by non-zero values must be
+				// packed with those following values instead of pretending that
+				// the rest of the input is zero.
+				word, consumed, err := packWord(values[i:], maxBitsForRest(values[i:]))
 				if err != nil {
 					return nil, err
 				}
