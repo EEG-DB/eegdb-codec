@@ -1,0 +1,491 @@
+package strategy
+
+import "math/bits"
+
+const (
+	maxProfileTransitions       = 2048
+	maxProfileWindows           = 32
+	fastProfileTransitions      = 384
+	balancedProfileTransitions  = 768
+	profileRefineGapPermille    = 60
+	maxGraphParentCandidates    = 8
+	maxGraphExactParents        = 2
+	graphParentProbeTransitions = 96
+)
+
+// SignalProfile is a deterministic, bounded-cost summary of one candidate
+// compression segment. The selector and payload estimators share this value so
+// features are extracted once per segment.
+type SignalProfile struct {
+	rangeBits, deltaBits, deltaP90Bits uint8
+	secondBits, secondP90Bits          uint8
+	segmentDeltaMeanBits               uint8
+	segmentDeltaP90Bits                uint8
+	zeroPermille, deltaRepeatPermille  uint16
+	secondRatioPermille                uint16
+	crossPermille                      uint16
+	riceBitsPermille                   uint32
+	bundleIndependentRiceBitsPermille  uint32
+	bundleReferenceRiceBitsPermille    uint32
+	bundleGraphRiceBitsPermille        uint32
+}
+
+func profileValues[T ~int16 | ~int32](samples []T, segmentSamples int) SignalProfile {
+	return profileValuesWithBudget(samples, segmentSamples, maxProfileTransitions, 4)
+}
+
+func profileIndexedValues(sampleCount, segmentSamples int, valueAt func(int) int64) SignalProfile {
+	return profileIndexedValuesWithBudget(sampleCount, segmentSamples, maxProfileTransitions, 4, valueAt)
+}
+
+func profileValuesForMode[T ~int16 | ~int32](samples []T, segmentSamples, sampleBytes int, mode SelectionMode) SignalProfile {
+	switch mode {
+	case SelectionFast:
+		return profileValuesWithBudget(samples, segmentSamples, fastProfileTransitions, 2)
+	case SelectionBalanced:
+		profile := profileValuesWithBudget(samples, segmentSamples, balancedProfileTransitions, 4)
+		if len(samples)-1 > balancedProfileTransitions && profileNeedsRefinement(profile, len(samples), segmentSamples, sampleBytes) {
+			return profileValues(samples, segmentSamples)
+		}
+		return profile
+	default:
+		return profileValues(samples, segmentSamples)
+	}
+}
+
+func profileValuesWithBudget[T ~int16 | ~int32](samples []T, segmentSamples, maxTransitions, ricePredictors int) SignalProfile {
+	return profileIndexedValuesWithBudget(len(samples), segmentSamples, maxTransitions, ricePredictors, func(index int) int64 { return int64(samples[index]) })
+}
+
+func profileIndexedValuesWithBudget(sampleCount, segmentSamples, maxTransitions, ricePredictors int, valueAt func(int) int64) SignalProfile {
+	if sampleCount < 2 {
+		return SignalProfile{}
+	}
+	if segmentSamples < 2 {
+		segmentSamples = sampleCount
+	}
+	if ricePredictors < 1 {
+		ricePredictors = 1
+	} else if ricePredictors > 4 {
+		ricePredictors = 4
+	}
+
+	minValue, maxValue := valueAt(0), valueAt(0)
+	var maxDelta, maxSecond, zero, count, secondCount uint64
+	var firstAbs, secondAbs uint64
+	var deltaHistogram, secondHistogram [65]uint32
+	var riceResidualSums [4]uint64
+	var riceCount uint64
+	var sampledSegmentIDs [maxProfileWindows]int
+	var sampledSegmentBits [maxProfileWindows]uint8
+	sampledSegments := 0
+	for index := range sampledSegmentIDs {
+		sampledSegmentIDs[index] = -1
+	}
+
+	visitWindow := func(first, end int) {
+		previousValue := valueAt(first - 1)
+		if previousValue < minValue {
+			minValue = previousValue
+		}
+		if previousValue > maxValue {
+			maxValue = previousValue
+		}
+		var previousDelta int64
+		var previousPreviousValue, previousPreviousPreviousValue int64
+		havePreviousDelta := false
+		havePreviousPreviousValue := false
+		havePreviousPreviousPreviousValue := false
+		for i := first; i < end; i++ {
+			value := valueAt(i)
+			if value < minValue {
+				minValue = value
+			}
+			if value > maxValue {
+				maxValue = value
+			}
+			delta := value - previousValue
+			absolute := abs64(delta)
+			if absolute == 0 {
+				zero++
+			}
+			if absolute > maxDelta {
+				maxDelta = absolute
+			}
+			width := uint8(bits.Len64(absolute))
+			firstAbs += absolute
+			deltaHistogram[width]++
+			// Segmented Delta starts each segment from an absolute value, so the
+			// transition crossing a segment boundary is not part of its bit-pack.
+			if i%segmentSamples != 0 {
+				segmentID := i / segmentSamples
+				updateSampledSegmentWidth(sampledSegmentIDs[:], sampledSegmentBits[:], &sampledSegments, segmentID, signedBitWidth(width))
+			}
+			predictions := [4]int64{previousValue, previousValue, 0, previousValue}
+			if havePreviousPreviousValue {
+				predictions[1] = 2*previousValue - previousPreviousValue
+				predictions[3] = predictions[1]
+			}
+			if havePreviousPreviousPreviousValue {
+				predictions[3] = 3*previousValue - 3*previousPreviousValue + previousPreviousPreviousValue
+			}
+			for predictor, prediction := range predictions[:ricePredictors] {
+				riceResidualSums[predictor] += zigZag64(value - prediction)
+			}
+			riceCount++
+			if havePreviousDelta {
+				second := abs64(delta - previousDelta)
+				if second > maxSecond {
+					maxSecond = second
+				}
+				secondAbs += second
+				secondHistogram[bits.Len64(second)]++
+				secondCount++
+			}
+			previousPreviousPreviousValue, havePreviousPreviousPreviousValue = previousPreviousValue, havePreviousPreviousValue
+			previousPreviousValue, havePreviousPreviousValue = previousValue, true
+			previousValue, previousDelta, havePreviousDelta = value, delta, true
+			count++
+		}
+	}
+
+	totalTransitions := sampleCount - 1
+	if maxTransitions <= 0 || maxTransitions > maxProfileTransitions {
+		maxTransitions = maxProfileTransitions
+	}
+	windows := minInt(maxProfileWindows, maxInt(1, maxTransitions/64))
+	if totalTransitions <= maxTransitions {
+		visitWindow(1, sampleCount)
+	} else {
+		transitionsPerWindow := maxTransitions / windows
+		lastStart := sampleCount - transitionsPerWindow
+		for window := 0; window < windows; window++ {
+			first := 1
+			if windows > 1 {
+				first += window * (lastStart - 1) / (windows - 1)
+			}
+			visitWindow(first, first+transitionsPerWindow)
+		}
+	}
+	segmentMeanBits, segmentP90Bits := summarizeSampledSegmentWidths(sampledSegmentBits[:sampledSegments])
+	riceBitsPermille := bestRiceBitsPermille(riceResidualSums[:ricePredictors], riceCount)
+
+	return SignalProfile{
+		rangeBits:            uint8(bits.Len64(uint64(maxValue - minValue))),
+		deltaBits:            uint8(bits.Len64(maxDelta)),
+		deltaP90Bits:         histogramQuantileBits(deltaHistogram, count, 900),
+		secondBits:           uint8(bits.Len64(maxSecond)),
+		secondP90Bits:        histogramQuantileBits(secondHistogram, secondCount, 900),
+		segmentDeltaMeanBits: segmentMeanBits,
+		segmentDeltaP90Bits:  segmentP90Bits,
+		zeroPermille:         uint16(1000 * zero / max64(count, 1)),
+		deltaRepeatPermille:  uint16(1000 * secondHistogram[0] / uint32(max64(secondCount, 1))),
+		secondRatioPermille:  uint16(min64(65535, 1000*secondAbs/max64(firstAbs, 1))),
+		riceBitsPermille:     riceBitsPermille,
+	}
+}
+
+func signedBitWidth(unsigned uint8) uint8 {
+	if unsigned == 0 {
+		return 0
+	}
+	return unsigned + 1
+}
+
+func zigZag64(value int64) uint64 {
+	return uint64(value<<1) ^ uint64(value>>63)
+}
+
+func bestRiceBitsPermille(residualSums []uint64, count uint64) uint32 {
+	if count == 0 {
+		return 0
+	}
+	best := ^uint64(0)
+	for _, residualSum := range residualSums {
+		for k := uint(0); k < 32; k++ {
+			// sum(v)>>k differs from sum(v>>k) by less than count. That bounded
+			// approximation removes 32 updates per predictor from every sampled
+			// transition while retaining the Rice quotient/remainder cost shape.
+			cost := count*(uint64(k)+1) + (residualSum >> k)
+			if cost < best {
+				best = cost
+			}
+		}
+	}
+	bitsPermille := best * 1000 / count
+	if bitsPermille > uint64(^uint32(0)) {
+		return ^uint32(0)
+	}
+	return uint32(bitsPermille)
+}
+
+func profileNeedsRefinement(profile SignalProfile, sampleCount, segmentSamples, sampleBytes int) bool {
+	estimates := estimatePCMCandidates(profile, sampleCount, segmentSamples, sampleBytes, sampleBytes == 3)
+	best, runnerUp := int(^uint(0)>>1), int(^uint(0)>>1)
+	for _, estimate := range estimates {
+		if estimate.bytes < best {
+			best, runnerUp = estimate.bytes, best
+		} else if estimate.bytes < runnerUp {
+			runnerUp = estimate.bytes
+		}
+	}
+	return best > 0 && runnerUp < int(^uint(0)>>1) && int64(runnerUp-best)*1000 <= int64(best)*profileRefineGapPermille
+}
+
+func updateSampledSegmentWidth(ids []int, widths []uint8, count *int, id int, width uint8) {
+	for index := 0; index < *count; index++ {
+		if ids[index] == id {
+			if width > widths[index] {
+				widths[index] = width
+			}
+			return
+		}
+	}
+	if *count < len(ids) {
+		ids[*count], widths[*count] = id, width
+		(*count)++
+	}
+}
+
+func summarizeSampledSegmentWidths(widths []uint8) (uint8, uint8) {
+	if len(widths) == 0 {
+		return 0, 0
+	}
+	var histogram [65]uint32
+	var sum uint64
+	for _, width := range widths {
+		histogram[width]++
+		sum += uint64(width)
+	}
+	mean := uint8((sum + uint64(len(widths))/2) / uint64(len(widths)))
+	return mean, histogramQuantileBits(histogram, uint64(len(widths)), 900)
+}
+
+func histogramQuantileBits(histogram [65]uint32, count uint64, permille uint64) uint8 {
+	if count == 0 {
+		return 0
+	}
+	target := (count*permille + 999) / 1000
+	var cumulative uint64
+	for width, frequency := range histogram {
+		cumulative += uint64(frequency)
+		if cumulative >= target {
+			return uint8(width)
+		}
+	}
+	return 64
+}
+
+func profileBundle[T ~int16 | ~int32](channels [][]T) SignalProfile {
+	if len(channels) == 0 {
+		return SignalProfile{}
+	}
+	sampleCount := len(channels[0])
+	profiles := make([]SignalProfile, len(channels))
+	for channel := range channels {
+		if len(channels[channel]) != sampleCount {
+			return SignalProfile{}
+		}
+		profiles[channel] = profileValues(channels[channel], sampleCount)
+	}
+	return profileBundleFromProfiles(channels, profiles)
+}
+
+func profileBundleFromProfiles[T ~int16 | ~int32](channels [][]T, profiles []SignalProfile) SignalProfile {
+	if len(channels) == 0 || len(profiles) != len(channels) {
+		return SignalProfile{}
+	}
+	sampleCount := len(channels[0])
+	var independentBits uint64
+	for channel := range channels {
+		if len(channels[channel]) != sampleCount {
+			return SignalProfile{}
+		}
+		independentBits += uint64(profiles[channel].riceBitsPermille)
+	}
+	profile := averageProfiles(profiles)
+	referenceBits := uint64(profiles[0].riceBitsPermille)
+	graphBits := referenceBits
+	for channel := 1; channel < len(channels); channel++ {
+		reference := profileChannelDifference(channels[channel], channels[0])
+		referenceBits += uint64(reference.riceBitsPermille)
+		bestBits := profiles[channel].riceBitsPermille
+		if reference.riceBitsPermille < bestBits {
+			bestBits = reference.riceBitsPermille
+		}
+		start := channel - maxGraphParentCandidates
+		if start < 1 {
+			start = 1
+		}
+		for _, parent := range selectGraphParents(channels[channel], channels, start, channel) {
+			if parent < 0 {
+				continue
+			}
+			candidate := profileChannelDifference(channels[channel], channels[parent])
+			if candidate.riceBitsPermille < bestBits {
+				bestBits = candidate.riceBitsPermille
+			}
+		}
+		graphBits += uint64(bestBits)
+	}
+	channelCount := uint64(len(channels))
+	profile.bundleIndependentRiceBitsPermille = uint32(independentBits / channelCount)
+	profile.bundleReferenceRiceBitsPermille = uint32(referenceBits / channelCount)
+	profile.bundleGraphRiceBitsPermille = uint32(graphBits / channelCount)
+	profile.crossPermille = uint16(min64(65535, 1000*graphBits/max64(independentBits, 1)))
+	return profile
+}
+
+func selectGraphParents[T ~int16 | ~int32](values []T, channels [][]T, first, end int) [maxGraphExactParents]int {
+	selected := [maxGraphExactParents]int{-1, -1}
+	scores := [maxGraphExactParents]uint64{^uint64(0), ^uint64(0)}
+	for parent := first; parent < end; parent++ {
+		if parent < 0 || parent >= len(channels) || len(channels[parent]) != len(values) {
+			continue
+		}
+		score := coarseChannelDifferenceScore(values, channels[parent])
+		for slot := range selected {
+			if score >= scores[slot] {
+				continue
+			}
+			for move := len(selected) - 1; move > slot; move-- {
+				selected[move], scores[move] = selected[move-1], scores[move-1]
+			}
+			selected[slot], scores[slot] = parent, score
+			break
+		}
+	}
+	return selected
+}
+
+func coarseChannelDifferenceScore[T ~int16 | ~int32](values, reference []T) uint64 {
+	if len(values) < 2 || len(values) != len(reference) {
+		return ^uint64(0)
+	}
+	transitions := minInt(len(values)-1, graphParentProbeTransitions)
+	var score uint64
+	for sample := 0; sample < transitions; sample++ {
+		index := 1 + sample*(len(values)-2)/maxInt(1, transitions-1)
+		residual := int64(values[index]) - int64(reference[index])
+		previous := int64(values[index-1]) - int64(reference[index-1])
+		delta := abs64(residual - previous)
+		if score > ^uint64(0)-delta {
+			return ^uint64(0)
+		}
+		score += delta
+	}
+	return score
+}
+
+func profileChannelDifference[T ~int16 | ~int32](values, reference []T) SignalProfile {
+	if len(values) != len(reference) {
+		return SignalProfile{}
+	}
+	return profileIndexedValues(len(values), len(values), func(index int) int64 {
+		return int64(values[index]) - int64(reference[index])
+	})
+}
+
+func averageProfiles(profiles []SignalProfile) SignalProfile {
+	if len(profiles) == 0 {
+		return SignalProfile{}
+	}
+	var rangeBits, deltaBits, deltaP90Bits, secondBits, secondP90Bits uint64
+	var segmentMean, segmentP90, zero, repeat, secondRatio, riceBits uint64
+	for _, profile := range profiles {
+		rangeBits += uint64(profile.rangeBits)
+		deltaBits += uint64(profile.deltaBits)
+		deltaP90Bits += uint64(profile.deltaP90Bits)
+		secondBits += uint64(profile.secondBits)
+		secondP90Bits += uint64(profile.secondP90Bits)
+		segmentMean += uint64(profile.segmentDeltaMeanBits)
+		segmentP90 += uint64(profile.segmentDeltaP90Bits)
+		zero += uint64(profile.zeroPermille)
+		repeat += uint64(profile.deltaRepeatPermille)
+		secondRatio += uint64(profile.secondRatioPermille)
+		riceBits += uint64(profile.riceBitsPermille)
+	}
+	count := uint64(len(profiles))
+	return SignalProfile{
+		rangeBits:            uint8(rangeBits / count),
+		deltaBits:            uint8(deltaBits / count),
+		deltaP90Bits:         uint8(deltaP90Bits / count),
+		secondBits:           uint8(secondBits / count),
+		secondP90Bits:        uint8(secondP90Bits / count),
+		segmentDeltaMeanBits: uint8(segmentMean / count),
+		segmentDeltaP90Bits:  uint8(segmentP90 / count),
+		zeroPermille:         uint16(zero / count),
+		deltaRepeatPermille:  uint16(repeat / count),
+		secondRatioPermille:  uint16(secondRatio / count),
+		riceBitsPermille:     uint32(riceBits / count),
+	}
+}
+
+func profileDrifted(a, b SignalProfile) bool {
+	return absInt(int(a.rangeBits)-int(b.rangeBits)) > 2 ||
+		absInt(int(a.deltaBits)-int(b.deltaBits)) > 2 ||
+		absInt(int(a.deltaP90Bits)-int(b.deltaP90Bits)) > 2 ||
+		absInt(int(a.secondP90Bits)-int(b.secondP90Bits)) > 2 ||
+		absInt(int(a.segmentDeltaMeanBits)-int(b.segmentDeltaMeanBits)) > 2 ||
+		absInt(int(a.segmentDeltaP90Bits)-int(b.segmentDeltaP90Bits)) > 2 ||
+		absInt(int(a.zeroPermille)-int(b.zeroPermille)) > 180 ||
+		absInt(int(a.deltaRepeatPermille)-int(b.deltaRepeatPermille)) > 180 ||
+		absInt(int(a.secondRatioPermille)-int(b.secondRatioPermille)) > 300 ||
+		absInt(int(a.riceBitsPermille)-int(b.riceBitsPermille)) > 2000 ||
+		absInt(int(a.bundleIndependentRiceBitsPermille)-int(b.bundleIndependentRiceBitsPermille)) > 2000 ||
+		absInt(int(a.bundleReferenceRiceBitsPermille)-int(b.bundleReferenceRiceBitsPermille)) > 2000 ||
+		absInt(int(a.bundleGraphRiceBitsPermille)-int(b.bundleGraphRiceBitsPermille)) > 2000 ||
+		absInt(int(a.crossPermille)-int(b.crossPermille)) > 180
+}
+
+func blendProfile(a, b SignalProfile) SignalProfile {
+	return SignalProfile{
+		rangeBits:                         blendUint8(a.rangeBits, b.rangeBits),
+		deltaBits:                         blendUint8(a.deltaBits, b.deltaBits),
+		deltaP90Bits:                      blendUint8(a.deltaP90Bits, b.deltaP90Bits),
+		secondBits:                        blendUint8(a.secondBits, b.secondBits),
+		secondP90Bits:                     blendUint8(a.secondP90Bits, b.secondP90Bits),
+		segmentDeltaMeanBits:              blendUint8(a.segmentDeltaMeanBits, b.segmentDeltaMeanBits),
+		segmentDeltaP90Bits:               blendUint8(a.segmentDeltaP90Bits, b.segmentDeltaP90Bits),
+		zeroPermille:                      blendUint16(a.zeroPermille, b.zeroPermille),
+		deltaRepeatPermille:               blendUint16(a.deltaRepeatPermille, b.deltaRepeatPermille),
+		secondRatioPermille:               blendUint16(a.secondRatioPermille, b.secondRatioPermille),
+		crossPermille:                     blendUint16(a.crossPermille, b.crossPermille),
+		riceBitsPermille:                  blendUint32(a.riceBitsPermille, b.riceBitsPermille),
+		bundleIndependentRiceBitsPermille: blendUint32(a.bundleIndependentRiceBitsPermille, b.bundleIndependentRiceBitsPermille),
+		bundleReferenceRiceBitsPermille:   blendUint32(a.bundleReferenceRiceBitsPermille, b.bundleReferenceRiceBitsPermille),
+		bundleGraphRiceBitsPermille:       blendUint32(a.bundleGraphRiceBitsPermille, b.bundleGraphRiceBitsPermille),
+	}
+}
+
+func blendUint8(a, b uint8) uint8    { return uint8((uint16(a)*3 + uint16(b)) / 4) }
+func blendUint16(a, b uint16) uint16 { return uint16((uint32(a)*3 + uint32(b)) / 4) }
+func blendUint32(a, b uint32) uint32 { return uint32((uint64(a)*3 + uint64(b)) / 4) }
+
+func abs64(v int64) uint64 {
+	if v < 0 {
+		return uint64(-v)
+	}
+	return uint64(v)
+}
+
+func min64(a, b uint64) uint64 {
+	if a < b {
+		return a
+	}
+	return b
+}
+
+func max64(a, b uint64) uint64 {
+	if a > b {
+		return a
+	}
+	return b
+}
+
+func absInt(v int) int {
+	if v < 0 {
+		return -v
+	}
+	return v
+}

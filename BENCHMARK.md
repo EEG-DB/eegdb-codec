@@ -13,9 +13,10 @@
 | INT16 单通道无损 | `delta-lz4` | Delta + BitPack 后使用 LZ4 |
 | INT16 单通道无损 | `delta-zstd` | Delta + BitPack 后使用 Zstd |
 | INT16 单通道无损 | `adaptive-rice` | 分区自适应时间预测与 Rice 编码 |
+| INT16 单通道无损 | `lpc-rice` | 分区多阶线性预测与 Rice 残差编码 |
 | INT16 单通道无损 | `flac` | 单通道 FLAC |
 | INT16 单通道无损 | `wavpack` | 单通道 WavPack |
-| INT16 策略 | `best` | 实际运行候选编码器并选择最小 payload |
+| INT16 策略 | `fast` / `balanced` / `smallest` | 分别优化速度、综合成本和最小 payload |
 | INT16 多通道无损 | `multi-channel-rice` | 以通道 0 为公共参考的通道残差 Rice |
 | INT16 多通道无损 | `graph-rice` | 自适应父通道和 Q12 线性系数残差 Rice |
 | INT16 多通道无损 | `multi-channel-flac` | 多通道 FLAC，单 bundle 最多 8 通道 |
@@ -198,6 +199,10 @@ go test ./test/bench/... -run '^$' -bench BenchmarkEEGCodecs -benchtime=1x
 # 只测试 Adaptive Rice
 go test ./test/bench/... -run '^$' \
   -bench 'BenchmarkEEGCodecs/adaptive-rice/' -benchmem
+
+# 只测试 LPC-Rice
+go test ./test/bench/... -run '^$' \
+  -bench 'BenchmarkEEGCodecs/int16-lossless/lpc-rice/' -benchmem
 
 # 只测试 Graph Rice 的范围读取
 go test ./test/bench/... -run '^$' \

@@ -2,6 +2,10 @@
 
 EEGDB 的原生压缩与只读解压编解码库。
 
+本仓库采用 [Apache License 2.0](LICENSE)（SPDX：`Apache-2.0`），允许商业和非商业使用、修改及再分发。许可证也包含贡献者专利授权。再分发时请保留许可证和适用的版权声明，并为修改过的文件保留变更说明。
+
+`internal/codec/format/wavpack/` 包含遵循 BSD 3-Clause 的 WavPack 代码，其许可文本保存在该目录的 `license.txt`。Python wheel 会附带项目及该组件的许可证和 NOTICE 文件。
+
 本仓库包含：
 
 - Go 编解码门面：`pkg/codec`

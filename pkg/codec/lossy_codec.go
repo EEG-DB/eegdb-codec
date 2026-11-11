@@ -62,7 +62,7 @@ func EncodeLossyFloat32(samples []float32, lossy LossyCodec, sampleRate, segment
 	if err != nil {
 		return nil, 0, err
 	}
-	return EncodeFloat32Quantized(samples, step, blockCodec, sampleRate, segmentDurationSec)
+	return EncodeFloat32IntegerizedLossy(samples, step/2, blockCodec, sampleRate, segmentDurationSec)
 }
 
 // EncodeLossyFloat64 applies uV-step quantization to FLOAT64 samples.
@@ -80,7 +80,7 @@ func EncodeLossyFloat64(samples []float64, lossy LossyCodec, sampleRate, segment
 	if err != nil {
 		return nil, 0, err
 	}
-	return EncodeFloat64Quantized(samples, step, blockCodec, sampleRate, segmentDurationSec)
+	return EncodeFloat64IntegerizedLossy(samples, step/2, blockCodec, sampleRate, segmentDurationSec)
 }
 
 // DecodeLossyInt16Range decodes a lossy chunk; partial ranges decode the full chunk then slice.

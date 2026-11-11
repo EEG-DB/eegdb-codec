@@ -1,144 +1,157 @@
-# eegdb-codec 代码调用链导读
+# eegdb-codec 代码调用链
 
-`eegdb-codec` 是 EEGDB 的独立编解码库。它只关心“给定一段采样和算法配置，编码成 bytes；给定 bytes 和算法号，解码回采样”。数据库、HTTP、TCP 都在 EEGDB 主仓库里。
+本文以当前源码为准，只展开 `eegdb-codec` 仓库中的编码、解码和质量评估调用链。上层数据库如何保存 payload、服务端如何传输数据，不属于本文范围。
 
-## 1. 对外入口
+## 1. 包边界
+
+- `pkg/codec`：稳定的 Go 公共入口，负责参数类型转换和返回线协议算法号。
+- `pkg/wire`：算法号、默认分段时长等线协议定义。
+- `internal/codec/strategy`：信号画像、候选估算、策略选择和具体编码编排。
+- `internal/codec/segment`：按采样率和时长分段，并组织可区间解码的段数据。
+- `internal/codec/block`：可选的 LZ4/Zstd 外层包装。
+- `internal/codec/registry`：根据算法号分派解码器。
+- `internal/codec/format`：各无损、有损和第三方格式的具体实现。
+
+编码结果始终由 `payload + wire.Algo` 共同描述；调用方必须同时保存两者。
+
+## 2. 整数 PCM 编码入口
+
+### INT16
 
 ```text
-调用方
-  -> pkg/codec
-      -> EncodeInt16Samples / EncodeInt16SamplesWithCodec
-      -> DecodeInt16Samples / DecodeInt16SamplesRange
-      -> EncodeInt32Samples / EncodeInt32SamplesWithCodec
-      -> DecodeInt32Samples / DecodeInt32SamplesRange
+codec.EncodeInt16Samples
+  -> EncodeInt16SamplesWithCodec(Balanced, sampleRate=0, 默认分段时长)
+  -> strategy.EncodeInt16
+     -> 根据 BlockCodec 选择固定算法或自适应策略
+     -> 生成信号层 payload
+     -> block.Wrap（策略允许时尝试外层压缩）
+  -> 返回 payload, algo
 ```
 
-`pkg/codec` 是稳定 API。调用方不应该直接依赖 `internal/codec/...`，因为 internal 包是实现细节。
-
-## 2. int16/int24 编码链条
+### INT24 宿主数据
 
 ```text
-pkg/codec.EncodeInt16SamplesWithCodec
-  -> internal/codec/strategy.EncodeInt16
-      -> 根据 BlockCodec 生成候选编码
-          -> deltabp.EncodeSegmentedInt16
-          -> block.Wrap(..., LZ4/Zstd)
-          -> rice.EncodePredictiveRiceInt16
-          -> flac.EncodeInt16
-          -> wavpack.EncodeInt16
-      -> pickSmallestCandidate
-  -> 返回 payload + algo
-```
-
-int24 在 Go 中用 `int32` 承载，调用链与 int16 类似：
-
-```text
-pkg/codec.EncodeInt32SamplesWithCodec
+codec.EncodeInt32Samples
+  -> EncodeInt32SamplesWithCodec
   -> strategy.EncodeInt32
-      -> deltabp.EncodeSegmentedInt32
-      -> rice.EncodePredictiveRiceInt32
-      -> flac.EncodeInt24
-      -> wavpack.EncodeInt24
+  -> 返回 payload, algo
 ```
 
-调用方必须把 `algo` 和 `payload` 一起保存。`payload` 本身通常不携带完整算法含义，解码时依赖 `algo` 路由。
+这里的 `int32` 是 INT24 样本的宿主类型；原始候选按每样本 3 字节计算和存储。
 
-## 3. 解码链条
+`EncodeInt16SamplesPreferred` / `EncodeInt32SamplesPreferred` 用于复用先前选中的无损算法。需要对当前块重新画像和审计时，应使用 `AdaptiveSelector`。
+
+## 3. 自适应 PCM 选择链
+
+Balanced、BestSpeed、BestRatio 等自适应模式走估算驱动的选择流程，而不是无条件把所有候选完整编码一遍：
 
 ```text
-pkg/codec.DecodeInt16SamplesRange
-  -> internal/codec/registry.DecodeInt16Range
-      -> 按 wire.Algo 查 decoder map
-      -> 具体 decoder
-          -> deltabp.DecodeSegmentedInt16Range
-          -> block.Unwrap + deltabp.DecodeSegmentedInt16Range
-          -> rice.DecodePredictiveRiceInt16Range
-          -> flac.DecodeInt16Range
-          -> wavpack.DecodeInt16Range
+strategy.EncodeInt16 / EncodeInt32
+  -> profileValuesForMode
+     -> 按策略预算采样
+     -> 统计一阶/二阶差分、位宽、Rice 残差、分段分布等 SignalProfile
+  -> estimateInt16Payloads / estimateInt24Payloads
+     -> 估算 Raw、Delta、Delta-of-Delta、Predictive Rice、LPC Rice 等候选大小
+  -> applyPCMPolicyEstimates
+     -> 按 SelectionMode 过滤并计入算法成本
+  -> rankPayloadEstimates
+  -> encodeEstimatedPCMPlans
+     -> 先只编码估算优胜者
+     -> 必要时编码挑战者验证
+     -> 按实际大小与策略成本确定结果
+     -> 压缩不划算或候选失败时回退 Raw
 ```
 
-`Decode*Range` 是给数据库随机读窗口用的。它尽量只返回 `[start,end)` 范围的数据，避免查询一个小窗口时把整个 chunk 都暴露给上层。
+以下情况会触发挑战者验证：前两名估算接近、估算误差较大，或实际编码结果没有优于 Raw。该机制避免“估算失准直接固化错误选择”，同时保留只物化少量候选的性能收益。
 
-## 4. 算法号和数据类型
+## 4. 跨块复用与审计
 
 ```text
-pkg/wire/datatype.go
-  -> DataTypeADC_RAW_INT16
-  -> DataTypeADC_RAW_INT24
-  -> DataTypeFLOAT32 / FLOAT64
-  -> DataTypeINT64
-  -> DataTypeEVENT
-
-pkg/wire/algo.go
-  -> AlgoDeltaBitPack
-  -> AlgoLZ4 / AlgoZstd
-  -> AlgoFLAC / AlgoWavPack
-  -> AlgoPredictiveRice
-  -> AlgoMultiChannelFLAC / AlgoMultiChannelRice / AlgoGraphRice
-  -> AlgoDWTLossy / AlgoDCTLossy / AlgoUVQuantize
+codec.NewAdaptiveSelector
+  -> AdaptiveSelector.EncodeInt16 / EncodeInt24
+     -> 首块或画像漂移：完整画像并规划
+     -> 稳定块：复用 preferred algo、估算比例和 EncodingPlan
+     -> 到达审计间隔：重新比较候选
+     -> 根据实际/估算偏差更新尺度
 ```
 
-`DataType` 决定“解出来是什么类型”，`Algo` 决定“用哪个算法解”。两者必须匹配。
+复用状态包含上一算法、画像、估算修正比例和审计计数。画像漂移、编码失败或定期审计都可能使选择器重新规划，因此复用不是永久锁定算法。
 
-## 5. BlockCodec 与 Best 策略
+## 5. 分段与块包装
 
-`BlockCodec` 不是最终写入的 `algo`，它是“编码策略选择”：
+信号层编码器用 `segment.SamplesForRate(sampleRate, durationSec)` 计算段长。分段头保存定位信息，使 `Decode*SamplesRange` 可以只恢复 `[start, end)` 覆盖到的段。
+
+信号层 payload 产生后：
 
 ```text
-BlockCodecLZ4
-  -> signal codec 先编码
-  -> 再用 LZ4 包一层
-  -> 最终 algo 通常是 AlgoLZ4
-
-BlockCodecZstd
-  -> signal codec 先编码
-  -> 再用 Zstd 包一层
-  -> 最终 algo 通常是 AlgoZstd
-
-BlockCodecFLAC / BlockCodecWavPack
-  -> 直接走格式编码
-  -> 最终 algo 是 AlgoFLAC / AlgoWavPack
-
-BlockCodecBest
-  -> 尝试多个候选
-  -> 选择 payload 最短的那个
+strategy.EncodeInt16 / EncodeInt32
+  -> block.Wrap(inner, signalAlgo, blockCodec)
+     -> None：直接返回 inner
+     -> LZ4 / Zstd：压缩并写入内部算法号和原长度
+     -> Adaptive：抽样判断，再选择值得尝试的包装器
+     -> 包装后不更小：保留原信号 payload
 ```
 
-## 6. 分段编码
+解码时 `block.Unwrap` 先校验长度和包装层，再把恢复出的内部算法号交给注册表；禁止嵌套包装算法。
 
-Delta+BitPack 这类算法会把长信号按采样率切段：
+## 6. 解码和区间读取
 
 ```text
-segment.SamplesForRate(sampleRate)
-  -> deltabp.EncodeSegmented*
-      -> 每段独立编码
-      -> 段头记录必要元数据
+codec.DecodeInt16SamplesRange(payload, algo, total, start, end)
+  -> registry.DecodeInt16Range
+     -> 若 algo 是块包装：block.Unwrap
+     -> 根据内部 wire.Algo 查找解码函数
+     -> 解码相交段并裁剪区间
+
+codec.DecodeInt32SamplesRange
+  -> registry.DecodeInt32Range
+  -> 同样的解包、分派和范围裁剪
 ```
 
-这样做的目的：
+`DecodeInt16Samples` 和 `DecodeInt32Samples` 只是把区间设为整个 chunk。注册表集中维护算法号与解码器的对应关系，新算法必须先注册才能被公共解码入口识别。
 
-- 长记录不会变成一个巨大的不可随机访问 payload。
-- 查询某个时间窗时，可以少解码不相关段。
-- 不同采样率的数据能自然得到接近固定秒数的段长。
+## 7. 浮点、Bundle 与共享模型
 
-## 7. C ABI / Python 绑定链条
+浮点数据根据入口参数走三类路径：精确整数化后复用整数 PCM 编码、Gorilla XOR，或 Raw；启用有损策略时则进入 DWT、DCT、微伏量化等对应编码器。解码依据算法号恢复，并在有损路径使用保存的量化参数。
+
+多通道 Bundle 的主链为：
 
 ```text
-cmd/eegdb-codec
-  -> //export 导出 C ABI
-  -> pkg/codec/cabi.go
-      -> DecodeSamples
-      -> pkg/codec.Decode*
-      -> registry
+EncodeAdaptiveBundleInt16 / EncodeAdaptiveBundleInt24
+  -> 汇总各通道画像和通道相关性
+  -> 估算 Multi-channel Rice、Graph Rice、FLAC 等布局
+  -> chooseBundle
+     -> 编码估算优胜者
+     -> 失败或估算偏差大时尝试挑战者
+     -> 校验 maxEncodedBytes 预算
+  -> 返回 BundleEncoding
 ```
 
-Python 客户端本地解码压缩批量数据时，会通过这个 C ABI 进入 Go codec。常量由 `pkg/wire/manifest.go` 暴露，用来生成 Python/C 侧一致的 `DT_*` 和 `ALGO_*`。
+Shared Huffman 先从训练帧建立模型，再用同一模型编码后续帧；模型序列化结果与帧 payload 分离。解码必须取得匹配的模型标识和模型数据。
 
-## 8. 新增算法时要改哪里
+## 8. 质量评估
 
-1. 在 `pkg/wire/algo.go` 增加算法号。
-2. 在 `internal/codec/...` 实现 encode/decode。
-3. 在 `internal/codec/registry/register.go` 注册解码器。
-4. 在 `internal/codec/strategy/pcm.go` 或对应 strategy 里加入编码候选。
-5. 在 `pkg/wire/manifest.go` 暴露常量。
-6. 添加 roundtrip/range/边界测试。
+```text
+codec.EEGQuality(original, reconstructed, sampleRate)
+  -> 计算误差、SNR、相关性
+  -> 计算 EEG 频段功率偏差
+  -> 返回 SignalQuality
+```
+
+该入口只比较原始与重建信号，不参与编码算法选择。
+
+## 9. C ABI 辅助边界
+
+`pkg/codec/cabi.go` 提供面向 C ABI 包装层复用的参数解析、算法号转换、错误文本和缓冲区辅助函数。它不导出数据库或文件格式能力，也不负责生成动态库入口；真正的外部绑定层应调用这里的辅助能力和 `pkg/codec` 公共 API。
+
+## 10. 新增算法时的完整接线
+
+新增算法通常需要同时完成：
+
+1. 在 `pkg/wire` 定义稳定算法号。
+2. 在 `internal/codec/format` 实现编码和解码。
+3. 在 `internal/codec/registry` 注册解码分派。
+4. 若进入自适应选择，在 `strategy` 增加画像特征、大小估算、成本和候选编码计划。
+5. 补充整段、区间、异常数据、Raw 回退和往返一致性测试。
+
+只有编码器可生成 payload 但注册表不能解码的实现，不算完成接线。

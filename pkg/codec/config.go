@@ -11,7 +11,9 @@ const (
 	BlockCodecZstd
 	BlockCodecFLAC
 	BlockCodecWavPack
-	BlockCodecBest
+	BlockCodecFast
+	BlockCodecBalanced
+	BlockCodecSmallest
 )
 
 func ParseBlockCodec(value string) (BlockCodec, error) {
@@ -21,7 +23,7 @@ func ParseBlockCodec(value string) (BlockCodec, error) {
 
 func ValidBlockCodec(codec BlockCodec) bool {
 	switch codec {
-	case BlockCodecLZ4, BlockCodecZstd, BlockCodecFLAC, BlockCodecWavPack, BlockCodecBest:
+	case BlockCodecLZ4, BlockCodecZstd, BlockCodecFLAC, BlockCodecWavPack, BlockCodecFast, BlockCodecBalanced, BlockCodecSmallest:
 		return true
 	default:
 		return false
@@ -38,8 +40,14 @@ func (c BlockCodec) String() string {
 		return "flac"
 	case BlockCodecWavPack:
 		return "wavpack"
+	case BlockCodecFast:
+		return "fast"
+	case BlockCodecBalanced:
+		return "balanced"
+	case BlockCodecSmallest:
+		return "smallest"
 	default:
-		return "best"
+		return "invalid"
 	}
 }
 
@@ -53,8 +61,12 @@ func internalBlockCodec(codec BlockCodec) block.BlockCodec {
 		return block.BlockCodecFLAC
 	case BlockCodecWavPack:
 		return block.BlockCodecWavPack
-	case BlockCodecBest:
-		return block.BlockCodecBest
+	case BlockCodecFast:
+		return block.BlockCodecFast
+	case BlockCodecBalanced:
+		return block.BlockCodecBalanced
+	case BlockCodecSmallest:
+		return block.BlockCodecSmallest
 	default:
 		return block.BlockCodec(-1)
 	}
@@ -70,7 +82,17 @@ func publicBlockCodec(codec block.BlockCodec) BlockCodec {
 		return BlockCodecFLAC
 	case block.BlockCodecWavPack:
 		return BlockCodecWavPack
+	case block.BlockCodecFast:
+		return BlockCodecFast
+	case block.BlockCodecBalanced:
+		return BlockCodecBalanced
+	case block.BlockCodecSmallest:
+		return BlockCodecSmallest
 	default:
-		return BlockCodecBest
+		return BlockCodec(-1)
 	}
+}
+
+func IsAdaptiveBlockCodec(codec BlockCodec) bool {
+	return codec == BlockCodecFast || codec == BlockCodecBalanced || codec == BlockCodecSmallest
 }

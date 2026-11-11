@@ -8,7 +8,7 @@ import (
 )
 
 func TestBestUsesRawForTinyPCMChunks(t *testing.T) {
-	encoded16, algo16, err := EncodeInt16SamplesWithCodec([]int16{123}, BlockCodecBest, 256, wire.DefaultSegmentDurationSec)
+	encoded16, algo16, err := EncodeInt16SamplesWithCodec([]int16{123}, BlockCodecSmallest, 256, wire.DefaultSegmentDurationSec)
 	if err != nil {
 		t.Fatalf("encode int16: %v", err)
 	}
@@ -20,7 +20,7 @@ func TestBestUsesRawForTinyPCMChunks(t *testing.T) {
 		t.Fatalf("decode raw int16 = %v, %v", decoded16, err)
 	}
 
-	encoded24, algo24, err := EncodeInt32SamplesWithCodec([]int32{-123456}, BlockCodecBest, 256, wire.DefaultSegmentDurationSec)
+	encoded24, algo24, err := EncodeInt32SamplesWithCodec([]int32{-123456}, BlockCodecSmallest, 256, wire.DefaultSegmentDurationSec)
 	if err != nil {
 		t.Fatalf("encode int24: %v", err)
 	}
@@ -44,7 +44,7 @@ func TestBestNeverExpandsRandomFloatBits(t *testing.T) {
 		values64[index] = math.Float64frombits(state)
 	}
 
-	payload32, algo32, err := EncodeFloat32SamplesWithCodec(values32, BlockCodecBest)
+	payload32, algo32, err := EncodeFloat32SamplesWithCodec(values32, BlockCodecSmallest)
 	if err != nil {
 		t.Fatalf("encode float32: %v", err)
 	}
@@ -61,7 +61,7 @@ func TestBestNeverExpandsRandomFloatBits(t *testing.T) {
 		}
 	}
 
-	payload64, algo64, err := EncodeFloat64SamplesWithCodec(values64, BlockCodecBest)
+	payload64, algo64, err := EncodeFloat64SamplesWithCodec(values64, BlockCodecSmallest)
 	if err != nil {
 		t.Fatalf("encode float64: %v", err)
 	}
@@ -81,7 +81,7 @@ func TestBestNeverExpandsRandomFloatBits(t *testing.T) {
 
 func TestBestUsesRawForSingleUniqueEvent(t *testing.T) {
 	want := []wire.Event{{Onset: 1, Duration: 2, ChannelID: 3, Code: "X", Description: "Y"}}
-	payload, algo, err := EncodeEventsWithCodec(want, BlockCodecBest)
+	payload, algo, err := EncodeEventsWithCodec(want, BlockCodecSmallest)
 	if err != nil {
 		t.Fatalf("encode events: %v", err)
 	}

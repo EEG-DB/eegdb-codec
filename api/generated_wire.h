@@ -29,5 +29,7 @@
 #define EEGDB_ALGO_PREDICTIVE_RICE ((uint8_t)0x17)
 #define EEGDB_ALGO_UV_QUANTIZE ((uint8_t)0x1A)
 #define EEGDB_ALGO_ADAPTIVE_PCM ((uint8_t)0x1B)
+#define EEGDB_ALGO_LPC_RICE ((uint8_t)0x1C)
+#define EEGDB_ALGO_SHARED_HUFFMAN ((uint8_t)0x1D)
 
 #endif /* EEGDB_GENERATED_WIRE_H */

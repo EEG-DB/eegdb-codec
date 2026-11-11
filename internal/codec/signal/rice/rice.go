@@ -3,6 +3,7 @@ package rice
 import (
 	"encoding/binary"
 	"fmt"
+	"math/bits"
 )
 
 const predictiveRiceMagic = "ERCE"
@@ -30,6 +31,16 @@ func EncodePredictiveRiceInt16(samples []int16) ([]byte, error) {
 	return encodePredictiveRice(values, 16)
 }
 
+// PredictiveRiceInt16Size returns the exact encoded size without materializing
+// either candidate partition layout.
+func PredictiveRiceInt16Size(samples []int16) (int, error) {
+	values := make([]int32, len(samples))
+	for i, value := range samples {
+		values[i] = int32(value)
+	}
+	return predictiveRiceSize(values, 16)
+}
+
 func DecodePredictiveRiceInt16Range(payload []byte, numSamples, start, end int) ([]int16, error) {
 	values, err := decodePredictiveRice(payload, numSamples, start, end)
 	if err != nil {
@@ -46,26 +57,120 @@ func EncodePredictiveRiceInt32(samples []int32) ([]byte, error) {
 	return encodePredictiveRice(samples, 31)
 }
 
+// PredictiveRiceInt32Size returns the exact encoded size without materializing
+// either candidate partition layout.
+func PredictiveRiceInt32Size(samples []int32) (int, error) {
+	return predictiveRiceSize(samples, 31)
+}
+
 func DecodePredictiveRiceInt32Range(payload []byte, numSamples, start, end int) ([]int32, error) {
 	return decodePredictiveRice(payload, numSamples, start, end)
 }
 
+// Int32Encoder reuses analysis buffers across independent encoding attempts.
+// It is intended for serial candidate searches and is not safe for concurrent use.
+// Returned payloads own their storage and remain valid after the next call.
+type Int32Encoder struct {
+	analyzer riceAnalyzer
+}
+
+// EncodeIfSmaller emits a payload only when its exact size is below maxBytes.
+// A nonpositive limit always emits the payload; nil with no error means that
+// the candidate did not improve the limit. Rejected candidates are not encoded.
+func (encoder *Int32Encoder) EncodeIfSmaller(samples []int32, maxBytes int) ([]byte, error) {
+	plan, err := encoder.analyzer.prepareLimited(samples, 31, maxBytes)
+	if err != nil {
+		return nil, err
+	}
+	if plan.size == 0 {
+		return nil, nil
+	}
+	return encodeRicePlan(samples, plan), nil
+}
+
 func encodePredictiveRice(samples []int32, maxK uint8) ([]byte, error) {
+	var analyzer riceAnalyzer
+	plan, err := analyzer.prepare(samples, maxK)
+	if err != nil {
+		return nil, err
+	}
+	return encodeRicePlan(samples, plan), nil
+}
+
+func (analyzer *riceAnalyzer) prepare(samples []int32, maxK uint8) (riceEncodingPlan, error) {
+	return analyzer.prepareLimited(samples, maxK, 0)
+}
+
+func (analyzer *riceAnalyzer) prepareLimited(samples []int32, maxK uint8, maxBytes int) (riceEncodingPlan, error) {
 	if len(samples) == 0 {
-		return nil, fmt.Errorf("empty predictive rice samples")
+		return riceEncodingPlan{}, fmt.Errorf("empty predictive rice samples")
+	}
+	if len(samples) > predictiveRicePartitionStable*0xffff {
+		return riceEncodingPlan{}, fmt.Errorf("predictive rice input exceeds wire limits")
 	}
 	partSize := choosePredictiveRicePartitionSize(samples)
-	payload := encodeAdaptivePredictiveRice(samples, maxK, partSize)
-	if partSize != predictiveRicePartitionStable {
-		stablePayload := encodeAdaptivePredictiveRice(samples, maxK, predictiveRicePartitionStable)
-		if len(stablePayload) > 0 && (len(payload) == 0 || len(stablePayload) < len(payload)) {
-			payload = stablePayload
+	plan := analyzer.analyzeLimited(samples, maxK, partSize, 0, maxBytes)
+	if partSize != predictiveRicePartitionStable && len(samples) > partSize {
+		stable := analyzer.analyzeLimited(samples, maxK, predictiveRicePartitionStable, 1, maxBytes)
+		if stable.size > 0 && (plan.size == 0 || stable.size < plan.size) {
+			plan = stable
 		}
 	}
-	if len(payload) == 0 {
-		return nil, fmt.Errorf("predictive rice input exceeds wire limits")
+	if plan.size == 0 && maxBytes <= 0 {
+		return riceEncodingPlan{}, fmt.Errorf("predictive rice input exceeds wire limits")
 	}
-	return payload, nil
+	return plan, nil
+}
+
+func predictiveRiceSize(samples []int32, maxK uint8) (int, error) {
+	if len(samples) == 0 {
+		return 0, fmt.Errorf("empty predictive rice samples")
+	}
+	partSize := choosePredictiveRicePartitionSize(samples)
+	size := predictiveRicePayloadSize(samples, maxK, partSize)
+	if partSize != predictiveRicePartitionStable && len(samples) > partSize {
+		stableSize := predictiveRicePayloadSize(samples, maxK, predictiveRicePartitionStable)
+		if stableSize > 0 && (size == 0 || stableSize < size) {
+			size = stableSize
+		}
+	}
+	if size == 0 {
+		return 0, fmt.Errorf("predictive rice input exceeds wire limits")
+	}
+	return size, nil
+}
+
+func predictiveRicePayloadSize(samples []int32, maxK uint8, partSize int) int {
+	if len(samples) == 0 || partSize <= 0 {
+		return 0
+	}
+	parts := (len(samples) + partSize - 1) / partSize
+	if parts > 0xffff || partSize > 0xffff {
+		return 0
+	}
+	size := 16 + parts*12
+	for start := 0; start < len(samples); start += partSize {
+		end := start + partSize
+		if end > len(samples) {
+			end = len(samples)
+		}
+		_, _, bits := chooseRicePredictorSize(samples[start:end], maxK)
+		size += int((bits + 7) / 8)
+	}
+	return size
+}
+
+// chooseRicePredictorSize uses bounded stack scratch for the supported partition
+// sizes so exact size analysis can share the encoder's parameter search.
+func chooseRicePredictorSize(samples []int32, maxK uint8) (uint8, uint8, uint64) {
+	var scratch [predictiveRicePartitionStable - 1]uint64
+	count := maxInt(0, len(samples)-1)
+	residuals := scratch[:minInt(count, len(scratch))]
+	if count > len(scratch) {
+		residuals = make([]uint64, count)
+	}
+	best := analyzeRicePartition(samples, maxK, residuals)
+	return best.predictor, best.k, best.bits
 }
 
 // choosePredictiveRicePartitionSize uses a bounded signal probe to balance
@@ -143,65 +248,149 @@ func choosePredictiveRicePartitionSize(samples []int32) int {
 	return predictiveRicePartitionStable
 }
 
-// encodeAdaptivePredictiveRice makes partitions independently decodable and chooses
-// the cheapest predictor and Rice parameter from the actual residual bit cost.
-func encodeAdaptivePredictiveRice(samples []int32, maxK uint8, partSize int) []byte {
-	if len(samples) == 0 || partSize <= 0 {
-		return nil
+// riceEncodingPlan retains exact predictor, parameter, and size analysis so
+// candidate layouts can be compared before materializing the winning payload.
+type riceEncodingPlan struct {
+	partSize   int
+	size       int
+	partitions []ricePartitionPlan
+}
+
+type ricePartitionPlan struct {
+	predictor uint8
+	k         uint8
+	bits      uint64
+}
+
+type riceAnalyzer struct {
+	residuals []uint64
+	layouts   [2][]ricePartitionPlan
+}
+
+func (analyzer *riceAnalyzer) analyze(samples []int32, maxK uint8, partSize, slot int) riceEncodingPlan {
+	return analyzer.analyzeLimited(samples, maxK, partSize, slot, 0)
+}
+
+func (analyzer *riceAnalyzer) analyzeLimited(samples []int32, maxK uint8, partSize, slot, maxBytes int) riceEncodingPlan {
+	if len(samples) == 0 || partSize <= 0 || partSize > 0xffff {
+		return riceEncodingPlan{}
 	}
 	parts := (len(samples) + partSize - 1) / partSize
-	if parts > 0xffff || partSize > 0xffff {
-		return nil
+	if parts > 0xffff {
+		return riceEncodingPlan{}
 	}
-	out := make([]byte, 16)
-	copy(out[:4], predictiveRiceMagic)
-	out[4] = predictiveRiceVersion
-	binary.LittleEndian.PutUint16(out[12:14], uint16(partSize))
-	binary.LittleEndian.PutUint16(out[14:16], uint16(parts))
+	if cap(analyzer.layouts[slot]) < parts {
+		analyzer.layouts[slot] = make([]ricePartitionPlan, 0, parts)
+	}
+	plan := riceEncodingPlan{partSize: partSize, size: 16 + parts*12, partitions: analyzer.layouts[slot][:0]}
+	// Reuse one residual buffer across all predictors and partitions.
+	residualCount := minInt(len(samples), partSize) - 1
+	if cap(analyzer.residuals) < residualCount {
+		analyzer.residuals = make([]uint64, residualCount)
+	}
+	residuals := analyzer.residuals[:residualCount]
 	for start := 0; start < len(samples); start += partSize {
-		end := start + partSize
-		if end > len(samples) {
-			end = len(samples)
+		part := samples[start:minInt(start+partSize, len(samples))]
+		buffer := residuals[:len(part)-1]
+		var best ricePartitionPlan
+		if maxBytes > 0 {
+			if plan.size >= maxBytes {
+				return riceEncodingPlan{}
+			}
+			var competitive bool
+			budget := uint64(maxBytes - 1 - plan.size)
+			maxBits := ^uint64(0)
+			if budget <= maxBits/8 {
+				maxBits = budget * 8
+			}
+			best, competitive = analyzeRicePartitionLimited(part, maxK, buffer, maxBits)
+			if !competitive {
+				return riceEncodingPlan{}
+			}
+		} else {
+			best = analyzeRicePartition(part, maxK, buffer)
 		}
-		part := samples[start:end]
-		predictor, residuals, k := chooseRicePredictor(part, maxK)
-		bw := riceBitWriter{}
-		for _, v := range residuals {
-			writeRiceCode(&bw, v, k)
-		}
-		bits := bw.bytes()
-		hdr := make([]byte, 12)
-		binary.LittleEndian.PutUint16(hdr[0:2], uint16(len(part)))
-		hdr[2], hdr[3] = predictor, k
-		binary.LittleEndian.PutUint32(hdr[4:8], uint32(len(bits)))
-		binary.LittleEndian.PutUint32(hdr[8:12], uint32(part[0]))
-		out = append(out, hdr...)
-		out = append(out, bits...)
+		plan.partitions = append(plan.partitions, best)
+		plan.size += int((best.bits + 7) / 8)
 	}
-	return out
+	analyzer.layouts[slot] = plan.partitions
+	return plan
 }
 
-func chooseRicePredictor(samples []int32, maxK uint8) (uint8, []uint64, uint8) {
-	bestPredictor := ricePredictPrevious
-	bestResiduals := riceResidualsForPredictor(samples, bestPredictor)
-	bestK := chooseRiceK(bestResiduals, maxK)
-	bestBits := riceEncodedBitCost(bestResiduals, bestK)
-	for _, predictor := range []uint8{ricePredictLinear, ricePredictQuadratic, ricePredictZero} {
-		residuals := riceResidualsForPredictor(samples, predictor)
+// analyzeRicePartition preserves predictor and parameter tie-breaking for both
+// size-only analysis and payload generation.
+func analyzeRicePartition(samples []int32, maxK uint8, residuals []uint64) ricePartitionPlan {
+	best := ricePartitionPlan{bits: ^uint64(0)}
+	for _, predictor := range []uint8{ricePredictPrevious, ricePredictLinear, ricePredictQuadratic, ricePredictZero} {
+		for i := 1; i < len(samples); i++ {
+			residuals[i-1] = zigZagEncode64(int64(samples[i]) - ricePrediction(samples, i, predictor))
+		}
 		k := chooseRiceK(residuals, maxK)
 		cost := riceEncodedBitCost(residuals, k)
-		if cost < bestBits {
-			bestPredictor, bestResiduals, bestK, bestBits = predictor, residuals, k, cost
+		if cost < best.bits {
+			best = ricePartitionPlan{predictor: predictor, k: k, bits: cost}
 		}
 	}
-	return bestPredictor, bestResiduals, bestK
+	return best
 }
 
-func riceResidualsForPredictor(samples []int32, predictor uint8) []uint64 {
-	out := make([]uint64, 0, len(samples)-1)
-	for i := 1; i < len(samples); i++ {
-		pred := ricePrediction(samples, i, predictor)
-		out = append(out, zigZagEncode64(int64(samples[i])-pred))
+// Every residual v costs at least bits.Len64(v)+1 Rice bits, even if
+// each residual could choose its own k. Unvisited residuals cost at least one
+// bit each. This lower bound can reject predictors without a parameter search.
+func analyzeRicePartitionLimited(samples []int32, maxK uint8, residuals []uint64, maxBits uint64) (ricePartitionPlan, bool) {
+	best := ricePartitionPlan{bits: ^uint64(0)}
+	for _, predictor := range []uint8{ricePredictPrevious, ricePredictLinear, ricePredictQuadratic, ricePredictZero} {
+		lower := uint64(len(residuals))
+		for i := 1; i < len(samples) && lower <= maxBits; i++ {
+			value := zigZagEncode64(int64(samples[i]) - ricePrediction(samples, i, predictor))
+			residuals[i-1] = value
+			lower += uint64(bits.Len64(value))
+		}
+		if lower > maxBits {
+			continue
+		}
+		k := chooseRiceK(residuals, maxK)
+		cost := riceEncodedBitCost(residuals, k)
+		if cost < best.bits {
+			best = ricePartitionPlan{predictor: predictor, k: k, bits: cost}
+		}
+	}
+	return best, best.bits <= maxBits
+}
+
+// encodeAdaptivePredictiveRice makes independently decodable partitions.
+func encodeAdaptivePredictiveRice(samples []int32, maxK uint8, partSize int) []byte {
+	var analyzer riceAnalyzer
+	plan := analyzer.analyze(samples, maxK, partSize, 0)
+	if plan.size == 0 {
+		return nil
+	}
+	return encodeRicePlan(samples, plan)
+}
+
+func encodeRicePlan(samples []int32, plan riceEncodingPlan) []byte {
+	out := make([]byte, 16, plan.size)
+	copy(out[:4], predictiveRiceMagic)
+	out[4] = predictiveRiceVersion
+	binary.LittleEndian.PutUint16(out[12:14], uint16(plan.partSize))
+	binary.LittleEndian.PutUint16(out[14:16], uint16(len(plan.partitions)))
+	for index, partition := range plan.partitions {
+		start := index * plan.partSize
+		part := samples[start:minInt(start+plan.partSize, len(samples))]
+		byteCount := int((partition.bits + 7) / 8)
+		var hdr [12]byte
+		binary.LittleEndian.PutUint16(hdr[0:2], uint16(len(part)))
+		hdr[2], hdr[3] = partition.predictor, partition.k
+		binary.LittleEndian.PutUint32(hdr[4:8], uint32(byteCount))
+		binary.LittleEndian.PutUint32(hdr[8:12], uint32(part[0]))
+		out = append(out, hdr[:]...)
+		// Write directly into the preallocated output, including the partial byte.
+		bw := riceBitWriter{buf: out[len(out) : len(out) : len(out)+byteCount]}
+		for i := 1; i < len(part); i++ {
+			value := zigZagEncode64(int64(part[i]) - ricePrediction(part, i, partition.predictor))
+			writeRiceCode(&bw, value, partition.k)
+		}
+		out = out[:len(out)+len(bw.bytes())]
 	}
 	return out
 }
@@ -318,37 +507,36 @@ func maxInt(a, b int) int {
 }
 
 func chooseRiceK(values []uint64, maxK uint8) uint8 {
-	var bestK uint8
-	bestBits := uint64(^uint64(0))
-	for k := uint8(0); k <= maxK; k++ {
-		bits := uint64(0)
-		for _, v := range values {
-			bits += (v >> k) + 1 + uint64(k)
-			if bits >= bestBits {
+	// C(k) = sum(v >> k) + n*(k+1). Its forward difference is
+	// n - sum((v >> k) - (v >> (k+1))), which is nondecreasing.
+	// Find the first nonnegative difference, preserving the lowest-k tie break.
+	low, high := uint8(0), maxK
+	for low < high {
+		mid := low + (high-low)/2
+		remaining := uint64(len(values))
+		decreasing := false
+		for _, value := range values {
+			saving := (value >> mid) - (value >> (mid + 1))
+			if saving > remaining {
+				decreasing = true
 				break
 			}
+			remaining -= saving
 		}
-		if bits < bestBits {
-			bestBits = bits
-			bestK = k
+		if decreasing {
+			low = mid + 1
+		} else {
+			high = mid
 		}
 	}
-	return bestK
+	return low
 }
 
 func writeRiceCode(bw *riceBitWriter, v uint64, k uint8) {
-	q := v >> k
-	for i := uint64(0); i < q; i++ {
-		bw.writeBit(false)
-	}
-	bw.writeBit(true)
-	if k == 0 {
-		return
-	}
-	rem := v & ((uint64(1) << k) - 1)
-	for i := uint8(0); i < k; i++ {
-		bw.writeBit((rem & (uint64(1) << i)) != 0)
-	}
+	bw.writeZeros(v >> k)
+	// The stop bit and low-k remainder are contiguous in the LSB-first stream.
+	mask := (uint64(1) << k) - 1
+	bw.writeBits(((v&mask)<<1)|1, k+1)
 }
 
 func readRiceCode(br *riceBitReader, k uint8) (uint64, error) {
@@ -390,15 +578,32 @@ type riceBitWriter struct {
 	n   uint8
 }
 
-func (w *riceBitWriter) writeBit(v bool) {
-	if v {
-		w.cur |= 1 << w.n
+func (w *riceBitWriter) writeZeros(count uint64) {
+	remaining := uint64(8 - w.n)
+	if count < remaining {
+		w.n += uint8(count)
+		return
 	}
-	w.n++
-	if w.n == 8 {
+	count -= remaining
+	w.buf = append(w.buf, w.cur)
+	w.cur = 0
+	w.buf = append(w.buf, make([]byte, int(count/8))...)
+	w.n = uint8(count % 8)
+}
+
+func (w *riceBitWriter) writeBits(value uint64, count uint8) {
+	value &= (uint64(1) << count) - 1
+	for count > 0 {
+		w.cur |= byte(value << w.n)
+		remaining := 8 - w.n
+		if count < remaining {
+			w.n += count
+			return
+		}
 		w.buf = append(w.buf, w.cur)
-		w.cur = 0
-		w.n = 0
+		w.cur, w.n = 0, 0
+		value >>= remaining
+		count -= remaining
 	}
 }
 

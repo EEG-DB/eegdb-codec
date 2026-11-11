@@ -22,6 +22,9 @@ func TestAlgoValues(t *testing.T) {
 	if wire.AlgoAdaptivePCM != 0x1B {
 		t.Fatalf("adaptive pcm: got %#x", wire.AlgoAdaptivePCM)
 	}
+	if wire.AlgoLPCRice != 0x1C {
+		t.Fatalf("LPC Rice: got %#x", wire.AlgoLPCRice)
+	}
 }
 
 func TestManifestMatchesLegacyPythonNames(t *testing.T) {

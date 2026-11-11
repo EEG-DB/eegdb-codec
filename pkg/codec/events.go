@@ -9,9 +9,9 @@ import (
 	"github.com/eegdb/eegdb-codec/pkg/wire"
 )
 
-// EncodeEvents 将事件列表编码为字典/RLE 形态，默认再套 Best 块压缩。
+// EncodeEvents 将事件列表编码为字典/RLE 形态，默认使用 Balanced 块压缩。
 func EncodeEvents(events []wire.Event) (payload []byte, algo wire.Algo, err error) {
-	return EncodeEventsWithCodec(events, BlockCodecBest)
+	return EncodeEventsWithCodec(events, BlockCodecBalanced)
 }
 
 // EncodeEventsWithCodec：信号层 dict → 可选 LZ4/Zstd；也可能退回未压缩。
@@ -24,7 +24,7 @@ func EncodeEventsWithCodec(events []wire.Event, blockCodec BlockCodec) (payload 
 		return nil, 0, err
 	}
 	p, a, err := block.Wrap(inner, wire.AlgoRLE, internalBlockCodec(blockCodec))
-	if err == nil && blockCodec == BlockCodecBest {
+	if err == nil && IsAdaptiveBlockCodec(blockCodec) {
 		raw, rawErr := sigevents.EncodeRaw(events)
 		if rawErr != nil {
 			return nil, 0, rawErr

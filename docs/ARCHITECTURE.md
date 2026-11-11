@@ -11,6 +11,11 @@
 
 编码时 `pkg/codec` 选算法并产出 `(payload, algo)`；解码时只看 `algo`，由 `internal/codec/registry` 派发到具体实现。
 
+显式共享 Huffman 路径使用 `AlgoSharedHuffman (0x1D)` 与自包含 SHF1 多帧载荷。
+码表和帧目录随 chunk 保存，范围读取只解码相交帧；重复读取可缓存已验证模型。
+它通过独立 opt-in API 和 EDF 导入选项启用，不改变默认单秒编码策略。
+格式、接口和升级顺序见 [SHARED_HUFFMAN.md](SHARED_HUFFMAN.md)。
+
 ## 目录总览
 
 ```
@@ -23,7 +28,7 @@ internal/codec/        算法实现（外部不可 import）
   format/              容器级算法（FLAC、WavPack）
   strategy/            编码时候选算法择优（Best）
   registry/            解码路由表（按 algo 注册）
-  lossy/               DWT / DCT / µV 定步长量化实现
+  lossy/               DWT / DCT / 浮点仿射整数化与误差约束量化
   multichannel/        MultiChannel Rice / Graph Rice bundle 实现
 cmd/eegdb-codec/       C ABI 共享库（c-shared，只读解码）
 api/                   生成的 C 头文件
@@ -51,9 +56,19 @@ pkg/wire                        ← 常量真源（无向上依赖）
 1. `pkg/wire` 零依赖，Go / Python / C 常量都从这里生成。
 2. 算法实现只放 `internal/codec/*`。
 3. `pkg/codec` 只做门面：转发 encode 到 strategy/各实现，decode 到 registry。
-4. `strategy.AdaptiveSelector` 统一维护 Best winner 缓存与信号漂移判断；SSTable 不维护算法候选表。
+4. `strategy.AdaptiveSelector` 统一维护 Best 历史选择与信号漂移判断；SSTable 不维护算法候选表。
 
-Best selector 的 `smallest` 策略保持逐 payload 取最短的归档语义；`balanced` 仅在更高成本候选同时节省至少 5% 和 256 bytes 时升级。候选由默认 3 个本地 worker 执行，并受 `GOMAXPROCS` 大小的进程级令牌限制。稳定缓存按胜出余量使用 16/64/256/1024 块的动态审计周期。
+Adaptive selector 对每个当前 chunk 只计算一次有界信号画像：数据较短时扫描全部相邻转移，较长时在首尾及中间位置抽取最多 32 个连续窗口。`fast` 最多分析 384 个真实相邻转移；`balanced` 先分析 768 个，仅在最优候选估值相差 6% 以内时细化到 2048 个；`smallest` 直接分析最多 2048 个。`fast` 仅使用低成本候选并禁用多通道 bundle；`balanced` 用成本模型判断额外压缩收益是否值得；`smallest` 以最小估算载荷为目标。稳定且画像未漂移的 stream 在审计期限前复用实际胜者，漂移或达到审计期限时恢复规划。
+
+LPC-Rice 候选在探索时复用编码器的动态分区规则计算候选 partition 数量，按线格式分别估算头部、系数/起始样本和残差成本；当前阶数仍使用二阶先验，残差收益使用保守近似，只有选中或验证候选时才进行完整 LPC 分析。该布局扫描覆盖当前 chunk，稳定复用路径不增加此项扫描。
+
+LPC-Rice 胜出后，selector 同时缓存其 EncodingPlan（partition 边界、阶数和系数）。后续稳定 chunk 复用模型，只重新计算当前 bias、residual 和 Rice 参数，并与一阶预测兜底比较。LPC partition 由 256 点帧的局部 roughness 动态组成：孤立瞬态使用短 partition，连续平稳帧合并到最多 2048 点；帧布局变化会立即使旧计划失效并触发完整分析。该路径优先压缩速度，不额外完整分析固定布局。
+
+`smallest` 在 LPC 分析时额外做一轮互不重叠的相邻 partition 比较：合并后不超过 2048 点，且包含头部、系数、起始样本和字节对齐的实际码长严格更小时才合并。因此 LPC 载荷不会大于原候选布局，但不是全局最优分段搜索；`balanced` 与直接指定 LPC 的路径保留原布局。估算仍使用合并前的 partition 数量。缓存计划同时保存原候选布局和最终边界，以原布局检测漂移，复用最终边界和模型，不重复搜索合并。
+
+上述 LPC 布局优化不改变原算法的 wire/SSTable 格式。另行显式启用的 SHF1
+通过新算法号保存自己的帧目录，不改 SSTable 外层布局。当前多通道候选仍以
+调用方给出的对齐通道组为边界；相关通道子组属于后续阶段。
 5. `cmd/eegdb-codec` 不写业务逻辑，只把 C 参数转成 Go 再调 `pkg/codec`。
 
 ## 数据流
@@ -63,14 +78,19 @@ Best selector 的 `smallest` 策略保持逐 payload 取最短的归档语义；
 以 int16 PCM 为例（`EncodeInt16SamplesWithCodec`）：
 
 1. `pkg/codec` → `strategy.EncodeInt16`
-2. strategy 按 `BlockCodec` 生成若干候选：
+2. strategy 从当前 chunk 提取幅值范围、segment 最大差分位宽、重复差分比例，并按各 predictor/Rice 参数的码长结构估算抽样 residual bit cost
+3. strategy 按 `BlockCodec` 生成候选并估算压缩载荷：
    - Delta+BitPack（可再包 LZ4/Zstd）
-   - Predictive Rice（Best 时）
-   - FLAC / WavPack（指定或 Best 时）
-3. 选**体积最小**的候选，返回 `(payload, algo)`
-4. 上层把 `algo` 与 chunk 元数据一起写入 EEGDB
+   - Predictive Rice / Adaptive PCM（自适应模式）
+   - FLAC / WavPack（指定或自适应模式）
+   - INT24 还包括 FrameBitPack
+4. 预筛不具备收益的候选，按 `smallest` 或 `balanced` 对估算结果排序
+5. 编码估算首选；在估值接近或首选实测偏差较大时验证一个挑战者，失败或实际载荷不如 raw 时回退，返回 `(payload, algo)`
+6. 上层把 `algo` 与 chunk 元数据一起写入 EEGDB
 
-浮点则是 Gorilla XOR → 可选 LZ4/Zstd；事件则是 dict/RLE → 可选块压缩。
+多通道自适应模式使用相同流程。bundle 决策直接复用独立通道编码阶段产生的画像，避免再次扫描各通道；Graph Rice 对每个子通道最多查看 8 个候选父通道，先用 96 个分散转移粗筛，再仅对最优的 2 个候选计算完整 Rice 画像。估值包含 bundle 线格式头部、分帧头部和 SSTable channel descriptor。估算 bundle 不能优于已经编码的独立通道预算时，不执行多通道编码器。chunk 与 bundle 历史表都采用有界 LRU 淘汰。
+
+浮点在自适应模式下检查可用的 `offset + integer × step` 映射是否能逐位还原，并与 Gorilla XOR → 可选块压缩（含 raw 回退）比较。有损 UV 模式逐样本验证误差后同样与 Gorilla/raw 比较。
 
 ### 解码（读路径）
 
@@ -111,16 +131,16 @@ FLAC / WavPack 是**自包含格式**，一般不再套 LZ4/Zstd。
 | 文件 | 作用 |
 |------|------|
 | `pcm.go` | int16/int32 有损/无损 PCM 编解码入口 |
-| `gorilla.go` | float32/float64 |
+| `gorilla.go` | float32/float64 自动整数化与 Gorilla 回退 |
 | `simple8b.go` | int64（delta-of-delta + simple8b） |
 | `framebp.go` | int32 Frame BitPack |
 | `events.go` | 事件编解码 |
 | `config.go` | 导出 `BlockCodec*` 选项 |
 | `segment.go` | 分段时长配置转发 |
 | `bundle.go` / `multichannel.go` | 多通道 FLAC/Rice/GraphRice 稳定门面 |
-| `best_selector.go` / `best_bundle.go` | Best 自适应选择门面 |
+| `adaptive_selector.go` / `adaptive_bundle.go` | 三档自适应选择门面 |
 | `lossy_codec.go` / `lossy_policy.go` | 有损策略与稳定门面 |
-| `float_uv.go` | µV 量化门面 |
+| `float_uv.go` | 浮点无损/有损仿射整数化门面 |
 | `quality.go` | 重建质量指标（RMSE/SNR/频带误差） |
 | `cabi.go` | C ABI 状态码与 `DecodeRaw` |
 
@@ -149,7 +169,7 @@ FLAC / WavPack 是**自包含格式**，一般不再套 LZ4/Zstd。
 
 ### `internal/codec/block` — 二级块压缩
 
-`Wrap`：信号 payload → 尝试 LZ4/Zstd（Best 时比大小）。  
+`Wrap`：信号 payload → 尝试 LZ4/Zstd；Best 对小 payload 精确比较，对大 payload 用首、中、尾的 4 KiB probe 选择一个算法完整编码，避免同时物化两份大块结果。
 `Unwrap`：按 algo 解出内层信号 payload。
 
 ### `internal/codec/segment` — 分段
@@ -233,3 +253,5 @@ make gen
 | 4 registry + facade | Done |
 | 5 C ABI + Python | Done |
 | 6 benchmark + docs | Done |
+
+估算质量测试 `TestPCMEstimatorOracleCorpus` 对 LPC 使用生产估算公式，再与穷举实际编码大小比较；避免把 LPC 的精确大小提前提供给估算排序。当前语料是合成样例，不能代表真实 EEG 数据的总体收益。

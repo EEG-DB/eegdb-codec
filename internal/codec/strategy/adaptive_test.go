@@ -3,12 +3,13 @@ package strategy
 import (
 	"testing"
 
+	"github.com/eegdb/eegdb-codec/internal/codec/block"
 	"github.com/eegdb/eegdb-codec/pkg/wire"
 	"github.com/stretchr/testify/require"
 )
 
 func TestAdaptiveSelectorReusesStableWinnerAndDetectsDrift(t *testing.T) {
-	selector := NewAdaptiveSelector(1)
+	selector := NewAdaptiveSelector(1, block.BlockCodecSmallest)
 	stable := make([]int16, 2048)
 	for i := range stable {
 		stable[i] = int16(i / 8)
@@ -16,9 +17,21 @@ func TestAdaptiveSelectorReusesStableWinnerAndDetectsDrift(t *testing.T) {
 	first, err := selector.EncodeInt16(3, stable, 1000)
 	require.NoError(t, err)
 	require.False(t, first.Reused)
+	require.True(t, first.Explored)
+	require.NotZero(t, first.EstimatedBytes)
+	require.NotZero(t, first.RunnerUpBytes)
+	key := chunkKey(3, wire.DataTypeADC_RAW_INT16, len(stable), 1000)
+	planned := first.Algo
+	if planned == wire.AlgoLZ4 || planned == wire.AlgoZstd {
+		planned = wire.AlgoDeltaBitPack
+	}
+	require.NotZero(t, selector.chunks[key].estimateScales[planned])
 	second, err := selector.EncodeInt16(3, stable, 1000)
 	require.NoError(t, err)
 	require.True(t, second.Reused)
+	require.False(t, second.Explored)
+	require.Zero(t, second.EstimatedBytes)
+	require.Equal(t, first.Algo, second.PlannedAlgo)
 	require.Equal(t, first.Algo, second.Algo)
 
 	drifted := make([]int16, len(stable))
@@ -28,27 +41,28 @@ func TestAdaptiveSelectorReusesStableWinnerAndDetectsDrift(t *testing.T) {
 	driftedResult, err := selector.EncodeInt16(3, drifted, 1000)
 	require.NoError(t, err)
 	require.False(t, driftedResult.Reused)
+	require.True(t, driftedResult.Explored)
 }
 
-func TestAdaptiveSelectorRecordsActualFallbackAlgorithm(t *testing.T) {
-	selector := NewAdaptiveSelector(1)
+func TestAdaptiveSelectorReplansWhenCachedAlgorithmIsNotEligible(t *testing.T) {
+	selector := NewAdaptiveSelector(1, block.BlockCodecSmallest)
 	values := []int16{123}
 	key := chunkKey(9, wire.DataTypeADC_RAW_INT16, len(values), 256)
 	selector.chunks[key] = adaptiveChoice{
 		algo:    wire.AlgoLZ4,
-		profile: profileValues(values),
+		profile: profileValues(values, len(values)),
 		uses:    1,
 	}
 
 	result, err := selector.EncodeInt16(9, values, 256)
 	require.NoError(t, err)
-	require.True(t, result.Reused)
+	require.False(t, result.Reused)
 	require.NotEqual(t, wire.AlgoLZ4, result.Algo)
 	require.Equal(t, wire.Algo(result.Algo), selector.chunks[key].algo)
 }
 
 func TestAdaptiveChunkChoiceIncludesShapeAndRate(t *testing.T) {
-	selector := NewAdaptiveSelector(1)
+	selector := NewAdaptiveSelector(1, block.BlockCodecSmallest)
 	values := make([]int16, 1024)
 	for i := range values {
 		values[i] = int16(i / 8)
@@ -66,12 +80,21 @@ func TestAdaptiveChunkChoiceIncludesShapeAndRate(t *testing.T) {
 }
 
 func TestAdaptiveChunkChoiceCacheIsBounded(t *testing.T) {
-	selector := NewAdaptiveSelector(1)
+	selector := NewAdaptiveSelector(1, block.BlockCodecSmallest)
 	for i := 1; i <= maxChunkChoices+32; i++ {
 		key := chunkKey(uint64(i), wire.DataTypeADC_RAW_INT16, 1, 256)
-		selector.observeChunk(key, signalProfile{}, wire.AlgoNone, false, 2, 4)
+		selector.observeChunk(key, SignalProfile{}, wire.AlgoNone, wire.AlgoNone, false, 2, 2, 4, EncodingPlan{})
 	}
 	require.Len(t, selector.chunks, maxChunkChoices)
+}
+
+func TestAdaptiveBundleChoiceCacheIsBounded(t *testing.T) {
+	selector := NewAdaptiveSelector(1, block.BlockCodecSmallest)
+	for i := 1; i <= maxBundleChoices+32; i++ {
+		key := bundleChoiceKey{dataType: wire.DataTypeADC_RAW_INT16, count: 2, samples: i, channelHash: uint64(i)}
+		selector.observeBundle(key, SignalProfile{}, wire.AlgoNone, false, 0, 100)
+	}
+	require.Len(t, selector.bundles, maxBundleChoices)
 }
 
 func TestCachedPCMUsesRawSafetyBaseline(t *testing.T) {
@@ -92,7 +115,7 @@ func TestBundleProfileDetectsCrossChannelSimilarity(t *testing.T) {
 }
 
 func TestAdaptiveBundleExploresThenReusesWinner(t *testing.T) {
-	selector := NewAdaptiveSelector(1)
+	selector := NewAdaptiveSelector(1, block.BlockCodecSmallest)
 	ids, channels := correlatedInt16Bundle(4, 4096)
 
 	_, decided, err := selector.TryCachedBundleInt16(ids, channels, 500, int(^uint(0)>>1))
@@ -117,7 +140,7 @@ func TestAdaptiveBundleExploresThenReusesWinner(t *testing.T) {
 }
 
 func TestAdaptiveBundleCachesSeparateWinnerWhenSpaceBudgetIsTooSmall(t *testing.T) {
-	selector := NewAdaptiveSelector(1)
+	selector := NewAdaptiveSelector(1, block.BlockCodecSmallest)
 	ids, channels := correlatedInt16Bundle(4, 1024)
 
 	result, err := selector.ExploreBundleInt16(ids, channels, 250, 1)
@@ -134,20 +157,21 @@ func TestAdaptiveBundleCachesSeparateWinnerWhenSpaceBudgetIsTooSmall(t *testing.
 	require.Equal(t, uint32(2), selector.bundles[key].uses)
 }
 
-func TestAdaptiveBundleRejectsCachedWinnerAgainstCurrentBudget(t *testing.T) {
-	selector := NewAdaptiveSelector(1)
+func TestAdaptiveBundleReplansCachedWinnerAgainstCurrentBudget(t *testing.T) {
+	selector := NewAdaptiveSelector(1, block.BlockCodecSmallest)
 	ids, channels := correlatedInt16Bundle(4, 2048)
 	first, err := selector.ExploreBundleInt16(ids, channels, 500, int(^uint(0)>>1))
 	require.NoError(t, err)
 	require.True(t, first.Used)
 
-	_, decided, err := selector.TryCachedBundleInt16(ids, channels, 500, len(first.Payload))
+	result, decided, err := selector.TryCachedBundleInt16(ids, channels, 500, len(first.Payload))
 	require.NoError(t, err)
-	require.False(t, decided)
+	require.True(t, decided)
+	require.False(t, result.Used)
 }
 
 func TestAdaptiveBundleInvalidatesNegativeCacheWhenBudgetDrifts(t *testing.T) {
-	selector := NewAdaptiveSelector(1)
+	selector := NewAdaptiveSelector(1, block.BlockCodecSmallest)
 	ids, channels := correlatedInt16Bundle(4, 1024)
 	_, err := selector.ExploreBundleInt16(ids, channels, 250, 100)
 	require.NoError(t, err)
@@ -157,26 +181,22 @@ func TestAdaptiveBundleInvalidatesNegativeCacheWhenBudgetDrifts(t *testing.T) {
 	require.False(t, decided)
 }
 
-func TestAdaptiveBundleFallsBackFromInvalidCachedCodec(t *testing.T) {
-	selector := NewAdaptiveSelector(1)
+func TestAdaptiveBundleReplansFromInvalidCachedCodec(t *testing.T) {
+	selector := NewAdaptiveSelector(1, block.BlockCodecSmallest)
 	ids, channels := correlatedInt16Bundle(3, 2048)
 	key := bundleKey(wire.DataTypeADC_RAW_INT16, ids, len(channels[0]), 1000)
 	selector.bundles[key] = adaptiveChoice{algo: wire.Algo(255), profile: profileBundle(channels), uses: 1}
 
-	_, decided, err := selector.TryCachedBundleInt16(ids, channels, 1000, int(^uint(0)>>1))
+	result, decided, err := selector.TryCachedBundleInt16(ids, channels, 1000, int(^uint(0)>>1))
 	require.NoError(t, err)
-	require.False(t, decided)
-	require.Equal(t, uint32(1), selector.bundles[key].uses)
-
-	result, err := selector.ExploreBundleInt16(ids, channels, 1000, int(^uint(0)>>1))
-	require.NoError(t, err)
+	require.True(t, decided)
 	require.True(t, result.Used)
 	require.NotEqual(t, wire.Algo(255), selector.bundles[key].algo)
 	require.Equal(t, uint32(2), selector.bundles[key].uses)
 }
 
 func TestAdaptiveBundleAuditsCachedChoicePeriodically(t *testing.T) {
-	selector := NewAdaptiveSelector(1)
+	selector := NewAdaptiveSelector(1, block.BlockCodecSmallest)
 	ids, channels := correlatedInt16Bundle(2, 1024)
 	key := bundleKey(wire.DataTypeADC_RAW_INT16, ids, len(channels[0]), 200)
 	selector.bundles[key] = adaptiveChoice{algo: wire.AlgoMultiChannelRice, profile: profileBundle(channels), uses: 31, nextAudit: 31}
@@ -194,8 +214,16 @@ func TestAuditIntervalTracksWinnerMargin(t *testing.T) {
 	require.Equal(t, uint32(1024), auditInterval(800, 1000))
 }
 
+func TestBalancedChunkAuditIntervalIsCappedAndJittered(t *testing.T) {
+	balanced := chunkAuditIntervalWithJitter(800, 1000, SelectionBalanced, 7)
+	require.GreaterOrEqual(t, balanced, uint32(balancedMaxChunkAuditInterval))
+	require.LessOrEqual(t, balanced, uint32(balancedMaxChunkAuditInterval+balancedMaxChunkAuditInterval/8))
+	require.Greater(t, chunkAuditIntervalWithJitter(800, 1000, SelectionSmallest, 7), balanced)
+	require.Equal(t, auditIntervalWithJitter(970, 1000, 7), chunkAuditIntervalWithJitter(970, 1000, SelectionBalanced, 7))
+}
+
 func TestAdaptiveChunkStoresDynamicAuditDeadline(t *testing.T) {
-	selector := NewAdaptiveSelector(1)
+	selector := NewAdaptiveSelector(1, block.BlockCodecSmallest)
 	values := make([]int16, 2048)
 	for i := range values {
 		values[i] = int16(i / 8)

@@ -36,5 +36,7 @@ func AlgoConstants() []NamedConstant {
 		{"ALGO_PREDICTIVE_RICE", uint8(AlgoPredictiveRice)},
 		{"ALGO_UV_QUANTIZE", uint8(AlgoUVQuantize)},
 		{"ALGO_ADAPTIVE_PCM", uint8(AlgoAdaptivePCM)},
+		{"ALGO_LPC_RICE", uint8(AlgoLPCRice)},
+		{"ALGO_SHARED_HUFFMAN", uint8(AlgoSharedHuffman)},
 	}
 }

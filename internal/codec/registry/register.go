@@ -9,8 +9,10 @@ import (
 	sigevents "github.com/eegdb/eegdb-codec/internal/codec/signal/events"
 	"github.com/eegdb/eegdb-codec/internal/codec/signal/framebp"
 	"github.com/eegdb/eegdb-codec/internal/codec/signal/gorilla"
+	"github.com/eegdb/eegdb-codec/internal/codec/signal/lpcrice"
 	"github.com/eegdb/eegdb-codec/internal/codec/signal/raw"
 	"github.com/eegdb/eegdb-codec/internal/codec/signal/rice"
+	"github.com/eegdb/eegdb-codec/internal/codec/signal/sharedhuffman"
 	"github.com/eegdb/eegdb-codec/internal/codec/signal/simple8b"
 	"github.com/eegdb/eegdb-codec/pkg/wire"
 )
@@ -39,6 +41,8 @@ func init() {
 	registerInt16(wire.AlgoNone, raw.DecodeInt16Range)
 	registerInt16(wire.AlgoPredictiveRice, rice.DecodePredictiveRiceInt16Range)
 	registerInt16(wire.AlgoAdaptivePCM, adaptivepcm.DecodeInt16Range)
+	registerInt16(wire.AlgoLPCRice, lpcrice.DecodeInt16Range)
+	registerInt16(wire.AlgoSharedHuffman, sharedhuffman.DecodeInt16Range)
 	registerInt16(wire.AlgoLZ4, func(payload []byte, numSamples, start, end int) ([]int16, error) {
 		inner, innerAlgo, err := block.Unwrap(payload, wire.AlgoLZ4, block.DecodeLimit(numSamples, 4))
 		if err != nil {
@@ -61,6 +65,8 @@ func init() {
 	registerInt32(wire.AlgoPredictiveRice, rice.DecodePredictiveRiceInt32Range)
 	registerInt32(wire.AlgoFrameBitPack, framebp.FrameBitPackDecompressInt32Range)
 	registerInt32(wire.AlgoAdaptivePCM, adaptivepcm.DecodeInt32Range)
+	registerInt32(wire.AlgoLPCRice, lpcrice.DecodeInt32Range)
+	registerInt32(wire.AlgoSharedHuffman, sharedhuffman.DecodeInt24Range)
 	registerInt32(wire.AlgoLZ4, func(payload []byte, numSamples, start, end int) ([]int32, error) {
 		inner, innerAlgo, err := block.Unwrap(payload, wire.AlgoLZ4, block.DecodeLimit(numSamples, 8))
 		if err != nil {

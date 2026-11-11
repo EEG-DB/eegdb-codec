@@ -2,6 +2,10 @@ package block
 
 import (
 	"bytes"
+	"encoding/binary"
+	"fmt"
+	"github.com/pierrec/lz4/v4"
+	"math/rand"
 	"testing"
 
 	"github.com/eegdb/eegdb-codec/pkg/wire"
@@ -29,6 +33,43 @@ func TestWrappedPayloadCarriesInnerAlgorithm(t *testing.T) {
 	}
 }
 
+func TestBestLargePayloadRoundTrip(t *testing.T) {
+	inner := make([]byte, adaptiveExactLimit*4)
+	for index := range inner {
+		inner[index] = byte(index%17 + index/4096%5)
+	}
+	payload, outer, err := Wrap(inner, wire.AlgoDeltaBitPack, BlockCodecSmallest)
+	require.NoError(t, err)
+	require.Contains(t, []wire.Algo{wire.AlgoLZ4, wire.AlgoZstd}, outer)
+
+	decoded, innerAlgo, err := Unwrap(payload, outer, len(inner))
+	require.NoError(t, err)
+	require.Equal(t, wire.AlgoDeltaBitPack, innerAlgo)
+	require.Equal(t, inner, decoded)
+}
+
+func TestLZ4IncompressiblePayloadFallsBack(t *testing.T) {
+	inner := make([]byte, 8192)
+	_, err := rand.New(rand.NewSource(42)).Read(inner)
+	require.NoError(t, err)
+
+	payload, outer, err := Wrap(inner, wire.AlgoDeltaBitPack, BlockCodecLZ4)
+	require.NoError(t, err)
+	require.Equal(t, wire.AlgoDeltaBitPack, outer)
+	require.Equal(t, inner, payload)
+}
+
+func TestBestBlockProbeSamplesWholePayload(t *testing.T) {
+	inner := make([]byte, adaptiveExactLimit*2)
+	for index := range inner {
+		inner[index] = byte(index / adaptiveProbeSize)
+	}
+	probe := adaptiveBlockProbe(inner)
+	require.Len(t, probe, adaptiveProbeSize)
+	require.Equal(t, inner[:adaptiveProbeSize/3], probe[:adaptiveProbeSize/3])
+	require.Equal(t, inner[len(inner)-(adaptiveProbeSize-adaptiveProbeSize/3*2):], probe[adaptiveProbeSize/3*2:])
+}
+
 func TestWrappedPayloadRejectsNestedWrapperAlgorithm(t *testing.T) {
 	inner := bytes.Repeat([]byte{9}, 4096)
 	payload, outer, err := Wrap(inner, wire.AlgoDeltaBitPack, BlockCodecZstd)
@@ -37,4 +78,56 @@ func TestWrappedPayloadRejectsNestedWrapperAlgorithm(t *testing.T) {
 	payload[0] = byte(wire.AlgoLZ4)
 	_, _, err = Unwrap(payload, outer, len(inner))
 	require.ErrorContains(t, err, "invalid inner algorithm")
+}
+
+func TestPooledCompressionMatchesLegacyAndOwnsOutput(t *testing.T) {
+	rng := rand.New(rand.NewSource(16))
+	noise := make([]byte, 8192)
+	_, err := rng.Read(noise)
+	require.NoError(t, err)
+	for _, inner := range [][]byte{nil, {1, 2, 3}, bytes.Repeat([]byte{1, 2, 3, 4}, 2048), noise, bytes.Repeat([]byte{7}, maxPooledCompressionSize+1)} {
+		header := make([]byte, HeaderSize)
+		header[0] = byte(wire.AlgoDeltaBitPack)
+		binary.LittleEndian.PutUint32(header[1:], uint32(len(inner)))
+		wantZstd := append(append([]byte(nil), header...), CompressZstdRaw(inner)...)
+		gotZstd := compressZstd(inner, wire.AlgoDeltaBitPack)
+		require.Equal(t, wantZstd, gotZstd)
+		buf := make([]byte, lz4.CompressBlockBound(len(inner)))
+		n, err := lz4.CompressBlock(inner, buf, nil)
+		require.NoError(t, err)
+		gotLZ4, ok, err := compressLZ4(inner, wire.AlgoDeltaBitPack)
+		require.NoError(t, err)
+		require.Equal(t, n > 0, ok)
+		if ok {
+			require.Equal(t, append(append([]byte(nil), header...), buf[:n]...), gotLZ4)
+		}
+		// Overwrite reused scratch with unrelated data, then check prior outputs.
+		_ = compressZstd(noise, wire.AlgoGorillaXOR)
+		_, _, err = compressLZ4(noise, wire.AlgoGorillaXOR)
+		require.NoError(t, err)
+		require.Equal(t, wantZstd, gotZstd)
+		if ok {
+			require.Equal(t, append(append([]byte(nil), header...), buf[:n]...), gotLZ4)
+		}
+		require.LessOrEqual(t, cap(gotZstd), 2*len(gotZstd))
+	}
+}
+
+func TestPooledCompressionConcurrent(t *testing.T) {
+	for worker := 0; worker < 8; worker++ {
+		t.Run(fmt.Sprintf("worker-%d", worker), func(t *testing.T) {
+			t.Parallel()
+			for _, codec := range []BlockCodec{BlockCodecLZ4, BlockCodecZstd} {
+				inner := bytes.Repeat([]byte{byte(worker), 1, 2, 3}, 1024+worker)
+				for i := 0; i < 10; i++ {
+					payload, algo, err := Wrap(inner, wire.AlgoDeltaBitPack, codec)
+					require.NoError(t, err)
+					decoded, innerAlgo, err := Unwrap(payload, algo, len(inner))
+					require.NoError(t, err)
+					require.Equal(t, wire.AlgoDeltaBitPack, innerAlgo)
+					require.Equal(t, inner, decoded)
+				}
+			}
+		})
+	}
 }

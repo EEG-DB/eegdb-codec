@@ -1,4 +1,4 @@
-﻿// Package codec 是 EEGDB 编解码的对外公开 API。
+// Package codec 是 EEGDB 编解码的对外公开 API。
 //
 // 角色：
 //   - 对调用方提供 Encode*/Decode* 入口（PCM、浮点、事件、有损、多通道等）

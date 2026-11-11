@@ -1,0 +1,7 @@
+EEGDB Codec
+Copyright 2026 EEGDB contributors
+
+This product includes WavPack source code and a Go port by Peter McQuillan,
+licensed under the BSD 3-Clause License. Applicable copyright and license
+terms are in internal/codec/format/wavpack/license.txt. The Python wheel
+includes the same text as WAVPACK-LICENSE in its dist-info/licenses directory.

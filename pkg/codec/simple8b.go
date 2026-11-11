@@ -10,9 +10,9 @@ import (
 	"github.com/eegdb/eegdb-codec/pkg/wire"
 )
 
-// EncodeInt64Samples 用 delta-of-delta + Simple8b 压缩 int64，默认 Best 块压缩。
+// EncodeInt64Samples 用 delta-of-delta + Simple8b 压缩 int64，默认 Balanced 块压缩。
 func EncodeInt64Samples(samples []int64) (payload []byte, algo wire.Algo, err error) {
-	return EncodeInt64SamplesWithCodec(samples, BlockCodecBest)
+	return EncodeInt64SamplesWithCodec(samples, BlockCodecBalanced)
 }
 
 // EncodeInt64SamplesWithCodec：信号层 Simple8b → 可选 LZ4/Zstd。
@@ -25,7 +25,7 @@ func EncodeInt64SamplesWithCodec(samples []int64, blockCodec BlockCodec) (payloa
 		return encodeInt64Raw(samples), wire.AlgoNone, nil
 	}
 	p, a, err := block.Wrap(inner, wire.AlgoDeltaOfDeltaS8b, internalBlockCodec(blockCodec))
-	if err == nil && blockCodec == BlockCodecBest {
+	if err == nil && IsAdaptiveBlockCodec(blockCodec) {
 		raw := encodeInt64Raw(samples)
 		if len(raw) < len(p) {
 			return raw, wire.AlgoNone, nil
