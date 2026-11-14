@@ -1,61 +1,42 @@
 # eegdb-codec
 
-EEGDB 的原生压缩与只读解压编解码库。
+本仓库提供 EEG 采样与事件的压缩、解压缩算法。Go 公共 API 在 `pkg/codec`，数据类型与算法号在 `pkg/wire`；`cmd/eegdb-codec` 构建只读解码 C ABI，`python/eegdb_codec` 提供 Python 封装。本库处理传入的样本和字节，不管理数据库文件或网络连接。
 
-本仓库采用 [Apache License 2.0](LICENSE)（SPDX：`Apache-2.0`），允许商业和非商业使用、修改及再分发。许可证也包含贡献者专利授权。再分发时请保留许可证和适用的版权声明，并为修改过的文件保留变更说明。
+许可证：[Apache-2.0](LICENSE)。`internal/codec/format/wavpack/` 的 WavPack 代码使用 BSD 3-Clause，许可文本在该目录。
 
-`internal/codec/format/wavpack/` 包含遵循 BSD 3-Clause 的 WavPack 代码，其许可文本保存在该目录的 `license.txt`。Python wheel 会附带项目及该组件的许可证和 NOTICE 文件。
+## 架构设计
 
-本仓库包含：
+```text
+Go 调用方 / C ABI / Python 封装
+  → pkg/codec（公共编码、解码 API）
+    ├── internal/codec/strategy（编码候选与选择）
+    ├── internal/codec/registry（按算法号路由解码）
+    ├── internal/codec/signal（差分、Rice、Gorilla 等）
+    ├── internal/codec/format（FLAC、WavPack）
+    ├── internal/codec/block（LZ4、Zstd 外层压缩）
+    ├── internal/codec/segment（分段和范围读取）
+    ├── internal/codec/multichannel（通道组编码）
+    └── internal/codec/lossy（量化和有损变换）
+  → pkg/wire（数据类型、算法号、事件定义）
+```
 
-- Go 编解码门面：`pkg/codec`
-- 具体算法实现：`internal/codec/*`
-- 稳定线协议常量与事件类型：`pkg/wire`
-- C ABI 只读解码库：`cmd/eegdb-codec`
-- Python ctypes 封装 wheel：`python/eegdb_codec`
+`pkg/wire` 是编码标识的来源；生成脚本将常量同步到 C/Python。算法实现保留在 `internal/codec`，公共 Go API 不暴露内部包。详见 [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md)。
 
-代码阅读入口：
+## 数据结构与格式
 
-- [代码调用链导读](docs/CODE_CALL_CHAIN.zh-CN.md)
-- [架构说明](docs/ARCHITECTURE.md)
-- [分层说明](docs/LAYERS.md)
+编码产出 **payload + 算法号**，解码还需要数据类型和样本数。这些数据本身不是数据库或 `.edb` 文件。信号算法利用采样的时间相关性，部分结果再由 LZ4/Zstd 包裹；FLAC/WavPack 使用自己的格式路径。分段格式保留独立窗口，便于范围读取。多通道 bundle 包含通道描述与共享编码数据；显式共享 Huffman payload 保存模型及帧目录。格式分层见 [docs/LAYERS.md](docs/LAYERS.md)，共享 Huffman 格式见 [docs/SHARED_HUFFMAN.md](docs/SHARED_HUFFMAN.md)。
 
-Python 客户端只使用原生只读解码能力。数据库写入仍通过 TCP 上传到 EEGDB 主服务。
+## 代码流程
 
-## Build
+1. **编码：** 调用 `pkg/codec` 类型化 API；`strategy` 根据样本和选项评估候选，必要时比较实际编码大小，返回 payload 与 `wire.Algo`。浮点、有损及多通道模式使用各自的候选路径。
+2. **解码：** 调用方提供 payload、算法号、数据类型和样本数；`registry` 分派实现。若存在块压缩，先拆外层，再由信号或格式解码器还原样本。范围接口只返回请求区间。
+3. **跨语言读取：** C ABI 将输入交给 `pkg/codec` 的只读解码路径，Python 通过该 ABI 调用。
+
+## 构建
 
 ```bash
-make test
 make codec-shared
 make codec-wheel
 ```
 
-## EEG codec benchmark
-
-See [BENCHMARK.md](BENCHMARK.md) for the complete benchmark methodology,
-parameter reference, output-field definitions, and interpretation guidance.
-
-The codec benchmark runs with a deterministic EEG-like fixture by default:
-
-```bash
-go test ./test/bench/... -run '^$' -bench BenchmarkEEGCodecs -benchmem
-```
-
-To benchmark a real recording, provide headerless interleaved little-endian
-INT16 samples plus its channel count and sample rate:
-
-```bash
-EEGDB_BENCH_INT16=/data/recording.raw \
-EEGDB_BENCH_CHANNELS=19 \
-EEGDB_BENCH_RATE=256 \
-go test ./test/bench/... -run '^$' -bench BenchmarkEEGCodecs -benchmem
-```
-
-`EEGQuality` reports RMSE, PRD, SNR, correlation, maximum absolute error, and
-relative power error for the delta, theta, alpha, beta, and gamma bands.
-
-Each codec benchmark reports encoding, full all-channel decoding, and a
-one-second range read from the last channel. In addition to Go's `ns/op`,
-`MB/s`, `B/op`, and `allocs/op`, the output includes compression `ratio`,
-`bits/sample`, range `samples/read`, and lossless reconstruction `rmse` and
-`max-error`.
+基准入口与输入格式见 [BENCHMARK.md](docs/BENCHMARK.md)。

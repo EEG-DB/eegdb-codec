@@ -191,7 +191,7 @@ This prediction is heuristic; it cannot guarantee equivalence to exhaustive
 search. Skipped windows use scalar output as the fallback baseline for group
 accounting, so the logged baseline depends on the selected policy. Compare
 absolute archive sizes across policies. Updated numbers and caveats are in
-[SHARED_HUFFMAN_RESULTS.md](SHARED_HUFFMAN_RESULTS.md).
+[SHARED_HUFFMAN_RESULTS.md](../../docs/archive/SHARED_HUFFMAN_RESULTS.md).
 
 Formal SHF1 regression and Go benchmarks use the production API and are separate
 from the experimental archives above:
@@ -231,4 +231,4 @@ cp test/bench/datasets.example.tsv test/bench/datasets.tsv
 BENCH_MANIFEST=test/bench/datasets.tsv make bench-datasets
 ```
 
-See [BENCHMARK.md](../../BENCHMARK.md) for methodology and interpretation.
+See [BENCHMARK.md](../../docs/BENCHMARK.md) for methodology and interpretation.
