@@ -128,9 +128,9 @@ The existing bundle layer still compares complete scalar payloads with bundle
 payloads after shared encoding. Writer comparison also retains an already
 smaller cached scalar result; this currently duplicates some baseline work.
 
-Deploy updated Go/C/Python/storage readers before enabling any writer. No
+Deploy updated Go/C/storage readers before enabling any writer. No
 SSTable layout or C function signature changes are required, but older readers
-do not understand algorithm 0x1D. Regenerate C/Python constants with `make gen`
+do not understand algorithm 0x1D. Regenerate C constants with `make gen`
 and rebuild native libraries/wheels. Publish codec first, then update the
 storage module's pinned codec version before releasing storage. Local paired
 tests use a Go workspace; the published dependency is intentionally not
@@ -143,9 +143,7 @@ SHF1 release claims. Formal real-data results and commands are recorded in
 ## Validation status
 
 Codec package/full-suite tests, race-tested concurrent prepared reads, about
-197,000 fuzz executions in a three-second bounded run, generated C/Python
-constants, native shared-library build and Python/native INT16/INT24 fixture
-decoding passed. Storage SSTable/domain/import suites and new public import
+197,000 fuzz executions in a three-second bounded run, generated C constants and native shared-library build passed. Storage SSTable/domain/import suites and new public import
 option tests passed using the paired local workspace.
 
 The broader storage short suite still has

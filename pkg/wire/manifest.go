@@ -1,6 +1,6 @@
 package wire
 
-// NamedConstant 将生成到 Python/C 的导出名与线协议数值配对。
+// NamedConstant 将生成到 C 的导出名与线协议数值配对。
 // gen/constants 读取这些列表写出 _constants.py 与头文件。
 type NamedConstant struct {
 	Name  string
@@ -19,7 +19,7 @@ func DataTypeConstants() []NamedConstant {
 	}
 }
 
-// AlgoConstants 返回暴露给 Python/C 只读绑定的算法常量。
+// AlgoConstants 返回暴露给 C 只读绑定的算法常量。
 func AlgoConstants() []NamedConstant {
 	return []NamedConstant{
 		{"ALGO_NONE", uint8(AlgoNone)},

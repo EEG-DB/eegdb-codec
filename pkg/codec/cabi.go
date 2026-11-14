@@ -9,7 +9,7 @@ import (
 	"github.com/eegdb/eegdb-codec/pkg/wire"
 )
 
-// C ABI 状态码，由 EEGDBCodecDecode 返回给 C/Python。
+// C ABI 状态码，由 EEGDBCodecDecode 返回给 C。
 const (
 	CABI_OK                = 0 // 成功
 	CABIErrInvalidArgument = 1 // 参数非法（负长度、空指针等）

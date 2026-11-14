@@ -4,7 +4,7 @@ package wire
 //
 // DataType answers "what should the decoded values be?" while Algo answers
 // "which decoder should be used?" A caller must pass both correctly, especially
-// through the C ABI / Python client where the output buffer width depends on it.
+// through the C ABI where the output buffer width depends on it.
 type DataType uint8
 
 const (

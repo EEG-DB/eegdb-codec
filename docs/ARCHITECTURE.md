@@ -1,6 +1,6 @@
 # EEGDB Codec 架构说明
 
-本仓库实现 EEGDB 的**压缩编码 / 解压缩**（读路径为主）。数据写入仍由 EEGDB 服务端通过 TCP 上传 EDF/CDT 完成；Python 客户端只调用本仓库的**只读解码** ABI。
+本仓库实现 EEGDB 的**压缩编码 / 解压缩**（读路径为主）。数据写入仍由 EEGDB 服务端通过 TCP 上传 EDF/CDT 完成；上层语言绑定通过 C ABI 使用只读解码。
 
 ## 一句话心智模型
 
@@ -32,15 +32,14 @@ internal/codec/        算法实现（外部不可 import）
   multichannel/        MultiChannel Rice / Graph Rice bundle 实现
 cmd/eegdb-codec/       C ABI 共享库（c-shared，只读解码）
 api/                   生成的 C 头文件
-python/eegdb_codec/    ctypes Python 封装
-gen/constants/         从 pkg/wire 生成 Python/C 常量
+gen/constants/         从 pkg/wire 生成 C 常量
 test/bench|integration|security/
 ```
 
 ## 依赖方向（只能向下）
 
 ```
-Python / C 调用方
+C ABI 调用方
        ↓
 cmd/eegdb-codec (export.go)     ← 极薄的 //export 桥
        ↓
@@ -53,7 +52,7 @@ pkg/wire                        ← 常量真源（无向上依赖）
 
 规则：
 
-1. `pkg/wire` 零依赖，Go / Python / C 常量都从这里生成。
+1. `pkg/wire` 零依赖，Go / C 常量都从这里生成。
 2. 算法实现只放 `internal/codec/*`。
 3. `pkg/codec` 只做门面：转发 encode 到 strategy/各实现，decode 到 registry。
 4. `strategy.AdaptiveSelector` 统一维护 Best 历史选择与信号漂移判断；SSTable 不维护算法候选表。
@@ -97,7 +96,7 @@ LPC-Rice 胜出后，selector 同时缓存其 EncodingPlan（partition 边界、
 1. 调用方提供：`dataType`、`algo`、`numSamples`、`payload`
 2. Go：`registry.DecodeXxx(algo, …)` 查表调用已注册解码器
 3. 若 `algo` 是 LZ4/Zstd：先 `block.Unwrap`，再解内层信号算法
-4. C/Python：经 C ABI `EEGDBCodecDecode` → `pkg/codec.DecodeRaw` → 同上
+4. C：经 C ABI `EEGDBCodecDecode` → `pkg/codec.DecodeRaw` → 同上
 
 ### 两层压缩长什么样
 
@@ -124,7 +123,7 @@ FLAC / WavPack 是**自包含格式**，一般不再套 LZ4/Zstd。
 | `config.go` | 默认分段时长（秒） |
 | `manifest.go` | 供代码生成的常量列表 |
 
-改常量后必须 `make gen`，同步 Python/C。
+改常量后必须 `make gen`，同步 C。
 
 ### `pkg/codec` — 对外 API
 
@@ -184,16 +183,13 @@ FLAC / WavPack 是**自包含格式**，一般不再套 LZ4/Zstd。
 
 `init()` 里 `registerInt16(algo, fn)` 等；解码只查 map，避免巨型 `switch` 膨胀。
 
-### C ABI / Python
+### C ABI
 
 ```
 make codec-shared  →  bin/libeegdbcodec.so（或 .dylib / .dll）
-make codec-wheel   →  把 so + Python 打成 wheel
 ```
 
 - `cmd/eegdb-codec/export.go`：`EEGDBCodecVersion` / `AlgoSupported` / `Decode`
-- `python/eegdb_codec/_native.py`：ctypes 加载 so，返回 numpy
-- `_constants.py`：**生成文件**，勿手改
 
 ## 常用算法 ID 速查
 
@@ -221,7 +217,6 @@ make gen
 
 会重写：
 
-- `python/eegdb_codec/_constants.py`
 - `api/generated_wire.h`
 - `api/eegdb_codec.h`
 
@@ -251,7 +246,7 @@ make gen
 | 2 signal layer | Done |
 | 3 format + wavpack | Done |
 | 4 registry + facade | Done |
-| 5 C ABI + Python | Done |
+| 5 C ABI | Done |
 | 6 benchmark + docs | Done |
 
 估算质量测试 `TestPCMEstimatorOracleCorpus` 对 LPC 使用生产估算公式，再与穷举实际编码大小比较；避免把 LPC 的精确大小提前提供给估算排序。当前语料是合成样例，不能代表真实 EEG 数据的总体收益。

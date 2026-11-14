@@ -1,4 +1,4 @@
-.PHONY: gen test test-int bench bench-datasets codec-shared codec-wheel clean
+.PHONY: gen test test-int bench bench-datasets codec-shared clean
 
 
 BUILD_DIR=bin
@@ -63,17 +63,9 @@ else
 	GOCACHE=$${GOCACHE:-/tmp/eegdb-codec-gocache} CGO_ENABLED=1 go build -buildvcs=false -buildmode=c-shared -o $(CODEC_SHARED) ./cmd/eegdb-codec
 endif
 
-codec-wheel: codec-shared
-ifeq ($(OS),Windows_NT)
-	$(PS) -File scripts/build-codec-wheel.ps1
-else
-	@chmod +x scripts/build-codec-wheel.sh
-	./scripts/build-codec-wheel.sh
-endif
-
 clean:
 ifeq ($(OS),Windows_NT)
-	$(PS) -Command "Remove-Item -Recurse -Force -ErrorAction SilentlyContinue '$(BUILD_DIR)','dist'; Remove-Item -Force -ErrorAction SilentlyContinue python/eegdb_codec/*.so,python/eegdb_codec/*.dylib,python/eegdb_codec/*.dll,python/eegdb_codec/*.h"
+	$(PS) -Command "Remove-Item -Recurse -Force -ErrorAction SilentlyContinue '$(BUILD_DIR)','dist'"
 else
-	rm -rf $(BUILD_DIR) dist python/eegdb_codec/*.so python/eegdb_codec/*.dylib python/eegdb_codec/*.dll python/eegdb_codec/*.h
+	rm -rf $(BUILD_DIR) dist
 endif

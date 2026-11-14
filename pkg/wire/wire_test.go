@@ -26,21 +26,3 @@ func TestAlgoValues(t *testing.T) {
 		t.Fatalf("LPC Rice: got %#x", wire.AlgoLPCRice)
 	}
 }
-
-func TestManifestMatchesLegacyPythonNames(t *testing.T) {
-	want := map[string]uint8{
-		"DT_INT16":             0x01,
-		"ALGO_NONE":            0x00,
-		"ALGO_PREDICTIVE_RICE": 0x17,
-	}
-	for _, c := range wire.DataTypeConstants() {
-		if v, ok := want[c.Name]; ok && c.Value != v {
-			t.Fatalf("%s: got %#x want %#x", c.Name, c.Value, v)
-		}
-	}
-	for _, c := range wire.AlgoConstants() {
-		if v, ok := want[c.Name]; ok && c.Value != v {
-			t.Fatalf("%s: got %#x want %#x", c.Name, c.Value, v)
-		}
-	}
-}

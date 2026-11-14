@@ -9,7 +9,7 @@ import (
 )
 
 func TestBlockCodecStablePublicIDs(t *testing.T) {
-	// These IDs are part of the public codec API used by C/Python callers and
+	// These IDs are part of the public codec API used by C callers and
 	// transport adapters. Append new codecs; do not reorder existing values.
 	assert.Equal(t, 0, int(BlockCodecLZ4))
 	assert.Equal(t, 1, int(BlockCodecZstd))
