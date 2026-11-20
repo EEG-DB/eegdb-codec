@@ -13,45 +13,55 @@ import (
 //
 // 短窗避免单个大跳变把整块的 bit-width 撑宽。
 func EncodeSegmentedInt16(samples []int16, segmentSize int) ([]byte, error) {
+	return encodeSegmented(samples, segmentSize, 3, 0)
+}
+
+func EncodeSegmentedInt16IfSmaller(samples []int16, segmentSize, maxBytes int) ([]byte, error) {
+	return encodeSegmented(samples, segmentSize, 3, maxBytes)
+}
+
+func encodeSegmented[T ~int16 | ~int32](samples []T, segmentSize, headerSize, maxBytes int) ([]byte, error) {
+	if len(samples) == 0 {
+		return nil, fmt.Errorf("empty samples")
+	}
 	if segmentSize <= 1 {
 		segmentSize = segment.FallbackSamples
 	}
 	if len(samples) <= segmentSize {
-		return DeltaBitPackCompress(samples)
+		width := deltaWidth(samples)
+		if maxBytes > 0 && deltaBlobSize(len(samples), headerSize, width) >= maxBytes {
+			return nil, nil
+		}
+		return appendDelta(nil, samples, headerSize, width), nil
 	}
 
-	type piece struct {
-		n    uint32
-		blob []byte
+	segments := (len(samples)-1)/segmentSize + 1
+	var localWidths [32]uint8
+	widths := localWidths[:0]
+	if segments > len(localWidths) {
+		widths = make([]uint8, 0, segments)
 	}
-	var parts []piece
-	for off := 0; off < len(samples); {
-		end := off + segmentSize
-		if end > len(samples) {
-			end = len(samples)
-		}
-		blob, err := DeltaBitPackCompress(samples[off:end])
-		if err != nil {
-			return nil, err
-		}
-		parts = append(parts, piece{n: uint32(end - off), blob: blob})
-		off = end
-	}
-
 	size := 8
-	for _, p := range parts {
-		size += 4 + len(p.blob)
+	for start := 0; start < len(samples); {
+		end := min(start+segmentSize, len(samples))
+		width := deltaWidth(samples[start:end])
+		widths = append(widths, uint8(width))
+		size += 4 + deltaBlobSize(end-start, headerSize, width)
+		if maxBytes > 0 && size >= maxBytes {
+			return nil, nil
+		}
+		start = end
 	}
+
 	out := make([]byte, 0, size)
 	out = append(out, segment.Magic...)
-	var cnt [4]byte
-	binary.LittleEndian.PutUint32(cnt[:], uint32(len(parts)))
-	out = append(out, cnt[:]...)
-	for _, p := range parts {
-		var n [4]byte
-		binary.LittleEndian.PutUint32(n[:], p.n)
-		out = append(out, n[:]...)
-		out = append(out, p.blob...)
+	out = binary.LittleEndian.AppendUint32(out, uint32(segments))
+	start := 0
+	for _, width := range widths {
+		end := min(start+segmentSize, len(samples))
+		out = binary.LittleEndian.AppendUint32(out, uint32(end-start))
+		out = appendDelta(out, samples[start:end], headerSize, uint(width))
+		start = end
 	}
 	return out, nil
 }
@@ -124,47 +134,11 @@ func DecodeSegmentedInt16Range(data []byte, numSamples, start, end int) ([]int16
 }
 
 func EncodeSegmentedInt32(samples []int32, segmentSize int) ([]byte, error) {
-	if segmentSize <= 1 {
-		segmentSize = segment.FallbackSamples
-	}
-	if len(samples) <= segmentSize {
-		return DeltaBitPackCompressInt32(samples)
-	}
+	return encodeSegmented(samples, segmentSize, 5, 0)
+}
 
-	type piece struct {
-		n    uint32
-		blob []byte
-	}
-	var parts []piece
-	for off := 0; off < len(samples); {
-		end := off + segmentSize
-		if end > len(samples) {
-			end = len(samples)
-		}
-		blob, err := DeltaBitPackCompressInt32(samples[off:end])
-		if err != nil {
-			return nil, err
-		}
-		parts = append(parts, piece{n: uint32(end - off), blob: blob})
-		off = end
-	}
-
-	size := 8
-	for _, p := range parts {
-		size += 4 + len(p.blob)
-	}
-	out := make([]byte, 0, size)
-	out = append(out, segment.Magic...)
-	var cnt [4]byte
-	binary.LittleEndian.PutUint32(cnt[:], uint32(len(parts)))
-	out = append(out, cnt[:]...)
-	for _, p := range parts {
-		var n [4]byte
-		binary.LittleEndian.PutUint32(n[:], p.n)
-		out = append(out, n[:]...)
-		out = append(out, p.blob...)
-	}
-	return out, nil
+func EncodeSegmentedInt32IfSmaller(samples []int32, segmentSize, maxBytes int) ([]byte, error) {
+	return encodeSegmented(samples, segmentSize, 5, maxBytes)
 }
 
 func DecodeSegmentedInt32(data []byte, numSamples int) ([]int32, error) {

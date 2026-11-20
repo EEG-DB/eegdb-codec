@@ -100,7 +100,7 @@ func encodeGraphRiceFrame(channels [][]int32, channelIDs []uint16, bits uint8, s
 	}
 
 	var err error
-	var encoder rice.Int32Encoder
+	var encoder rice.Encoder
 	payloads[0], err = encoder.EncodeIfSmaller(channels[0], 0)
 	if err != nil {
 		return nil, err

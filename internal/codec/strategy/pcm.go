@@ -100,10 +100,7 @@ func encodeInt16AdaptiveEstimated(samples []int16, sampleRate, segmentDurationSe
 				if err != nil {
 					return nil, 0, err
 				}
-				if policy == SelectionBalanced {
-					return delta, wire.AlgoDeltaBitPack, nil
-				}
-				return block.Wrap(delta, wire.AlgoDeltaBitPack, adaptiveBlockCodec(policy))
+				return wrapAdaptiveDelta(delta, policy, profile, len(samples))
 			}
 		case wire.AlgoPredictiveRice:
 			plan.encode = func() ([]byte, wire.Algo, error) {
@@ -163,10 +160,7 @@ func encodeInt32AdaptiveEstimated(samples []int32, sampleRate, segmentDurationSe
 				if err != nil {
 					return nil, 0, err
 				}
-				if policy == SelectionBalanced {
-					return delta, wire.AlgoDeltaBitPack, nil
-				}
-				return block.Wrap(delta, wire.AlgoDeltaBitPack, adaptiveBlockCodec(policy))
+				return wrapAdaptiveDelta(delta, policy, profile, len(samples))
 			}
 		case wire.AlgoPredictiveRice:
 			plan.encode = func() ([]byte, wire.Algo, error) {
@@ -208,8 +202,29 @@ func encodeInt32AdaptiveEstimated(samples []int32, sampleRate, segmentDurationSe
 	return encodeEstimatedPCMPlans(plans, policy, preferred)
 }
 
-func applyPCMPolicyEstimates(estimates []payloadEstimate, profile SignalProfile, sampleCount, segmentSamples, sampleBytes int, policy SelectionMode) []payloadEstimate {
+// A cheap signal profile limits Zstd trials to chunks whose residuals repeat
+// or change slowly. A delta with zero bits is already optimally packed.
+func balancedDeltaMayBenefit(profile SignalProfile, sampleCount int) bool {
+	return sampleCount >= 512 && profile.deltaBits != 0 &&
+		(profile.deltaRepeatPermille >= 250 || profile.secondRatioPermille <= 750)
+}
+
+func wrapAdaptiveDelta(delta []byte, policy SelectionMode, profile SignalProfile, sampleCount int) ([]byte, wire.Algo, error) {
 	if policy != SelectionBalanced {
+		return block.Wrap(delta, wire.AlgoDeltaBitPack, adaptiveBlockCodec(policy))
+	}
+	if len(delta) < 128 || !balancedDeltaMayBenefit(profile, sampleCount) {
+		return delta, wire.AlgoDeltaBitPack, nil
+	}
+	payload, algo, err := block.Wrap(delta, wire.AlgoDeltaBitPack, block.BlockCodecZstd)
+	if err != nil || worthwhileUpgrade(len(delta), len(payload), candidateCost(wire.AlgoDeltaBitPack), candidateCost(algo)) {
+		return payload, algo, err
+	}
+	return delta, wire.AlgoDeltaBitPack, nil
+}
+
+func applyPCMPolicyEstimates(estimates []payloadEstimate, profile SignalProfile, sampleCount, segmentSamples, sampleBytes int, policy SelectionMode) []payloadEstimate {
+	if policy != SelectionBalanced || balancedDeltaMayBenefit(profile, sampleCount) {
 		return estimates
 	}
 	for index := range estimates {

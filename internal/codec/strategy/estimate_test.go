@@ -48,8 +48,8 @@ func TestDeltaEstimateUsesSegmentBitWidths(t *testing.T) {
 	require.Equal(t, uint8(2), profile.segmentDeltaMeanBits)
 }
 
-func TestBalancedDeltaEstimateUsesSignalLayerPayload(t *testing.T) {
-	values := make([]int16, 1024)
+func TestBalancedDeltaEstimateUsesSignalLayerForShortChunks(t *testing.T) {
+	values := make([]int16, 256)
 	for i := range values {
 		values[i] = int16(i / 8)
 	}

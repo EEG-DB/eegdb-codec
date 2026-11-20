@@ -67,18 +67,35 @@ func DecodePredictiveRiceInt32Range(payload []byte, numSamples, start, end int) 
 	return decodePredictiveRice(payload, numSamples, start, end)
 }
 
-// Int32Encoder reuses analysis buffers across independent encoding attempts.
+// Encoder reuses analysis buffers across independent encoding attempts.
 // It is intended for serial candidate searches and is not safe for concurrent use.
 // Returned payloads own their storage and remain valid after the next call.
-type Int32Encoder struct {
+type Encoder struct {
 	analyzer riceAnalyzer
+	widened  []int32
 }
 
 // EncodeIfSmaller emits a payload only when its exact size is below maxBytes.
 // A nonpositive limit always emits the payload; nil with no error means that
 // the candidate did not improve the limit. Rejected candidates are not encoded.
-func (encoder *Int32Encoder) EncodeIfSmaller(samples []int32, maxBytes int) ([]byte, error) {
-	plan, err := encoder.analyzer.prepareLimited(samples, 31, maxBytes)
+func (encoder *Encoder) EncodeIfSmaller(samples []int32, maxBytes int) ([]byte, error) {
+	return encoder.encodeIfSmaller(samples, 31, maxBytes)
+}
+
+// EncodeInt16IfSmaller applies the same byte limit with INT16 predictor parameters.
+func (encoder *Encoder) EncodeInt16IfSmaller(samples []int16, maxBytes int) ([]byte, error) {
+	if cap(encoder.widened) < len(samples) {
+		encoder.widened = make([]int32, len(samples))
+	}
+	values := encoder.widened[:len(samples)]
+	for i, sample := range samples {
+		values[i] = int32(sample)
+	}
+	return encoder.encodeIfSmaller(values, 16, maxBytes)
+}
+
+func (encoder *Encoder) encodeIfSmaller(samples []int32, maxK uint8, maxBytes int) ([]byte, error) {
+	plan, err := encoder.analyzer.prepareLimited(samples, maxK, maxBytes)
 	if err != nil {
 		return nil, err
 	}

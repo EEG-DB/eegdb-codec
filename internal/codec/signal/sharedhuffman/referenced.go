@@ -63,23 +63,34 @@ func ParseReusableModel(data []byte, bits int) (*ReusableModel, error) {
 // enclosing container. SHR1 is deliberately not accepted by the ordinary
 // registry decoder because model lookup is context-dependent.
 func EncodeReferenced(samples []int32, bits, frameSamples int, modelBytes []byte, modelID uint32) ([]byte, error) {
-	if len(samples) < 1 || len(samples) > MaxSamples || (bits != 16 && bits != 24) || frameSamples < 1 || frameSamples > MaxFrameSamples || modelID == 0 {
+	model, err := ParseReusableModel(modelBytes, bits)
+	if err != nil {
+		return nil, err
+	}
+	return model.EncodeReferenced(samples, frameSamples, modelID)
+}
+
+// EncodeReferenced uses the already validated dictionary for another chunk.
+func (m *ReusableModel) EncodeReferenced(samples []int32, frameSamples int, modelID uint32) ([]byte, error) {
+	if len(samples) < 1 || len(samples) > MaxSamples || frameSamples < 1 || frameSamples > MaxFrameSamples || modelID == 0 {
 		return nil, fmt.Errorf("invalid referenced shared Huffman input")
 	}
+	bits := m.bits
 	for _, value := range samples {
 		if int64(value) < -(int64(1)<<(bits-1)) || int64(value) >= int64(1)<<(bits-1) {
 			return nil, fmt.Errorf("referenced shared Huffman input out of range")
 		}
 	}
-	m, err := parseModel(modelBytes, bits)
+	frames, err := encodeFrames(samples, m.inner, bits, frameSamples)
 	if err != nil {
 		return nil, err
 	}
-	frames, err := encodeFrames(samples, m, bits, frameSamples)
-	if err != nil {
-		return nil, err
+	directorySize := headerSize + entrySize*len(frames)
+	size := directorySize + 4
+	for _, frame := range frames {
+		size += len(frame.body)
 	}
-	out := make([]byte, headerSize+entrySize*len(frames))
+	out := make([]byte, directorySize, size)
 	copy(out, "SHR1")
 	out[4] = byte(bits)
 	binary.LittleEndian.PutUint32(out[8:], uint32(len(samples)))

@@ -29,6 +29,9 @@ type SharedHuffmanModel struct {
 }
 
 func TrainInt16SharedHuffmanModel(samples []int16, trainingSamples int) (*SharedHuffmanModel, error) {
+	if trainingSamples > 0 && trainingSamples < len(samples) {
+		samples = samples[:trainingSamples]
+	}
 	values := make([]int32, len(samples))
 	for i, value := range samples {
 		values[i] = int32(value)
@@ -37,7 +40,7 @@ func TrainInt16SharedHuffmanModel(samples []int16, trainingSamples int) (*Shared
 	if err != nil {
 		return nil, err
 	}
-	return &SharedHuffmanModel{data: data, bits: 16}, nil
+	return ParseSharedHuffmanModel(data, wire.DataTypeADC_RAW_INT16)
 }
 
 func TrainInt24SharedHuffmanModel(samples []int32, trainingSamples int) (*SharedHuffmanModel, error) {
@@ -45,14 +48,11 @@ func TrainInt24SharedHuffmanModel(samples []int32, trainingSamples int) (*Shared
 	if err != nil {
 		return nil, err
 	}
-	return &SharedHuffmanModel{data: data, bits: 24}, nil
+	return ParseSharedHuffmanModel(data, wire.DataTypeADC_RAW_INT24)
 }
 
 func ParseSharedHuffmanModel(data []byte, dataType wire.DataType) (*SharedHuffmanModel, error) {
 	bits := sharedHuffmanBits(dataType)
-	if err := sharedhuffman.ValidateModel(data, bits); err != nil {
-		return nil, err
-	}
 	parsed, err := sharedhuffman.ParseReusableModel(data, bits)
 	if err != nil {
 		return nil, err
@@ -75,14 +75,14 @@ func EncodeInt16SharedHuffmanReferenced(samples []int16, options SharedHuffmanOp
 	for i, value := range samples {
 		values[i] = int32(value)
 	}
-	return sharedhuffman.EncodeReferenced(values, 16, options.FrameSamples, model.data, modelID)
+	return model.parsed.EncodeReferenced(values, options.FrameSamples, modelID)
 }
 
 func EncodeInt24SharedHuffmanReferenced(samples []int32, options SharedHuffmanOptions, model *SharedHuffmanModel, modelID uint32) ([]byte, error) {
 	if model == nil || model.bits != 24 {
 		return nil, fmt.Errorf("shared Huffman model type mismatch")
 	}
-	return sharedhuffman.EncodeReferenced(samples, 24, options.FrameSamples, model.data, modelID)
+	return model.parsed.EncodeReferenced(samples, options.FrameSamples, modelID)
 }
 
 // EncodeInt16SharedHuffman returns the smaller of a full SHF1 payload (model,

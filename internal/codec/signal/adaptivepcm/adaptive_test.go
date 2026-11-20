@@ -51,7 +51,7 @@ func TestPatchedBitPackSparseExceptions(t *testing.T) {
 	}
 	samples[200] += 500000
 	samples[201] -= 500000
-	payload := encodePatched(samples, 25)
+	payload := encodePatched(samples, analyzePatched(samples, 25))
 	got, err := decodePatched(payload, len(samples))
 	require.NoError(t, err)
 	require.Equal(t, samples, got)
@@ -67,10 +67,12 @@ func TestFrameSizeEstimatesMatchEncodedPayloads(t *testing.T) {
 	delta16, err := deltabp.DeltaBitPackCompress(values16)
 	require.NoError(t, err)
 	require.Equal(t, len(delta16), deltaFrameSize(values16, 2))
-	require.Equal(t, len(encodePatched(int16ToInt32(values16), 17)), patchedFrameSizeInt16(values16, 17))
+	patch16 := analyzePatched(values16, 17)
+	require.Equal(t, len(encodePatched(values16, patch16)), patch16.size)
 
 	delta32, err := deltabp.DeltaBitPackCompressInt32(values32)
 	require.NoError(t, err)
 	require.Equal(t, len(delta32), deltaFrameSize(values32, 4))
-	require.Equal(t, len(encodePatched(values32, 25)), patchedFrameSizeInt32(values32, 25))
+	patch32 := analyzePatched(values32, 25)
+	require.Equal(t, len(encodePatched(values32, patch32)), patch32.size)
 }

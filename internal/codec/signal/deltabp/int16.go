@@ -12,95 +12,65 @@ func DeltaBitPackCompress(samples []int16) ([]byte, error) {
 	if len(samples) == 0 {
 		return nil, fmt.Errorf("empty samples")
 	}
-	if len(samples) == 1 {
-		return []byte{byte(samples[0]), byte(samples[0] >> 8), 0}, nil
-	}
+	return appendDelta(nil, samples, 3, deltaWidth(samples)), nil
+}
 
-	// Step 1: Delta encoding
-	deltas := make([]int32, len(samples)-1)
+func deltaWidth[T ~int16 | ~int32](samples []T) uint {
+	var largest uint64
 	for i := 1; i < len(samples); i++ {
-		deltas[i-1] = int32(samples[i]) - int32(samples[i-1])
-	}
-
-	// Step 2: Determine required bit width (signed)
-	maxDelta := int32(0)
-	for _, d := range deltas {
-		if d < 0 {
-			d = -d
+		delta := int64(samples[i]) - int64(samples[i-1])
+		if delta < 0 {
+			delta = -delta
 		}
-		if d > maxDelta {
-			maxDelta = d
-		}
+		largest = max(largest, uint64(delta))
 	}
+	width := uint(bits.Len64(largest))
+	if width != 0 {
+		width++ // Sign bit.
+	}
+	return width
+}
 
-	// For signed deltas, we need 1 extra bit for sign
-	// If all deltas are 0, bitWidth = 0
-	var bitWidth uint8
-	if maxDelta == 0 {
-		bitWidth = 0
+func deltaBlobSize(sampleCount, headerSize int, width uint) int {
+	return headerSize + int((uint64(width)*uint64(sampleCount-1)+7)/8)
+}
+
+// appendDelta packs the little-endian delta stream into its final buffer.
+func appendDelta[T ~int16 | ~int32](out []byte, samples []T, headerSize int, width uint) []byte {
+	offset := len(out)
+	out = append(out, make([]byte, deltaBlobSize(len(samples), headerSize, width))...)
+	header := out[offset : offset+headerSize]
+	if headerSize == 3 {
+		binary.LittleEndian.PutUint16(header, uint16(samples[0]))
 	} else {
-		// Number of bits to represent maxDelta (unsigned)
-		unsignedBits := uint8(bits.Len32(uint32(maxDelta)))
-		// Add 1 bit for sign
-		bitWidth = unsignedBits + 1
-		if bitWidth > 32 {
-			bitWidth = 32
-		}
+		binary.LittleEndian.PutUint32(header, uint32(samples[0]))
+	}
+	header[headerSize-1] = byte(width)
+	if width == 0 {
+		return out
 	}
 
-	// Step 3: Bit-pack deltas
-	// Each delta is stored as signed integer with 'bitWidth' bits
-	totalBits := uint64(bitWidth) * uint64(len(deltas))
-	packedLen := int((totalBits + 7) / 8)
-	packed := make([]byte, packedLen)
-
-	var bitOffset uint64
-	for _, d := range deltas {
-		// Encode signed delta in bitWidth bits (two's complement)
-		var encoded uint32
-		if bitWidth == 32 {
-			encoded = uint32(d)
-		} else {
-			// Mask to bitWidth bits
-			mask := uint32(1<<bitWidth - 1)
-			encoded = uint32(d) & mask
+	packed := out[offset+headerSize:]
+	mask := (uint64(1) << width) - 1
+	var word uint64
+	var used uint
+	writeOffset := 0
+	for i := 1; i < len(samples); i++ {
+		delta := uint64(int64(samples[i])-int64(samples[i-1])) & mask
+		word |= delta << used
+		used += width
+		if used >= 64 {
+			binary.LittleEndian.PutUint64(packed[writeOffset:], word)
+			writeOffset += 8
+			used -= 64
+			word = delta >> (width - used)
 		}
-
-		// Write encoded value starting at bitOffset
-		byteOffset := bitOffset / 8
-		bitInByte := bitOffset % 8
-
-		// Write up to bitWidth bits across byte boundaries
-		remainingBits := uint8(bitWidth)
-		valueShift := uint8(0)
-
-		for remainingBits > 0 {
-			availBits := 8 - uint8(bitInByte)
-			writeBits := remainingBits
-			if writeBits > availBits {
-				writeBits = availBits
-			}
-
-			mask := uint32(1<<writeBits - 1)
-			valuePart := (encoded >> valueShift) & mask
-			packed[byteOffset] |= byte(valuePart << uint8(bitInByte))
-
-			remainingBits -= writeBits
-			valueShift += writeBits
-			byteOffset++
-			bitInByte = 0
-		}
-
-		bitOffset += uint64(bitWidth)
 	}
-
-	// Assemble output: FirstValue(2) + BitWidth(1) + PackedData
-	result := make([]byte, 3+packedLen)
-	binary.LittleEndian.PutUint16(result[0:2], uint16(samples[0]))
-	result[2] = bitWidth
-	copy(result[3:], packed)
-
-	return result, nil
+	for ; writeOffset < len(packed); writeOffset++ {
+		packed[writeOffset] = byte(word)
+		word >>= 8
+	}
+	return out
 }
 
 // DeltaBitPackDecompress decompresses data compressed by DeltaBitPackCompress.

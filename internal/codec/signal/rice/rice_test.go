@@ -309,7 +309,7 @@ func TestRiceKMatchesExhaustiveSearch(t *testing.T) {
 }
 
 func TestInt32EncoderReuseAndSizeLimit(t *testing.T) {
-	var encoder Int32Encoder
+	var encoder Encoder
 	var previous, saved []byte
 	for _, count := range []int{1, 257, 5000, 31, 2049, 256} {
 		samples := make([]int32, count)
@@ -440,7 +440,7 @@ func TestRiceSizeAnalysisMatchesLegacyPredictors(t *testing.T) {
 }
 
 func TestLimitedRiceAnalysisPreservesExactSelection(t *testing.T) {
-	var encoder Int32Encoder
+	var encoder Encoder
 	for _, count := range []int{1, 2, 255, 256, 257, 513, 1025, 2049, 4097} {
 		for mode := 0; mode < 3; mode++ {
 			samples := make([]int32, count)

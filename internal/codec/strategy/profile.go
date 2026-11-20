@@ -79,9 +79,6 @@ func profileIndexedValuesWithBudget(sampleCount, segmentSamples, maxTransitions,
 	var sampledSegmentIDs [maxProfileWindows]int
 	var sampledSegmentBits [maxProfileWindows]uint8
 	sampledSegments := 0
-	for index := range sampledSegmentIDs {
-		sampledSegmentIDs[index] = -1
-	}
 
 	visitWindow := func(first, end int) {
 		previousValue := valueAt(first - 1)
@@ -91,11 +88,9 @@ func profileIndexedValuesWithBudget(sampleCount, segmentSamples, maxTransitions,
 		if previousValue > maxValue {
 			maxValue = previousValue
 		}
-		var previousDelta int64
-		var previousPreviousValue, previousPreviousPreviousValue int64
-		havePreviousDelta := false
-		havePreviousPreviousValue := false
-		havePreviousPreviousPreviousValue := false
+		var previousDelta, previousSecond int64
+		segmentID := first / segmentSamples
+		segmentStart := segmentID * segmentSamples
 		for i := first; i < end; i++ {
 			value := valueAt(i)
 			if value < minValue {
@@ -117,24 +112,18 @@ func profileIndexedValuesWithBudget(sampleCount, segmentSamples, maxTransitions,
 			deltaHistogram[width]++
 			// Segmented Delta starts each segment from an absolute value, so the
 			// transition crossing a segment boundary is not part of its bit-pack.
-			if i%segmentSamples != 0 {
-				segmentID := i / segmentSamples
+			if i-segmentStart == segmentSamples {
+				segmentStart, segmentID = i, segmentID+1
+			}
+			if i != segmentStart {
 				updateSampledSegmentWidth(sampledSegmentIDs[:], sampledSegmentBits[:], &sampledSegments, segmentID, signedBitWidth(width))
 			}
-			predictions := [4]int64{previousValue, previousValue, 0, previousValue}
-			if havePreviousPreviousValue {
-				predictions[1] = 2*previousValue - previousPreviousValue
-				predictions[3] = predictions[1]
-			}
-			if havePreviousPreviousPreviousValue {
-				predictions[3] = 3*previousValue - 3*previousPreviousValue + previousPreviousPreviousValue
-			}
-			for predictor, prediction := range predictions[:ricePredictors] {
-				riceResidualSums[predictor] += zigZag64(value - prediction)
-			}
-			riceCount++
-			if havePreviousDelta {
-				second := abs64(delta - previousDelta)
+
+			riceResidualSums[0] += zigZag64(delta)
+			secondDelta := delta
+			if i > first {
+				secondDelta -= previousDelta
+				second := abs64(secondDelta)
 				if second > maxSecond {
 					maxSecond = second
 				}
@@ -142,9 +131,21 @@ func profileIndexedValuesWithBudget(sampleCount, segmentSamples, maxTransitions,
 				secondHistogram[bits.Len64(second)]++
 				secondCount++
 			}
-			previousPreviousPreviousValue, havePreviousPreviousPreviousValue = previousPreviousValue, havePreviousPreviousValue
-			previousPreviousValue, havePreviousPreviousValue = previousValue, true
-			previousValue, previousDelta, havePreviousDelta = value, delta, true
+			if ricePredictors >= 2 {
+				riceResidualSums[1] += zigZag64(secondDelta)
+			}
+			if ricePredictors >= 3 {
+				riceResidualSums[2] += zigZag64(value)
+			}
+			if ricePredictors == 4 {
+				residual := secondDelta
+				if i-first >= 2 {
+					residual -= previousSecond
+				}
+				riceResidualSums[3] += zigZag64(residual)
+			}
+			riceCount++
+			previousValue, previousDelta, previousSecond = value, delta, secondDelta
 			count++
 		}
 	}
@@ -233,13 +234,10 @@ func profileNeedsRefinement(profile SignalProfile, sampleCount, segmentSamples, 
 }
 
 func updateSampledSegmentWidth(ids []int, widths []uint8, count *int, id int, width uint8) {
-	for index := 0; index < *count; index++ {
-		if ids[index] == id {
-			if width > widths[index] {
-				widths[index] = width
-			}
-			return
-		}
+	// Sample windows visit segment IDs in increasing order.
+	if last := *count - 1; last >= 0 && ids[last] == id {
+		widths[last] = max(widths[last], width)
+		return
 	}
 	if *count < len(ids) {
 		ids[*count], widths[*count] = id, width

@@ -41,48 +41,49 @@ func normalizedFrameSize(n int) int {
 
 // EncodeInt16 encodes int16 samples as independently selectable frames.
 func EncodeInt16(samples []int16, frameSize int) ([]byte, error) {
-	if len(samples) == 0 {
-		return nil, fmt.Errorf("adaptive pcm: empty int16 samples")
-	}
-	frameSize = normalizedFrameSize(frameSize)
-	out := newContainer(magic16, len(samples), (len(samples)+frameSize-1)/frameSize)
-	for start := 0; start < len(samples); start += frameSize {
-		end := min(start+frameSize, len(samples))
-		part := samples[start:end]
-		riceSize, err := rice.PredictiveRiceInt16Size(part)
-		if err != nil {
-			return nil, err
-		}
-		kind := smallestFrameKind(deltaFrameSize(part, 2), riceSize, patchedFrameSizeInt16(part, 17))
-		best, err := encodeInt16Frame(part, kind)
-		if err != nil {
-			return nil, err
-		}
-		out = appendFrame(out, best, len(part))
-	}
-	return out, nil
+	var encoder rice.Encoder
+	return encodeFrames(samples, frameSize, magic16, 2, 17, encoder.EncodeInt16IfSmaller, deltabp.DeltaBitPackCompress)
 }
 
 // EncodeInt32 encodes int24-domain samples carried in int32.
 func EncodeInt32(samples []int32, frameSize int) ([]byte, error) {
+	var encoder rice.Encoder
+	return encodeFrames(samples, frameSize, magic24, 4, 25, encoder.EncodeIfSmaller, deltabp.DeltaBitPackCompressInt32)
+}
+
+func encodeFrames[T ~int16 | ~int32](samples []T, frameSize int, magic string, sampleBytes, maxWidth int, encodeRice func([]T, int) ([]byte, error), encodeDelta func([]T) ([]byte, error)) ([]byte, error) {
 	if len(samples) == 0 {
-		return nil, fmt.Errorf("adaptive pcm: empty int32 samples")
+		return nil, fmt.Errorf("adaptive pcm: empty samples")
 	}
 	frameSize = normalizedFrameSize(frameSize)
-	out := newContainer(magic24, len(samples), (len(samples)+frameSize-1)/frameSize)
+	out := newContainer(magic, len(samples), (len(samples)+frameSize-1)/frameSize)
 	for start := 0; start < len(samples); start += frameSize {
 		end := min(start+frameSize, len(samples))
 		part := samples[start:end]
-		riceSize, err := rice.PredictiveRiceInt32Size(part)
+		deltaBytes := deltaFrameSize(part, sampleBytes)
+		patch := analyzePatched(part, maxWidth)
+		limit := deltaBytes
+		if patch.size < deltaBytes {
+			limit = patch.size + 1 // Rice wins a tie with patched, Delta wins a tie with Rice.
+		}
+		payload, err := encodeRice(part, limit)
 		if err != nil {
 			return nil, err
 		}
-		kind := smallestFrameKind(deltaFrameSize(part, 4), riceSize, patchedFrameSizeInt32(part, 25))
-		best, err := encodeInt32Frame(part, kind)
-		if err != nil {
-			return nil, err
+		kind := frameRice
+		if payload == nil {
+			if patch.size < deltaBytes {
+				kind = framePatched
+				payload = encodePatched(part, patch)
+			} else {
+				kind = frameDelta
+				payload, err = encodeDelta(part)
+				if err != nil {
+					return nil, err
+				}
+			}
 		}
-		out = appendFrame(out, best, len(part))
+		out = appendFrame(out, frameCandidate{kind: kind, payload: payload}, len(part))
 	}
 	return out, nil
 }
@@ -93,47 +94,6 @@ func newContainer(magic string, samples, frames int) []byte {
 	binary.LittleEndian.PutUint32(out[4:8], uint32(samples))
 	binary.LittleEndian.PutUint32(out[8:12], uint32(frames))
 	return out
-}
-
-func smallestFrameKind(deltaSize, riceSize, patchedSize int) byte {
-	kind, size := byte(frameDelta), deltaSize
-	if riceSize < size {
-		kind, size = frameRice, riceSize
-	}
-	if patchedSize < size {
-		kind = framePatched
-	}
-	return kind
-}
-
-func encodeInt16Frame(samples []int16, kind byte) (frameCandidate, error) {
-	switch kind {
-	case frameDelta:
-		payload, err := deltabp.DeltaBitPackCompress(samples)
-		return frameCandidate{kind: kind, payload: payload}, err
-	case frameRice:
-		payload, err := rice.EncodePredictiveRiceInt16(samples)
-		return frameCandidate{kind: kind, payload: payload}, err
-	default:
-		values := make([]int32, len(samples))
-		for index, value := range samples {
-			values[index] = int32(value)
-		}
-		return frameCandidate{kind: framePatched, payload: encodePatched(values, 17)}, nil
-	}
-}
-
-func encodeInt32Frame(samples []int32, kind byte) (frameCandidate, error) {
-	switch kind {
-	case frameDelta:
-		payload, err := deltabp.DeltaBitPackCompressInt32(samples)
-		return frameCandidate{kind: kind, payload: payload}, err
-	case frameRice:
-		payload, err := rice.EncodePredictiveRiceInt32(samples)
-		return frameCandidate{kind: kind, payload: payload}, err
-	default:
-		return frameCandidate{kind: framePatched, payload: encodePatched(samples, 25)}, nil
-	}
 }
 
 func appendFrame(out []byte, candidate frameCandidate, count int) []byte {
@@ -233,14 +193,6 @@ func decodeFrame(payload []byte, kind uint8, count int, is16 bool) ([]int32, err
 	}
 }
 
-func int16ToInt32(values []int16) []int32 {
-	out := make([]int32, len(values))
-	for i, value := range values {
-		out[i] = int32(value)
-	}
-	return out
-}
-
 func deltaFrameSize[T ~int16 | ~int32](samples []T, sampleBytes int) int {
 	var maximum uint64
 	for index := 1; index < len(samples); index++ {
@@ -259,44 +211,33 @@ func deltaFrameSize[T ~int16 | ~int32](samples []T, sampleBytes int) int {
 	return sampleBytes + 1 + (max(0, len(samples)-1)*width+7)/8
 }
 
-func patchedFrameSizeInt16(samples []int16, maxWidth int) int {
-	return patchedFrameSize(len(samples), maxWidth, func(index int) int64 {
-		return int64(samples[index]) - int64(samples[index-1])
-	})
+type patchedPlan struct {
+	width      int
+	exceptions int
+	size       int
 }
 
-func patchedFrameSizeInt32(samples []int32, maxWidth int) int {
-	return patchedFrameSize(len(samples), maxWidth, func(index int) int64 {
-		return int64(samples[index]) - int64(samples[index-1])
-	})
-}
-
-func patchedFrameSize(sampleCount, maxWidth int, deltaAt func(int) int64) int {
-	_, _, bestCost := analyzePatched(sampleCount, maxWidth, deltaAt)
-	return bestCost
-}
-
-func analyzePatched(sampleCount, maxWidth int, deltaAt func(int) int64) (bestWidth, bestExceptions, bestCost int) {
-	deltas := max(0, sampleCount-1)
-	widthCounts := make([]int, maxWidth+2)
-	for index := 1; index < sampleCount; index++ {
-		width := signedWidth(deltaAt(index))
-		if width > maxWidth {
-			width = maxWidth + 1
+func analyzePatched[T ~int16 | ~int32](samples []T, maxWidth int) patchedPlan {
+	deltas := len(samples) - 1
+	var widthCounts [27]int
+	for index := 1; index < len(samples); index++ {
+		delta := int64(samples[index]) - int64(samples[index-1])
+		if delta < -1<<31 || delta > 1<<31-1 {
+			return patchedPlan{size: int(^uint(0) >> 1)}
 		}
-		widthCounts[width]++
+		widthCounts[min(signedWidth(delta), maxWidth+1)]++
 	}
-	bestWidth = maxWidth
-	bestCost = 8 + (deltas*maxWidth+7)/8
+	best := patchedPlan{size: int(^uint(0) >> 1)}
 	exceptions := deltas
 	for width := 0; width <= maxWidth; width++ {
 		exceptions -= widthCounts[width]
 		cost := 8 + (deltas*width+7)/8 + exceptions*6
-		if cost < bestCost {
-			bestWidth, bestExceptions, bestCost = width, exceptions, cost
+		// Prefer the original full-width representation on a tie.
+		if cost < best.size || (width == maxWidth && exceptions == 0 && cost == best.size) {
+			best = patchedPlan{width: width, exceptions: exceptions, size: cost}
 		}
 	}
-	return bestWidth, bestExceptions, bestCost
+	return best
 }
 
 func signedWidth(value int64) int {
@@ -311,27 +252,23 @@ func signedWidth(value int64) int {
 
 // Patched bit-pack uses a small common width and stores sparse large deltas in
 // an exception table. This prevents one spike from widening an entire frame.
-func encodePatched(samples []int32, maxWidth int) []byte {
-	deltas := make([]int64, len(samples)-1)
-	for i := 1; i < len(samples); i++ {
-		deltas[i-1] = int64(samples[i]) - int64(samples[i-1])
-	}
-	bestWidth, bestExceptions, bestCost := analyzePatched(len(samples), maxWidth, func(index int) int64 { return deltas[index-1] })
-	out := make([]byte, bestCost)
+func encodePatched[T ~int16 | ~int32](samples []T, plan patchedPlan) []byte {
+	out := make([]byte, plan.size)
 	binary.LittleEndian.PutUint32(out[:4], uint32(samples[0]))
-	out[4] = byte(bestWidth)
-	binary.LittleEndian.PutUint16(out[6:8], uint16(bestExceptions))
-	packedLen := (len(deltas)*bestWidth + 7) / 8
+	out[4] = byte(plan.width)
+	binary.LittleEndian.PutUint16(out[6:8], uint16(plan.exceptions))
+	packedLen := ((len(samples)-1)*plan.width + 7) / 8
 	packed, exceptionOffset, bitOffset := out[8:8+packedLen], 8+packedLen, 0
-	for i, delta := range deltas {
-		if fitsSigned(delta, bestWidth) {
-			writeBits(packed, bitOffset, bestWidth, uint64(delta))
+	for i := 1; i < len(samples); i++ {
+		delta := int64(samples[i]) - int64(samples[i-1])
+		if fitsSigned(delta, plan.width) {
+			writeBits(packed, bitOffset, plan.width, uint64(delta))
 		} else {
-			binary.LittleEndian.PutUint16(out[exceptionOffset:exceptionOffset+2], uint16(i))
+			binary.LittleEndian.PutUint16(out[exceptionOffset:exceptionOffset+2], uint16(i-1))
 			binary.LittleEndian.PutUint32(out[exceptionOffset+2:exceptionOffset+6], uint32(int32(delta)))
 			exceptionOffset += 6
 		}
-		bitOffset += bestWidth
+		bitOffset += plan.width
 	}
 	return out
 }
@@ -413,4 +350,11 @@ func signExtend(value uint64, width int) int64 {
 		value |= ^((uint64(1) << width) - 1)
 	}
 	return int64(value)
+}
+func int16ToInt32(values []int16) []int32 {
+	out := make([]int32, len(values))
+	for i, value := range values {
+		out[i] = int32(value)
+	}
+	return out
 }
