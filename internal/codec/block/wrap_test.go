@@ -80,7 +80,7 @@ func TestWrappedPayloadRejectsNestedWrapperAlgorithm(t *testing.T) {
 	require.ErrorContains(t, err, "invalid inner algorithm")
 }
 
-func TestPooledCompressionMatchesLegacyAndOwnsOutput(t *testing.T) {
+func TestPooledCompressionMatchesReferenceAndOwnsOutput(t *testing.T) {
 	rng := rand.New(rand.NewSource(16))
 	noise := make([]byte, 8192)
 	_, err := rng.Read(noise)

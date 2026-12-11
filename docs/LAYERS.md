@@ -124,7 +124,7 @@ Achieved:
 ### 2.3 其它信号算法（简要） / 2.3 Other signal algorithms (simple)
 
 - **Predictive Rice（0x17）**：用前值/线性等预测，对残差做自适应 Rice；自适应模式下常作为 deltabp 的竞品候选，通常**不**再套 block。<br>**Pririctive Rice (0x17)**: Self-adaptation of residuals with front values/linear, etc. Rice; under the self-adaptation model, which is often a candidate for deltabp, **is not a** reset block.
-- **UVQ2 仿射整数化（0x1A）**：浮点先尝试表示为 `offset + integer × step`；无损候选必须逐位验证，有损候选必须逐样本验证最大绝对误差，再把整数交给 PCM Best。<br>**UVQ2 Simulation Integerization (0x1A)**: The floating point is first tried to be `offset + integer × step`: no-lose candidate must be certified on a case-by-case basis, and the candidate must verify the maximum absolute error by sample before handing over the whole number to PCM Best.
+- **UVQ2 仿射整数化（0x1A）**：浮点先尝试表示为 `offset + integer × step`；无损候选必须逐位验证，有损候选必须逐样本验证最大绝对误差，再把整数交给 PCM Smallest。<br>**UVQ2 Simulation Integerization (0x1A)**: The floating point is first tried to be `offset + integer × step`: no-lose candidate must be certified on a case-by-case basis, and the candidate must verify the maximum absolute error by sample before handing over the whole number to PCM Smallest.
 - **Gorilla XOR（0x03）**：不能从整数化获益时使用的浮点无损回退；常再套 LZ4/Zstd。<br>**Gorilla XOR (0x03)**: Floats that cannot be used to benefit from integerization do not recede; LZ4/Zstd is often available.
 - **Simple8b（0x02）**：面向 int64 计数/时间戳类序列。<br>**Simple8b(0x02)**: Series for int64 count/time stamp.
 - **Frame BitPack（0x05）**：适合值域较窄的 int32 块。<br>**Frame BitPack (0x05)**: Fits to a narrow field of int32.
@@ -201,7 +201,7 @@ When `len(samples) > segmentSize`:
 When `len(samples) ≤ segmentSize`:
 
 - **不加** `"EDBS"` 头<br>**without** `"EDBS"` head
-- 直接写裸 deltabp blob（短窗兼容）<br>Direct nudity deltabp blob
+- 直接写裸 deltabp blob（短窗口编码）<br>Write a raw deltabp blob for a short window
 
 解码时用 `segment.IsDeltaPayload` 判断是否分段：
 
@@ -283,12 +283,12 @@ Drop the plate. `algo` ♪ Turn into `0x10` (LZ4) or `0x11` (Zstd).
 | `blockCodec` | 行为<br>Behaviour |
 |--------------|------|
 | `LZ4` / `Zstd` | 强制尝试对应算法<br>Force to try matching algorithms |
-| `Best` | 小 payload 精确比较 LZ4/Zstd；大 payload 用首、中、尾有界 probe 选一个完整编码，并与原 `inner` 比大小<br>Small payload accurately compared LZ4/Zstd; Large pyload selects a full encoding with head, middle and end bound probe and size to the original `inner` |
+| `Smallest` | 小 payload 精确比较 LZ4/Zstd；大 payload 用首、中、尾有界 probe 选一个完整编码，并与原 `inner` 比大小<br>Small payload accurately compared LZ4/Zstd; Large pyload selects a full encoding with head, middle and end bound probe and size to the original `inner` |
 | 其它<br>Other | 原样返回 `inner` + 原 `signalAlgo`<br>returns `inner` + old `signalAlgo` |
 
-**关键规则：压完若不更短，退回原 `inner` + 原 `signalAlgo`。** 因此即使开了 Best，落盘仍可能是 `0x01`（裸信号层更优）。
+**关键规则：压完若不更短，退回原 `inner` + 原 `signalAlgo`。** 因此即使开了 Smallest，落盘仍可能是 `0x01`（裸信号层更优）。
 
-**Key rule: If it is not too short, return the original `inner` + the former `signalAlgo`.** so that even if you open Best, it may still be `0x01` (natured signal layer better).
+**Key rule: If it is not too short, return the original `inner` + the former `signalAlgo`.** so that even if you open Smallest, it may still be `0x01` (natured signal layer better).
 
 解码侧（registry）对 `0x10/0x11` 的典型路径：
 
@@ -313,7 +313,7 @@ Unwrap(payload) → 得到 signal 层 bytes → 再调 deltabp / gorilla / …
 | 上层<br>Upper | 会套 block？<br>It's a setup. |
 |------|----------------|
 | deltabp / 大猩猩 / 简单 8b / 事件<br>deltabp / gorilla / simple8b / events | 会<br>Yes. |
-| predictive rice（Best 候选）<br>Predicative ride (Best candidate) | 通常不套（直接当候选）<br>Usually not (direct candidate) |
+| predictive rice（Smallest 候选）<br>Predicative ride (Smallest candidate) | 通常不套（直接当候选）<br>Usually not (direct candidate) |
 | FLAC / WavPack | **不套**（strategy 里单独路径）<br>**does not have a** (strategy path) |
 
 记忆：**signal 做语义压缩，block 对结果再榨一遍通用熵。**
@@ -378,12 +378,12 @@ Public transmittal: `pkg/codec/bundle.go` <unk> `flac.EncodeMCFB*` / `ParseMCFB`
 
 <a id="61-编码best-int16"></a>
 
-### 6.1 编码（Best int16） / 6.1 Encoding (Best int16)
+### 6.1 编码（Smallest int16） / 6.1 Encoding (Smallest int16)
 
 ```text
 1. segment.SamplesForRate(rate)           → 段长
 2. deltabp.EncodeSegmentedInt16(...)      → 可能带 EDBS
-3. block.Wrap(..., Best)                  → 可能变成 LZ4/Zstd
+3. block.Wrap(..., Smallest)                  → 可能变成 LZ4/Zstd
 4. 同时尝试 Rice、FLAC、WavPack
 5. pickSmallestCandidate                  → (payload, algo)
 ```

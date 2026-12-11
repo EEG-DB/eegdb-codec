@@ -755,7 +755,7 @@ func chooseKAndBitCost(values []uint64, maxK uint8) (uint8, uint64) {
 	}
 	cost := encodedBitCost(values, low)
 	if cost == ^uint64(0) {
-		// Preserve the legacy k=0 result when every cost saturates.
+		// Choose k=0 deterministically when every cost saturates.
 		return 0, cost
 	}
 	return low, cost

@@ -11,9 +11,6 @@ __pycache__/
 *.egg-info/
 .pytest_cache/
 .mypy_cache/
-python/eegdb_codec/eegdbcodec.dll
-python/eegdb_codec/libeegdbcodec.*
-python/eegdb_codec/*.h
 
 # Local multi-dataset bench paths (may point at private recordings)
 test/bench/datasets.tsv

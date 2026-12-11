@@ -89,7 +89,7 @@ func TestLossyIntegerizationRejectsUnrepresentableRange(t *testing.T) {
 	require.Error(t, err)
 }
 
-func TestDecodeLegacyUVQ1Payload(t *testing.T) {
+func TestDecodeRejectsUnsupportedQuantizedFormat(t *testing.T) {
 	samples := []float32{-1.25, 0, 2.5}
 	v2, _, err := EncodeFloat32Quantized(samples, 0.25, BlockCodecSmallest, 256, wire.DefaultSegmentDurationSec)
 	require.NoError(t, err)
@@ -101,9 +101,8 @@ func TestDecodeLegacyUVQ1Payload(t *testing.T) {
 	binary.LittleEndian.PutUint32(v1[14:18], uint32(len(inner)))
 	copy(v1[18:], inner)
 
-	decoded, err := DecodeFloat32Quantized(v1, len(samples))
-	require.NoError(t, err)
-	require.Equal(t, samples, decoded)
+	_, err = DecodeFloat32Quantized(v1, len(samples))
+	require.ErrorContains(t, err, "invalid magic")
 }
 
 func TestStepPhysFromUVPrecision(t *testing.T) {

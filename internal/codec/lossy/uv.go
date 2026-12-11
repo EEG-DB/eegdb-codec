@@ -13,9 +13,7 @@ import (
 )
 
 const (
-	uvqMagicV1      = "UVQ1"
 	uvqMagicV2      = "UVQ2"
-	uvqHeaderSizeV1 = 4 + 8 + 1 + 1 + 4 // magic + step + bits + innerAlgo + innerLen
 	uvqHeaderSizeV2 = 4 + 8 + 8 + 1 + 1 + 1 + 1 + 4
 	uvqBitsInt16    = 1
 	uvqBitsInt24    = 2
@@ -310,7 +308,7 @@ func EncodeFloat32Quantized(samples []float32, stepPhys float64, blockCodec bloc
 }
 
 // EncodeFloat64Quantized lossily compresses FLOAT64 using the same portable
-// UVQ1 payload. The destination data type determines reconstruction precision.
+// UVQ2 payload. The destination data type determines reconstruction precision.
 func EncodeFloat64Quantized(samples []float64, stepPhys float64, blockCodec block.BlockCodec, sampleRate, segmentDurationSec float64) ([]byte, uint8, error) {
 	if len(samples) == 0 {
 		return nil, 0, fmt.Errorf("uvq: empty samples")
@@ -390,7 +388,7 @@ func DecodeFloat32QuantizedRange(payload []byte, numSamples, start, end int) ([]
 	return out, nil
 }
 
-// DecodeFloat64QuantizedRange reconstructs UVQ1 samples without narrowing them
+// DecodeFloat64QuantizedRange reconstructs UVQ2 samples without narrowing them
 // through float32 first.
 func DecodeFloat64QuantizedRange(payload []byte, numSamples, start, end int) ([]float64, error) {
 	step, offset, bits, inner, innerAlgo, start, end, err := parseQuantizedPayload(payload, numSamples, start, end)
@@ -438,13 +436,6 @@ func parseQuantizedPayload(payload []byte, numSamples, start, end int) (float64,
 	var bits, innerAlgo byte
 	var innerOffset, innerLen int
 	switch string(payload[:4]) {
-	case uvqMagicV1:
-		if len(payload) < uvqHeaderSizeV1 {
-			return 0, 0, 0, nil, 0, 0, 0, fmt.Errorf("uvq: invalid v1 payload")
-		}
-		bits, innerAlgo = payload[12], payload[13]
-		innerOffset = uvqHeaderSizeV1
-		innerLen = int(binary.LittleEndian.Uint32(payload[14:18]))
 	case uvqMagicV2:
 		if len(payload) < uvqHeaderSizeV2 {
 			return 0, 0, 0, nil, 0, 0, 0, fmt.Errorf("uvq: invalid v2 payload")

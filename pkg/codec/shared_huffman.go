@@ -11,8 +11,7 @@ import (
 // SharedHuffmanOptions explicitly enables shared models across frames in one
 // self-contained PCM chunk. FrameSamples must be in [1,65536]; chunk length is
 // limited to 1,048,576 samples. Chunks shorter than four frames use the baseline.
-// Returned Algo and payload must be stored together. Old readers cannot decode
-// AlgoSharedHuffman; deploy readers before enabling this opt-in writer path.
+// Store the returned algorithm identifier and payload together.
 type SharedHuffmanOptions struct {
 	FrameSamples       int
 	SampleRate         float64

@@ -169,7 +169,7 @@ func DecodeDict(data []byte, n int) ([]wire.Event, error) {
 	return events, nil
 }
 
-// DecodeRaw supports legacy uncompressed event chunks.
+// DecodeRaw decodes uncompressed event chunks emitted by EncodeRaw.
 func DecodeRaw(data []byte, n int) ([]wire.Event, error) {
 	events := make([]wire.Event, 0, n)
 	off := 0

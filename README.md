@@ -95,13 +95,11 @@ Encoding returns a **payload and algorithm identifier**. Decoding also requires 
 2. **解码：** 调用方提供 payload、算法号、数据类型和样本数；`registry` 分派实现。若存在块压缩，先拆外层，再由信号或格式解码器还原样本。范围接口只返回请求区间。<br>**Decoding:** Caller provides payload, algorithm number, data type and sample numbers; `registry` assignments are made. If a block compression exists, the outer layer is removed and then the original sample is returned by signal or format decoder. The range interface returns only to the requested area.
 3. **跨语言读取：** C ABI 将输入交给 `pkg/codec` 的只读解码路径，上层语言绑定可通过该 ABI 调用。<br>**Reads across languages:** C ABI will enter a read-only decoded path to `pkg/codec`, where the upper language binding can be called.
 
-<a id="版本兼容"></a>
+## 载荷与 ABI 契约 / Payload and ABI contract
 
-## 版本兼容 / Version Compatibility
+持久化载荷时同时保存算法号、数据类型、样本数以及应用自己的格式版本。算法号由 `pkg/wire` 定义。调用 C 接口时，用 `EEGDBCodecVersion` 检查 ABI 版本，用 `EEGDBCodecAlgoSupported` 检查数据类型与算法组合。未知格式或不支持的组合会返回错误。
 
-持久化载荷时同时保存算法号、数据类型、样本数以及应用自己的格式版本。算法号由 `pkg/wire` 定义。较旧版本的解码器可能不支持后来加入的算法号。调用 C 接口时，可用 `EEGDBCodecVersion` 检查 ABI 版本，用 `EEGDBCodecAlgoSupported` 检查数据类型与算法的组合。升级持久化系统时，用已保存的载荷验证新解码器；回退前也验证旧解码器能否读取新版本写出的数据。
-
-Persist the algorithm identifier, data type, sample count, and your application's format version together with each payload. `pkg/wire` defines algorithm identifiers. Older decoders may lack support for newly added algorithms. C callers can check the ABI version with `EEGDBCodecVersion` and supported type/algorithm combinations with `EEGDBCodecAlgoSupported`. Test existing payloads with a new decoder before upgrading. Before downgrading, verify that the older decoder can read data written by the newer version.
+Persist the algorithm identifier, data type, sample count and application format version with each payload. `pkg/wire` defines algorithm identifiers. C callers use `EEGDBCodecVersion` to check the ABI version and `EEGDBCodecAlgoSupported` to check type/algorithm combinations. Unknown formats and unsupported combinations return errors.
 
 基准入口与输入格式见 [BENCHMARK.md](docs/BENCHMARK.md)，更多资料见 [文档索引](docs/README.md)。
 

@@ -278,16 +278,16 @@ func TestLPCEncodingGolden(t *testing.T) {
 		prepared, err := preparePartitions(samples, config.maxK, true)
 		require.NoError(t, err)
 		payload := prepared.Encode()
-		// Keep the old encoder golden as a wire compatibility check while
-		// allowing the new planner to emit smaller, differently framed data.
-		legacy := prepareProposedLayout(t, samples, config.maxK)
-		legacyPayload := legacy.Encode()
-		digest := fmt.Sprintf("%x", sha256.Sum256(legacyPayload))
+		// Verify the fixed-layout reference encoding while
+		// checking that adaptive partitioning does not increase payload size.
+		reference := prepareFixedLayout(t, samples, config.maxK)
+		referencePayload := reference.Encode()
+		digest := fmt.Sprintf("%x", sha256.Sum256(referencePayload))
 		require.Equal(t, config.digest, digest)
-		legacyDecoded, err := DecodeInt32Range(legacyPayload, len(samples), 0, len(samples))
+		referenceDecoded, err := DecodeInt32Range(referencePayload, len(samples), 0, len(samples))
 		require.NoError(t, err)
-		require.Equal(t, samples, legacyDecoded)
-		require.LessOrEqual(t, len(payload), len(legacyPayload))
+		require.Equal(t, samples, referenceDecoded)
+		require.LessOrEqual(t, len(payload), len(referencePayload))
 		reused, err := prepareWithPlan(samples, config.maxK, prepared.Plan())
 		require.NoError(t, err)
 		require.Equal(t, payload, reused.Encode())
@@ -297,20 +297,20 @@ func TestLPCEncodingGolden(t *testing.T) {
 	}
 }
 
-func legacyChoosePartition(samples []int32, maxK uint8) partitionEncoding {
+func referenceChoosePartition(samples []int32, maxK uint8) partitionEncoding {
 	bias := partitionMean(samples)
-	best := legacyMakeCandidate(samples, bias, []int16{1 << lpcCoefficientShift}, maxK)
+	best := referenceMakeCandidate(samples, bias, []int16{1 << lpcCoefficientShift}, maxK)
 	maxOrder := min(lpcOrders[len(lpcOrders)-1], len(samples)-1)
 	autocorrelation := partitionAutocorrelation(samples, bias, maxOrder)
 	for _, order := range lpcOrders[1:] {
 		if order >= len(samples) {
 			break
 		}
-		coefficients, ok := legacyEstimateCoefficients(autocorrelation, order)
+		coefficients, ok := referenceEstimateCoefficients(autocorrelation, order)
 		if !ok {
 			continue
 		}
-		candidate := legacyMakeCandidate(samples, bias, coefficients, maxK)
+		candidate := referenceMakeCandidate(samples, bias, coefficients, maxK)
 		bestBytes := best.order*6 + int((best.bitCost+7)/8)
 		candidateBytes := candidate.order*6 + int((candidate.bitCost+7)/8)
 		if candidateBytes < bestBytes {
@@ -320,7 +320,7 @@ func legacyChoosePartition(samples []int32, maxK uint8) partitionEncoding {
 	return best
 }
 
-func legacyMakeCandidate(samples []int32, bias int32, coefficients []int16, maxK uint8) partitionEncoding {
+func referenceMakeCandidate(samples []int32, bias int32, coefficients []int16, maxK uint8) partitionEncoding {
 	order := len(coefficients)
 	residuals := make([]uint64, 0, len(samples)-order)
 	for i := order; i < len(samples); i++ {
@@ -339,7 +339,7 @@ func legacyMakeCandidate(samples []int32, bias int32, coefficients []int16, maxK
 	}
 }
 
-func TestLPCPartitionScratchMatchesLegacySelection(t *testing.T) {
+func TestLPCPartitionScratchMatchesReferenceSelection(t *testing.T) {
 	rng := rand.New(rand.NewSource(20261015))
 	var scratch []uint64
 	var retained []partitionEncoding
@@ -362,7 +362,7 @@ func TestLPCPartitionScratchMatchesLegacySelection(t *testing.T) {
 				}
 			}
 			for _, maxK := range []uint8{16, 31} {
-				want := legacyChoosePartition(samples, maxK)
+				want := referenceChoosePartition(samples, maxK)
 				got := choosePartitionWithScratch(samples, maxK, &scratch)
 				if len(want.residuals) == 0 {
 					want.residuals, got.residuals = nil, nil
@@ -418,7 +418,7 @@ func TestLPCChooseKEdgeCases(t *testing.T) {
 	}
 }
 
-func legacyEstimateCoefficients(r []float64, order int) ([]int16, bool) {
+func referenceEstimateCoefficients(r []float64, order int) ([]int16, bool) {
 	if r[0] <= 0 || math.IsInf(r[0], 0) {
 		return nil, false
 	}
@@ -456,7 +456,7 @@ func legacyEstimateCoefficients(r []float64, order int) ([]int16, bool) {
 	return coefficients, true
 }
 
-func TestCoefficientRecursionMatchesLegacy(t *testing.T) {
+func TestCoefficientRecursionMatchesReference(t *testing.T) {
 	for _, count := range []int{16, 256, 2048} {
 		for mode := 0; mode < 3; mode++ {
 			samples := benchmarkSamples(count)
@@ -469,7 +469,7 @@ func TestCoefficientRecursionMatchesLegacy(t *testing.T) {
 			}
 			r := partitionAutocorrelation(samples, partitionMean(samples), 12)
 			for _, order := range lpcOrders[1:] {
-				want, valid := legacyEstimateCoefficients(r, order)
+				want, valid := referenceEstimateCoefficients(r, order)
 				got, ok := estimateCoefficients(r, order)
 				require.Equal(t, valid, ok)
 				require.Equal(t, want, got)
@@ -478,7 +478,7 @@ func TestCoefficientRecursionMatchesLegacy(t *testing.T) {
 	}
 }
 
-func legacyPartitionAutocorrelation(samples []int32, bias int32, maxOrder int) []float64 {
+func referencePartitionAutocorrelation(samples []int32, bias int32, maxOrder int) []float64 {
 	r := make([]float64, maxOrder+1)
 	for lag := 0; lag <= maxOrder; lag++ {
 		for i := lag; i < len(samples); i++ {
@@ -501,7 +501,7 @@ func TestCenteredAutocorrelationMatchesOriginal(t *testing.T) {
 			}
 		}
 		bias := partitionMean(samples)
-		require.Equal(t, legacyPartitionAutocorrelation(samples, bias, 12), partitionAutocorrelation(samples, bias, 12))
+		require.Equal(t, referencePartitionAutocorrelation(samples, bias, 12), partitionAutocorrelation(samples, bias, 12))
 	}
 }
 
@@ -535,7 +535,7 @@ func BenchmarkPartitionCount(b *testing.B) {
 }
 
 // The pre-merge layout remains an independent size ceiling for every proposal.
-func prepareProposedLayout(t testing.TB, samples []int32, maxK uint8) *Prepared {
+func prepareFixedLayout(t testing.TB, samples []int32, maxK uint8) *Prepared {
 	t.Helper()
 	ranges := dynamicPartitionRanges(samples)
 	prepared, err := newPrepared(samples, maxK, lpcRiceLargePartitionSize, len(ranges))
@@ -569,7 +569,7 @@ func TestCostMergingNeverExceedsProposedLayout(t *testing.T) {
 				}
 			}
 		}
-		baseline := prepareProposedLayout(t, samples, 31)
+		baseline := prepareFixedLayout(t, samples, 31)
 		prepared, err := PrepareInt32Smallest(samples)
 		require.NoError(t, err)
 		require.LessOrEqual(t, prepared.EncodedSize(), baseline.EncodedSize())
@@ -624,7 +624,7 @@ func BenchmarkBoundaryPlanning(b *testing.B) {
 		b.Run(name+"/proposal", func(b *testing.B) {
 			b.ReportAllocs()
 			for i := 0; i < b.N; i++ {
-				prepareProposedLayout(b, samples, 31).Encode()
+				prepareFixedLayout(b, samples, 31).Encode()
 			}
 		})
 		b.Run(name+"/cost", func(b *testing.B) {

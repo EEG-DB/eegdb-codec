@@ -158,7 +158,7 @@ func TestPredictiveRiceMatchesReferenceEncoding(t *testing.T) {
 						}
 					}
 				}
-				want, err := legacyEncodePredictiveRice(samples, maxK)
+				want, err := referenceEncodePredictiveRice(samples, maxK)
 				require.NoError(t, err)
 				got, err := encodePredictiveRice(samples, maxK)
 				require.NoError(t, err)
@@ -175,16 +175,16 @@ func TestPredictiveRiceMatchesReferenceEncoding(t *testing.T) {
 	}
 }
 
-func legacyEncodePredictiveRice(samples []int32, maxK uint8) ([]byte, error) {
+func referenceEncodePredictiveRice(samples []int32, maxK uint8) ([]byte, error) {
 	if len(samples) == 0 {
 		return nil, fmt.Errorf("empty predictive rice samples")
 	}
 	partSize := choosePredictiveRicePartitionSize(samples)
-	payload := legacyEncodeAdaptivePredictiveRice(samples, maxK, partSize)
+	payload := referenceEncodeAdaptivePredictiveRice(samples, maxK, partSize)
 	if partSize != predictiveRicePartitionStable {
 		stableSize := predictiveRicePayloadSize(samples, maxK, predictiveRicePartitionStable)
 		if stableSize > 0 && (len(payload) == 0 || stableSize < len(payload)) {
-			payload = legacyEncodeAdaptivePredictiveRice(samples, maxK, predictiveRicePartitionStable)
+			payload = referenceEncodeAdaptivePredictiveRice(samples, maxK, predictiveRicePartitionStable)
 		}
 	}
 	if len(payload) == 0 {
@@ -193,7 +193,7 @@ func legacyEncodePredictiveRice(samples []int32, maxK uint8) ([]byte, error) {
 	return payload, nil
 }
 
-func legacyEncodeAdaptivePredictiveRice(samples []int32, maxK uint8, partSize int) []byte {
+func referenceEncodeAdaptivePredictiveRice(samples []int32, maxK uint8, partSize int) []byte {
 	if len(samples) == 0 || partSize <= 0 {
 		return nil
 	}
@@ -212,10 +212,10 @@ func legacyEncodeAdaptivePredictiveRice(samples []int32, maxK uint8, partSize in
 			end = len(samples)
 		}
 		part := samples[start:end]
-		predictor, residuals, k := legacyChooseRicePredictor(part, maxK)
+		predictor, residuals, k := referenceChooseRicePredictor(part, maxK)
 		bw := riceBitWriter{}
 		for _, v := range residuals {
-			legacyWriteRiceCode(&bw, v, k)
+			referenceWriteRiceCode(&bw, v, k)
 		}
 		bits := bw.bytes()
 		out = append(out, predictor|k<<2)
@@ -226,14 +226,14 @@ func legacyEncodeAdaptivePredictiveRice(samples []int32, maxK uint8, partSize in
 	return out
 }
 
-func legacyChooseRicePredictor(samples []int32, maxK uint8) (uint8, []uint64, uint8) {
+func referenceChooseRicePredictor(samples []int32, maxK uint8) (uint8, []uint64, uint8) {
 	bestPredictor := ricePredictPrevious
-	bestResiduals := legacyRiceResidualsForPredictor(samples, bestPredictor)
-	bestK := legacyChooseRiceK(bestResiduals, maxK)
+	bestResiduals := referenceRiceResidualsForPredictor(samples, bestPredictor)
+	bestK := referenceChooseRiceK(bestResiduals, maxK)
 	bestBits := riceEncodedBitCost(bestResiduals, bestK)
 	for _, predictor := range []uint8{ricePredictLinear, ricePredictQuadratic, ricePredictZero} {
-		residuals := legacyRiceResidualsForPredictor(samples, predictor)
-		k := legacyChooseRiceK(residuals, maxK)
+		residuals := referenceRiceResidualsForPredictor(samples, predictor)
+		k := referenceChooseRiceK(residuals, maxK)
 		cost := riceEncodedBitCost(residuals, k)
 		if cost < bestBits {
 			bestPredictor, bestResiduals, bestK, bestBits = predictor, residuals, k, cost
@@ -242,7 +242,7 @@ func legacyChooseRicePredictor(samples []int32, maxK uint8) (uint8, []uint64, ui
 	return bestPredictor, bestResiduals, bestK
 }
 
-func legacyRiceResidualsForPredictor(samples []int32, predictor uint8) []uint64 {
+func referenceRiceResidualsForPredictor(samples []int32, predictor uint8) []uint64 {
 	out := make([]uint64, 0, len(samples)-1)
 	for i := 1; i < len(samples); i++ {
 		pred := ricePrediction(samples, i, predictor)
@@ -251,7 +251,7 @@ func legacyRiceResidualsForPredictor(samples []int32, predictor uint8) []uint64 
 	return out
 }
 
-func legacyChooseRiceK(values []uint64, maxK uint8) uint8 {
+func referenceChooseRiceK(values []uint64, maxK uint8) uint8 {
 	var bestK uint8
 	bestBits := uint64(^uint64(0))
 	for k := uint8(0); k <= maxK; k++ {
@@ -313,7 +313,7 @@ func TestInt32EncoderReuseAndSizeLimit(t *testing.T) {
 		for i := range samples {
 			samples[i] = int32(10000*math.Sin(float64(i)*0.07)) + int32(i%17)
 		}
-		want, err := legacyEncodePredictiveRice(samples, 31)
+		want, err := referenceEncodePredictiveRice(samples, 31)
 		require.NoError(t, err)
 		for _, limit := range []int{0, 1, len(want), len(want) + 1} {
 			got, err := encoder.EncodeIfSmaller(samples, limit)
@@ -369,7 +369,7 @@ func BenchmarkPredictiveRiceOperations(b *testing.B) {
 	}
 }
 
-func legacyWriteRiceCode(bw *riceBitWriter, v uint64, k uint8) {
+func referenceWriteRiceCode(bw *riceBitWriter, v uint64, k uint8) {
 	q := v >> k
 	for i := uint64(0); i < q; i++ {
 		bw.writeBit(false)
@@ -408,10 +408,10 @@ func TestRiceWriterMatchesBitwiseEncoding(t *testing.T) {
 				mask := (uint64(1) << k) - 1
 				value := (quotient << k) | (0xa5a5a5a5 & mask)
 				writeRiceCode(&got, value, k)
-				legacyWriteRiceCode(&want, value, k)
+				referenceWriteRiceCode(&want, value, k)
 				// Follow with another code to cover both sides of byte boundaries.
 				writeRiceCode(&got, 3, 1)
-				legacyWriteRiceCode(&want, 3, 1)
+				referenceWriteRiceCode(&want, 3, 1)
 				require.Equal(t, want.n, got.n)
 				require.Equal(t, want.cur, got.cur)
 				require.Equal(t, want.bytes(), got.bytes(), "prefix=%d k=%d quotient=%d", prefix, k, quotient)
@@ -420,14 +420,14 @@ func TestRiceWriterMatchesBitwiseEncoding(t *testing.T) {
 	}
 }
 
-func TestRiceSizeAnalysisMatchesLegacyPredictors(t *testing.T) {
+func TestRiceSizeAnalysisMatchesReferencePredictors(t *testing.T) {
 	for _, count := range []int{1, 2, 256, 2048, 5000} {
 		samples := make([]int32, count)
 		for i := range samples {
 			samples[i] = int32((i*7919)%65535 - 32768)
 		}
 		for _, maxK := range []uint8{16, 31} {
-			wantPredictor, residuals, wantK := legacyChooseRicePredictor(samples, maxK)
+			wantPredictor, residuals, wantK := referenceChooseRicePredictor(samples, maxK)
 			predictor, k, cost := chooseRicePredictorSize(samples, maxK)
 			require.Equal(t, wantPredictor, predictor)
 			require.Equal(t, wantK, k)
@@ -448,7 +448,7 @@ func TestLimitedRiceAnalysisPreservesExactSelection(t *testing.T) {
 					samples[i] = int32((i*7919)%65535 - 32768)
 				}
 			}
-			want, err := legacyEncodePredictiveRice(samples, 31)
+			want, err := referenceEncodePredictiveRice(samples, 31)
 			require.NoError(t, err)
 			for _, limit := range []int{1, len(want) - 1, len(want), len(want) + 1, len(want) + 100, int(^uint(0) >> 1)} {
 				got, err := encoder.EncodeIfSmaller(samples, limit)

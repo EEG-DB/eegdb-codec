@@ -35,7 +35,7 @@ internal/codec/        算法实现（外部不可 import）
   segment/             分段窗口（EDBS）与段长计算
   signal/              信号级算法（delta、rice、gorilla…）
   format/              容器级算法（FLAC、WavPack）
-  strategy/            编码时候选算法择优（Best）
+  strategy/            编码时候选算法择优（自适应模式）
   registry/            解码路由表（按 algo 注册）
   lossy/               DWT / DCT / 浮点仿射整数化与误差约束量化
   multichannel/        MultiChannel Rice / Graph Rice bundle 实现
@@ -68,7 +68,7 @@ Rules:
 1. `pkg/wire` 零依赖，Go / C 常量都从这里生成。<br>`pkg/wire` zero dependency, Go / C constants are generated from here.
 2. 算法实现只放 `internal/codec/*`。<br>Algorithms achieve only `internal/codec/*`.
 3. `pkg/codec` 只做门面：转发 encode 到 strategy/各实现，decode 到 registry。<br>`pkg/codec` Does Only: forward encode to strategy/achievement, descode to registry.
-4. `strategy.AdaptiveSelector` 统一维护 Best 历史选择与信号漂移判断；SSTable 不维护算法候选表。<br>`strategy.AdaptiveSelector` Unified maintenance of Best historical selection and signal drift judgement; STable does not maintain algorithm candidate.
+4. `strategy.AdaptiveSelector` 统一维护 自适应模式的选择记录与信号漂移判断；SSTable 不维护算法候选表。<br>`strategy.AdaptiveSelector` Unified maintenance of Smallest historical selection and signal drift judgement; STable does not maintain algorithm candidate.
 
 Adaptive selector 对每个当前 chunk 只计算一次有界信号画像：数据较短时扫描全部相邻转移，较长时在首尾及中间位置抽取最多 32 个连续窗口。`fast` 最多分析 384 个真实相邻转移；`balanced` 先分析 768 个，仅在最优候选估值相差 6% 以内时细化到 2048 个；`smallest` 直接分析最多 2048 个。`fast` 仅使用低成本候选并禁用多通道 bundle；`balanced` 用成本模型判断额外压缩收益是否值得；`smallest` 以最小估算载荷为目标。稳定且画像未漂移的 stream 在审计期限前复用实际胜者，漂移或达到审计期限时恢复规划。
 
@@ -86,7 +86,7 @@ Following the LPC-Rice win, selfctor also slows down its EncodingPlan (partition
 
 `smallest` makes an additional, non-duplicative round of neighbouring parties comparison in LPC analysis: no more than 2048 points after consolidation and the actual sizes containing header, coefficient, initial sample and byte alignment are combined strictly more hours. Therefore, the LPC load will not be larger than the original candidate layout but will not be the best part of the global search; `balanced` retains the original layout with the path to which LPC is directly assigned. Estimates continue to use the pre-merger number of parties. The cache plan also saves the original candidate layout and final boundary to detect drift in the original layout, repeats the final border and model and does not repeat the search for integration.
 
-上述 LPC 布局优化不改变原算法的 wire/SSTable 格式。另行显式启用的 SHF1 通过新算法号保存自己的帧目录，不改 SSTable 外层布局。当前多通道候选仍以 调用方给出的对齐通道组为边界；相关通道子组属于后续阶段。
+LPC 编码保存分区布局、预测器和残差。另行显式启用的 SHF1 通过新算法号保存自己的帧目录，不改 SSTable 外层布局。当前多通道候选仍以 调用方给出的对齐通道组为边界。
 
 The above-mentioned LPC layout optimizes the original algorithm's wire/ sttable format. A more visible version of SHF1 saves its frame directory through a new algorithm without changing the Sstable outer layout. The current multi-channel candidate is still bound by the alignment channel group given by the caller; the relevant channel subsystems are in subsequent stages.
 5. `cmd/eegdb-codec` 不写业务逻辑，只把 C 参数转成 Go 再调 `pkg/codec`。<br>`cmd/eegdb-codec` doesn't write business logic, only converts the C parameter to Go and then transfers `pkg/codec`.
@@ -223,9 +223,9 @@ Change the constant to `make gen`, sync C.
 
 ### `internal/codec/block` — 二级块压缩 / `internal/codec/block` — Secondary block compression
 
-`Wrap`：信号 payload → 尝试 LZ4/Zstd；Best 对小 payload 精确比较，对大 payload 用首、中、尾的 4 KiB probe 选择一个算法完整编码，避免同时物化两份大块结果。 `Unwrap`：按 algo 解出内层信号 payload。
+`Wrap`：信号 payload → 尝试 LZ4/Zstd；Smallest 对小 payload 精确比较，对大 payload 用首、中、尾的 4 KiB probe 选择一个算法完整编码，避免同时物化两份大块结果。 `Unwrap`：按 algo 解出内层信号 payload。
 
-`Wrap`: signal payload <unk> try LZ4/Zstd; Best compares small payload precisely, and selects an algorithm full-coding with 4 KiB probe of the top, middle and end of the pyload, avoiding two large blocks at the same time. `Unwrap`: decipher the inner layer by algo
+`Wrap`: signal payload <unk> try LZ4/Zstd; Smallest compares small payload precisely, and selects an algorithm full-coding with 4 KiB probe of the top, middle and end of the pyload, avoiding two large blocks at the same time. `Unwrap`: decipher the inner layer by algo
 
 <a id="internalcodecsegment--分段"></a>
 
@@ -319,17 +319,7 @@ Source in `pkg/wire` + `gen/constants`; generate files without manual changes.
 5. `internal/codec/registry/register.go` — 解码如何路由<br>`internal/codec/registry/register.go` — How to decode the route
 6. `pkg/codec/cabi.go` + `cmd/eegdb-codec/export.go` — 跨语言读路径<br>`pkg/codec/cabi.go` + `cmd/eegdb-codec/export.go` - Cross-linguistic Read Path
 
-## Migration status
-
-| Phase | 状态<br>Status |
-|-------|--------|
-| 0 Scaffolding | Done |
-| 1个电线+区块+段<br>1 wire + block + segment | Done |
-| 2 signal layer | Done |
-| 3 format + wavpack | Done |
-| 4 registry + facade | Done |
-| 5 C ABI | Done |
-| 6 benchmark + docs | Done |
+## 估算质量验证 / Estimator validation
 
 估算质量测试 `TestPCMEstimatorOracleCorpus` 对 LPC 使用生产估算公式，再与穷举实际编码大小比较；避免把 LPC 的精确大小提前提供给估算排序。当前语料是合成样例，不能代表真实 EEG 数据的总体收益。
 

@@ -7,6 +7,7 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
+
 func TestSegmentedInt16RoundTrip(t *testing.T) {
 	samples := make([]int16, 1000)
 	samples[0] = 100
@@ -54,11 +55,11 @@ func TestSegmentedInt16RangeDecodeSkipsSegments(t *testing.T) {
 	assert.Equal(t, samples[250:350], mid)
 }
 
-func TestLegacyNonSegmentedStillDecodes(t *testing.T) {
+func TestSingleSegmentPayloadDecodes(t *testing.T) {
 	samples := []int16{10, 11, 12, 13}
-	legacy, err := DeltaBitPackCompress(samples)
+	payload, err := DeltaBitPackCompress(samples)
 	require.NoError(t, err)
-	got, err := DecodeSegmentedInt16(legacy, len(samples))
+	got, err := DecodeSegmentedInt16(payload, len(samples))
 	require.NoError(t, err)
 	assert.Equal(t, samples, got)
 }
