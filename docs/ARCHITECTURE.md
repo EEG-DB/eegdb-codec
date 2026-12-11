@@ -250,3 +250,33 @@ make gen
 | 6 benchmark + docs | Done |
 
 估算质量测试 `TestPCMEstimatorOracleCorpus` 对 LPC 使用生产估算公式，再与穷举实际编码大小比较；避免把 LPC 的精确大小提前提供给估算排序。当前语料是合成样例，不能代表真实 EEG 数据的总体收益。
+
+## 传输适配
+
+`eegdb-codec` owns compression and decompression algorithms. It does not own
+EEGDB's HTTP or TCP schemas, framing, authentication, request IDs, or protocol
+code generation.
+
+The public `BlockCodec` IDs are stable and transport-neutral:
+
+| Codec | Public codec ID |
+|---|---:|
+| LZ4 | 0 |
+| Zstd | 1 |
+| FLAC | 2 |
+| WavPack | 3 |
+| Fast | 4 |
+| Balanced | 5 |
+| Smallest | 6 |
+
+EEGDB Protobuf v1 reserves enum value `0` for `UNSPECIFIED`, so its transport
+adapter maps explicit values using:
+
+```text
+protobuf BlockCodec = codec BlockCodec + 1
+codec BlockCodec    = protobuf BlockCodec - 1
+```
+
+`UNSPECIFIED` is resolved by the EEGDB server to `BlockCodecBalanced`. This mapping
+belongs in EEGDB and its clients; importing the database protocol into this
+codec library would reverse the dependency direction.

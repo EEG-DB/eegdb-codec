@@ -138,7 +138,7 @@ changed to an unpublished/nonexistent version.
 
 Do not reuse the experimental HXA1 throughput or reduction percentages as
 SHF1 release claims. Formal real-data results and commands are recorded in
-[`SHARED_HUFFMAN_RESULTS.md`](archive/SHARED_HUFFMAN_RESULTS.md).
+[历史实验记录](EXPERIMENTS.md).
 
 ## Validation status
 
