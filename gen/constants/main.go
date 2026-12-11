@@ -22,6 +22,11 @@ func main() {
 		fatal(err)
 	}
 
+	wirePath := filepath.Join(root, "api", "generated_wire.h")
+	if err := writeCHeader(wirePath); err != nil {
+		fatal(err)
+	}
+	fmt.Println("generated", wirePath)
 	abiPath := filepath.Join(root, "api", "eegdb_codec.h")
 	if err := writeCABIHeader(abiPath); err != nil {
 		fatal(err)

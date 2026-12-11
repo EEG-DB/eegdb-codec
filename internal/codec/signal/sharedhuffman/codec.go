@@ -102,8 +102,8 @@ func encodeFrames(samples []int32, m *model, bits, frameSamples int) ([]encodedF
 		if err != nil {
 			return nil, err
 		}
-		if encoded := m.encode(values); len(encoded) < len(body) {
-			body, algo = encoded, wire.AlgoSharedHuffman
+		if m.encodedSize(values) < len(body) {
+			body, algo = m.encode(values), wire.AlgoSharedHuffman
 		}
 		frames = append(frames, encodedFrame{start: bounds[0], end: bounds[1], algo: algo, body: body})
 	}

@@ -184,12 +184,13 @@ func TestGraphRiceRejectsUnframedGRRB(t *testing.T) {
 	require.ErrorContains(t, err, "only GRF2")
 }
 
+// Fingerprints include the compact ERCE v3 payloads inside each graph frame.
 func TestGraphRiceEncodingGolden(t *testing.T) {
 	for _, config := range []struct {
 		samples, rate int
 		digest        string
 	}{
-		{256, 256, "d381d64db9c196f88d81f47c62b86e6657565b148897fc9069e687b5eab96fed"}, {769, 512, "08cb361e12db33f9cbb90cf85b8bcd26db15ca0d2616636076cdc68830fb4d08"}, {2049, 2048, "dd65fa66db0f2379e1c8da01df23e905219e3514348f3987006c1576d8f52686"},
+		{256, 256, "105df50bc368038dff22ab291aaa19e888b1872826e2abf65a96202d2c4f7911"}, {769, 512, "595bffe3ca0c4c0ad7d734e6312caa288211916b97e6a9b0ef367b0763eb31bd"}, {2049, 2048, "e9f61927ec423791eaead5de69e160989228b5249c8090c7b17e9b56ee76445d"},
 	} {
 		channels := make([][]int32, 12)
 		ids := make([]uint16, len(channels))

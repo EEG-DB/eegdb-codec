@@ -1,6 +1,7 @@
 package codec
 
 import (
+	"encoding/binary"
 	"testing"
 
 	"github.com/eegdb/eegdb-codec/pkg/wire"
@@ -21,6 +22,8 @@ func TestCABISupported(t *testing.T) {
 		{"int24 frame bitpack", wire.DataTypeADC_RAW_INT24, wire.AlgoFrameBitPack, true},
 		{"int16 adaptive pcm", wire.DataTypeADC_RAW_INT16, wire.AlgoAdaptivePCM, true},
 		{"int16 LPC Rice", wire.DataTypeADC_RAW_INT16, wire.AlgoLPCRice, true},
+		{"int16 columnar", wire.DataTypeADC_RAW_INT16, wire.AlgoColumnar, true},
+		{"int24 columnar", wire.DataTypeADC_RAW_INT24, wire.AlgoColumnar, true},
 		{"int16 shared Huffman", wire.DataTypeADC_RAW_INT16, wire.AlgoSharedHuffman, true},
 		{"int24 shared Huffman", wire.DataTypeADC_RAW_INT24, wire.AlgoSharedHuffman, true},
 		{"float32 gorilla", wire.DataTypeFLOAT32, wire.AlgoGorillaXOR, true},
@@ -35,7 +38,7 @@ func TestCABISupported(t *testing.T) {
 		})
 	}
 	for _, dataType := range []wire.DataType{wire.DataTypeADC_RAW_INT16, wire.DataTypeADC_RAW_INT24, wire.DataTypeFLOAT32, wire.DataTypeFLOAT64, wire.DataTypeINT64, wire.DataTypeEVENT} {
-		for algorithm := wire.AlgoNone; algorithm <= wire.AlgoSharedHuffman; algorithm++ {
+		for algorithm := wire.AlgoNone; algorithm <= wire.AlgoColumnar; algorithm++ {
 			assert.Equal(t, Supports(dataType, algorithm), CABISupported(dataType, algorithm), "data type %s algorithm %s", dataType, algorithm)
 		}
 	}
@@ -65,4 +68,37 @@ func TestDecodeRawFloat32RoundTrip(t *testing.T) {
 	require.NoError(t, err)
 	assert.Equal(t, CABI_OK, code)
 	assert.Equal(t, len(samples)*4, len(raw))
+}
+
+func TestColumnarCABIDecodePreservesSignedSamples(t *testing.T) {
+	values16 := make([]int16, 257)
+	values24 := make([]int32, 257)
+	for i := range values16 {
+		if i%2 == 0 {
+			values16[i] = -32768
+			values24[i] = -8388608
+		} else {
+			values16[i] = 32767
+			values24[i] = 8388607
+		}
+	}
+	options := ColumnarOptions{FrameSamples: 128, BitPlanes: true}
+	payload16, err := EncodeInt16Columnar(values16, options)
+	require.NoError(t, err)
+	raw16, code, err := DecodeRaw(wire.DataTypeADC_RAW_INT16, wire.AlgoColumnar, len(values16), payload16)
+	require.NoError(t, err)
+	require.Equal(t, CABI_OK, code)
+	require.Len(t, raw16, len(values16)*2)
+	for i, want := range values16 {
+		require.Equal(t, want, int16(binary.LittleEndian.Uint16(raw16[i*2:])))
+	}
+	payload24, err := EncodeInt24Columnar(values24, options)
+	require.NoError(t, err)
+	raw24, code, err := DecodeRaw(wire.DataTypeADC_RAW_INT24, wire.AlgoColumnar, len(values24), payload24)
+	require.NoError(t, err)
+	require.Equal(t, CABI_OK, code)
+	require.Len(t, raw24, len(values24)*4)
+	for i, want := range values24 {
+		require.Equal(t, want, int32(binary.LittleEndian.Uint32(raw24[i*4:])))
+	}
 }

@@ -1,6 +1,6 @@
 # Shared Huffman selection experiments
 
-Recordings: local `RealData/真实脑电`, original digital samples, one-second
+Recordings: local recordings, original digital samples, one-second
 chunks. These are test-only HXA1 archives, not production EEGDB files.
 
 Both policies include the training prefix, serialized models, CRC record

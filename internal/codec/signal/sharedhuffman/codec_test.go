@@ -314,3 +314,22 @@ func FuzzReferencedSharedHuffmanDecode(f *testing.F) {
 		_, _ = d.DecodeRange(17, 103)
 	})
 }
+
+func TestModelEncodedSizeMatchesPayloadWithEscapes(t *testing.T) {
+	m, err := train([]int32{0, 1, 0, 2, 0, 1, 0, 2})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, n := range []int{1, 7, 160, 2049} {
+		values := make([]int32, n)
+		for i := range values {
+			values[i] = int32(i % 11)
+			if i%17 == 0 {
+				values[i] = int32(i * 12345 % 8000000)
+			}
+		}
+		if got, want := m.encodedSize(values), len(m.encode(values)); got != want {
+			t.Fatalf("samples=%d size=%d encoded=%d", n, got, want)
+		}
+	}
+}

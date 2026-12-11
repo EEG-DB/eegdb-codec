@@ -76,6 +76,9 @@ func estimateBundleCandidates(profile SignalProfile, channelCount, sampleCount, 
 	return estimates
 }
 
+// Use a conservative metadata allowance when ranking Rice candidates. Exact
+// compact sizes are checked after encoding; promoting all marginal short-block
+// candidates from header savings alone can substantially increase search CPU.
 func estimateRiceStreamPayload(bitsPermille uint32, sampleCount, sampleBytes int) int {
 	partitions := (sampleCount + 2047) / 2048
 	overhead := 16 + partitions*(12+sampleBytes)

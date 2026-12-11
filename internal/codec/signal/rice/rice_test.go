@@ -24,7 +24,7 @@ func TestAdaptivePredictiveRicePartitionsAndRange(t *testing.T) {
 	}
 	payload := encodeAdaptivePredictiveRice(samples, 31, 256)
 	assert.Equal(t, byte(predictiveRiceVersion), payload[4])
-	assert.Equal(t, uint16(3), binary.LittleEndian.Uint16(payload[14:16]))
+	assert.Equal(t, uint16(3), binary.LittleEndian.Uint16(payload[7:9]))
 	decoded, err := decodePredictiveRice(payload, len(samples), 240, 540)
 	require.NoError(t, err)
 	assert.Equal(t, samples[240:540], decoded)
@@ -137,9 +137,9 @@ func TestPredictiveRiceSizeMatchesPayload(t *testing.T) {
 	require.Equal(t, len(payload32), size32)
 }
 
-// Compare with the previous encoder, including predictor ties and partition
-// layout selection, to protect the existing wire representation.
-func TestPredictiveRiceMatchesLegacyEncoding(t *testing.T) {
+// Compare with an exhaustive predictor and bitwise coding reference, including
+// predictor ties and partition layout selection.
+func TestPredictiveRiceMatchesReferenceEncoding(t *testing.T) {
 	for _, count := range []int{1, 2, 255, 256, 257, 512, 513, 1024, 1025, 2048, 2049, 4096} {
 		for _, maxK := range []uint8{16, 31} {
 			for mode := 0; mode < 4; mode++ {
@@ -201,11 +201,11 @@ func legacyEncodeAdaptivePredictiveRice(samples []int32, maxK uint8, partSize in
 	if parts > 0xffff || partSize > 0xffff {
 		return nil
 	}
-	out := make([]byte, 16)
+	out := make([]byte, riceHeaderSize)
 	copy(out[:4], predictiveRiceMagic)
 	out[4] = predictiveRiceVersion
-	binary.LittleEndian.PutUint16(out[12:14], uint16(partSize))
-	binary.LittleEndian.PutUint16(out[14:16], uint16(parts))
+	binary.LittleEndian.PutUint16(out[5:7], uint16(partSize))
+	binary.LittleEndian.PutUint16(out[7:9], uint16(parts))
 	for start := 0; start < len(samples); start += partSize {
 		end := start + partSize
 		if end > len(samples) {
@@ -218,12 +218,9 @@ func legacyEncodeAdaptivePredictiveRice(samples []int32, maxK uint8, partSize in
 			legacyWriteRiceCode(&bw, v, k)
 		}
 		bits := bw.bytes()
-		hdr := make([]byte, 12)
-		binary.LittleEndian.PutUint16(hdr[0:2], uint16(len(part)))
-		hdr[2], hdr[3] = predictor, k
-		binary.LittleEndian.PutUint32(hdr[4:8], uint32(len(bits)))
-		binary.LittleEndian.PutUint32(hdr[8:12], uint32(part[0]))
-		out = append(out, hdr...)
+		out = append(out, predictor|k<<2)
+		out = binary.AppendUvarint(out, zigZagEncode64(int64(part[0])))
+		out = binary.AppendUvarint(out, uint64(len(bits)))
 		out = append(out, bits...)
 	}
 	return out
@@ -463,5 +460,71 @@ func TestLimitedRiceAnalysisPreservesExactSelection(t *testing.T) {
 				}
 			}
 		}
+	}
+}
+
+func TestResidualSearchMatchesPredictorsAtSignedExtremes(t *testing.T) {
+	state := uint64(12345)
+	for _, count := range []int{1, 2, 3, 4, 160, 1000, 2048} {
+		samples := make([]int32, count)
+		for i := range samples {
+			state = state*6364136223846793005 + 1
+			samples[i] = int32(state >> 32)
+		}
+		for _, predictor := range []uint8{ricePredictPrevious, ricePredictLinear, ricePredictQuadratic, ricePredictZero} {
+			want := make([]uint64, count-1)
+			for i := 1; i < count; i++ {
+				want[i-1] = zigZagEncode64(int64(samples[i]) - ricePrediction(samples, i, predictor))
+			}
+			got := make([]uint64, count-1)
+			require.True(t, fillRiceResiduals(samples, predictor, got, ^uint64(0)))
+			require.Equal(t, want, got, "count=%d predictor=%d", count, predictor)
+		}
+	}
+}
+
+func TestRiceKMeanSearchMatchesConvexSearch(t *testing.T) {
+	state := uint64(99123)
+	for shift := uint(0); shift < 64; shift++ {
+		values := make([]uint64, 160)
+		for i := range values {
+			state = state*6364136223846793005 + 1
+			values[i] = state >> shift
+		}
+		for _, maxK := range []uint8{0, 1, 8, 16, 31, 63} {
+			require.Equal(t, chooseRiceKBinary(values, maxK), chooseRiceK(values, maxK), "shift=%d maxK=%d", shift, maxK)
+		}
+	}
+}
+
+func TestCompactRiceWireAndInvalidMetadata(t *testing.T) {
+	// Independent wire fixture: partSize=4, parts=1, previous predictor, k=0,
+	// first=1, three ZigZag residuals equal to 2 (001,001,001 in LSB order).
+	payload := []byte{'E', 'R', 'C', 'E', 3, 4, 0, 1, 0, 0, 2, 2, 0x24, 0x01}
+	got, err := DecodePredictiveRiceInt32Range(payload, 4, 0, 4)
+	require.NoError(t, err)
+	require.Equal(t, []int32{1, 2, 3, 4}, got)
+	got, err = DecodePredictiveRiceInt32Range(payload, 4, 1, 3)
+	require.NoError(t, err)
+	require.Equal(t, []int32{2, 3}, got)
+	for _, bad := range [][]byte{
+		append(append([]byte(nil), payload...), 0),
+		payload[:11],
+		append(append([]byte(nil), payload[:9]...), 128, 2, 2, 0x24, 0x01),
+		append(append([]byte(nil), payload[:10]...), 0x80),
+		append(append([]byte(nil), payload[:10]...), 0xff, 0xff, 0xff, 0xff, 0x7f, 0),
+		append(append([]byte(nil), payload[:11]...), 0xff, 0xff, 0xff, 0xff, 0x7f),
+	} {
+		_, err := DecodePredictiveRiceInt32Range(bad, 4, 0, 4)
+		require.Error(t, err, "payload=%x", bad)
+	}
+	one, err := EncodePredictiveRiceInt32([]int32{0})
+	require.NoError(t, err)
+	require.Len(t, one, 12)
+	for _, version := range []byte{1, 2, 4} {
+		bad := append([]byte(nil), payload...)
+		bad[4] = version
+		_, err := DecodePredictiveRiceInt32Range(bad, 4, 0, 4)
+		require.ErrorContains(t, err, "unsupported predictive rice version")
 	}
 }

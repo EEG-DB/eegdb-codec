@@ -5,6 +5,7 @@ import (
 	"github.com/eegdb/eegdb-codec/internal/codec/format/flac"
 	"github.com/eegdb/eegdb-codec/internal/codec/format/wavpack"
 	"github.com/eegdb/eegdb-codec/internal/codec/signal/adaptivepcm"
+	"github.com/eegdb/eegdb-codec/internal/codec/signal/columnar"
 	"github.com/eegdb/eegdb-codec/internal/codec/signal/deltabp"
 	sigevents "github.com/eegdb/eegdb-codec/internal/codec/signal/events"
 	"github.com/eegdb/eegdb-codec/internal/codec/signal/framebp"
@@ -37,6 +38,7 @@ func init() {
 	registerCapability(wire.DataTypeFLOAT64, wire.AlgoNone, wire.AlgoUVQuantize)
 	registerCapability(wire.DataTypeINT64, wire.AlgoNone)
 
+	registerInt16(wire.AlgoColumnar, columnar.Decode16)
 	registerInt16(wire.AlgoDeltaBitPack, deltabp.DecodeSegmentedInt16Range)
 	registerInt16(wire.AlgoNone, raw.DecodeInt16Range)
 	registerInt16(wire.AlgoPredictiveRice, rice.DecodePredictiveRiceInt16Range)
@@ -60,6 +62,7 @@ func init() {
 	registerInt16(wire.AlgoFLAC, flac.DecodeInt16Range)
 	registerInt16(wire.AlgoWavPack, wavpack.DecodeInt16Range)
 
+	registerInt32(wire.AlgoColumnar, columnar.Decode24)
 	registerInt32(wire.AlgoDeltaBitPack, deltabp.DecodeSegmentedInt32Range)
 	registerInt32(wire.AlgoNone, raw.DecodeInt24Range)
 	registerInt32(wire.AlgoPredictiveRice, rice.DecodePredictiveRiceInt32Range)

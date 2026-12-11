@@ -43,7 +43,7 @@ func candidateCost(algo wire.Algo) int {
 	switch algo {
 	case wire.AlgoNone:
 		return 0
-	case wire.AlgoDeltaBitPack:
+	case wire.AlgoDeltaBitPack, wire.AlgoColumnar:
 		return 1
 	case wire.AlgoLZ4:
 		return 2

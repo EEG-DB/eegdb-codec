@@ -9,6 +9,7 @@ import (
 	"github.com/eegdb/eegdb-codec/internal/codec/format/wavpack"
 	"github.com/eegdb/eegdb-codec/internal/codec/segment"
 	"github.com/eegdb/eegdb-codec/internal/codec/signal/adaptivepcm"
+	"github.com/eegdb/eegdb-codec/internal/codec/signal/columnar"
 	"github.com/eegdb/eegdb-codec/internal/codec/signal/deltabp"
 	"github.com/eegdb/eegdb-codec/internal/codec/signal/framebp"
 	"github.com/eegdb/eegdb-codec/internal/codec/signal/lpcrice"
@@ -100,7 +101,7 @@ func encodeInt16AdaptiveEstimated(samples []int16, sampleRate, segmentDurationSe
 				if err != nil {
 					return nil, 0, err
 				}
-				return wrapAdaptiveDelta(delta, policy, profile, len(samples))
+				return wrapAdaptiveDelta(delta, policy, profile)
 			}
 		case wire.AlgoPredictiveRice:
 			plan.encode = func() ([]byte, wire.Algo, error) {
@@ -134,6 +135,7 @@ func encodeInt16AdaptiveEstimated(samples []int16, sampleRate, segmentDurationSe
 			plans = append(plans, plan)
 		}
 	}
+
 	return encodeEstimatedPCMPlans(plans, policy, preferred)
 }
 
@@ -160,7 +162,7 @@ func encodeInt32AdaptiveEstimated(samples []int32, sampleRate, segmentDurationSe
 				if err != nil {
 					return nil, 0, err
 				}
-				return wrapAdaptiveDelta(delta, policy, profile, len(samples))
+				return wrapAdaptiveDelta(delta, policy, profile)
 			}
 		case wire.AlgoPredictiveRice:
 			plan.encode = func() ([]byte, wire.Algo, error) {
@@ -199,21 +201,23 @@ func encodeInt32AdaptiveEstimated(samples []int32, sampleRate, segmentDurationSe
 			plans = append(plans, plan)
 		}
 	}
+
 	return encodeEstimatedPCMPlans(plans, policy, preferred)
 }
 
-// A cheap signal profile limits Zstd trials to chunks whose residuals repeat
-// or change slowly. A delta with zero bits is already optimally packed.
-func balancedDeltaMayBenefit(profile SignalProfile, sampleCount int) bool {
-	return sampleCount >= 512 && profile.deltaBits != 0 &&
-		(profile.deltaRepeatPermille >= 250 || profile.secondRatioPermille <= 750)
+// A Zstd trial needs a compressible residual and enough packed bytes to pay
+// its startup cost. This lets low-rate streams qualify at short time windows.
+func balancedDeltaMayBenefit(profile SignalProfile, deltaBytes int) bool {
+	return profile.deltaBits != 0 &&
+		(profile.deltaRepeatPermille >= 250 || profile.secondRatioPermille <= 750) &&
+		worthwhileUpgrade(deltaBytes, block.HeaderSize+1, candidateCost(wire.AlgoDeltaBitPack), candidateCost(wire.AlgoZstd))
 }
 
-func wrapAdaptiveDelta(delta []byte, policy SelectionMode, profile SignalProfile, sampleCount int) ([]byte, wire.Algo, error) {
+func wrapAdaptiveDelta(delta []byte, policy SelectionMode, profile SignalProfile) ([]byte, wire.Algo, error) {
 	if policy != SelectionBalanced {
 		return block.Wrap(delta, wire.AlgoDeltaBitPack, adaptiveBlockCodec(policy))
 	}
-	if len(delta) < 128 || !balancedDeltaMayBenefit(profile, sampleCount) {
+	if !balancedDeltaMayBenefit(profile, len(delta)) {
 		return delta, wire.AlgoDeltaBitPack, nil
 	}
 	payload, algo, err := block.Wrap(delta, wire.AlgoDeltaBitPack, block.BlockCodecZstd)
@@ -224,12 +228,16 @@ func wrapAdaptiveDelta(delta []byte, policy SelectionMode, profile SignalProfile
 }
 
 func applyPCMPolicyEstimates(estimates []payloadEstimate, profile SignalProfile, sampleCount, segmentSamples, sampleBytes int, policy SelectionMode) []payloadEstimate {
-	if policy != SelectionBalanced || balancedDeltaMayBenefit(profile, sampleCount) {
+	if policy != SelectionBalanced {
 		return estimates
 	}
-	for index := range estimates {
-		if estimates[index].algo == wire.AlgoDeltaBitPack {
-			estimates[index].bytes = estimateDeltaSignalPayload(profile, sampleCount, segmentSamples, sampleBytes)
+	deltaBytes := estimateDeltaSignalPayload(profile, sampleCount, segmentSamples, sampleBytes)
+	if !balancedDeltaMayBenefit(profile, deltaBytes) {
+		for index := range estimates {
+			if estimates[index].algo == wire.AlgoDeltaBitPack {
+				estimates[index].bytes = deltaBytes
+				break
+			}
 		}
 	}
 	return estimates
@@ -391,6 +399,13 @@ func encodeInt32PreferredWithPlan(samples []int32, preferred wire.Algo, sampleRa
 // invalidate a cached winner safely.
 func EncodeInt16Preferred(samples []int16, preferred wire.Algo, sampleRate, segmentDurationSec float64) ([]byte, wire.Algo, error) {
 	switch preferred {
+	case wire.AlgoColumnar:
+		// Streaming selection only admits discrete coding. Broader shuffle
+		// trials require the explicit ColumnarOptions archive API.
+		if payload, ok := columnar.Discrete(samples); ok {
+			return payload, wire.AlgoColumnar, nil
+		}
+		return raw.EncodeInt16(samples), wire.AlgoNone, nil
 	case wire.AlgoSharedHuffman:
 		if len(samples) < 1 || len(samples) > sharedhuffman.MaxSamples {
 			return nil, 0, fmt.Errorf("invalid shared Huffman sample count")
@@ -433,6 +448,12 @@ func EncodeInt16Preferred(samples []int16, preferred wire.Algo, sampleRate, segm
 // EncodeInt32Preferred is the INT24-host equivalent of EncodeInt16Preferred.
 func EncodeInt32Preferred(samples []int32, preferred wire.Algo, sampleRate, segmentDurationSec float64) ([]byte, wire.Algo, error) {
 	switch preferred {
+	case wire.AlgoColumnar:
+		if payload, ok := columnar.Discrete(samples); ok {
+			return payload, wire.AlgoColumnar, nil
+		}
+		payload, err := raw.EncodeInt24(samples)
+		return payload, wire.AlgoNone, err
 	case wire.AlgoSharedHuffman:
 		payload, err := sharedhuffman.Encode(samples, 24, segment.SamplesForRate(sampleRate, segmentDurationSec))
 		return payload, wire.AlgoSharedHuffman, err

@@ -91,6 +91,8 @@ func profileIndexedValuesWithBudget(sampleCount, segmentSamples, maxTransitions,
 		var previousDelta, previousSecond int64
 		segmentID := first / segmentSamples
 		segmentStart := segmentID * segmentSamples
+		var segmentWidth uint8
+		segmentVisited := false
 		for i := first; i < end; i++ {
 			value := valueAt(i)
 			if value < minValue {
@@ -113,10 +115,15 @@ func profileIndexedValuesWithBudget(sampleCount, segmentSamples, maxTransitions,
 			// Segmented Delta starts each segment from an absolute value, so the
 			// transition crossing a segment boundary is not part of its bit-pack.
 			if i-segmentStart == segmentSamples {
+				if segmentVisited {
+					updateSampledSegmentWidth(sampledSegmentIDs[:], sampledSegmentBits[:], &sampledSegments, segmentID, segmentWidth)
+				}
 				segmentStart, segmentID = i, segmentID+1
+				segmentWidth, segmentVisited = 0, false
 			}
 			if i != segmentStart {
-				updateSampledSegmentWidth(sampledSegmentIDs[:], sampledSegmentBits[:], &sampledSegments, segmentID, signedBitWidth(width))
+				segmentWidth = max(segmentWidth, signedBitWidth(width))
+				segmentVisited = true
 			}
 
 			riceResidualSums[0] += zigZag64(delta)
@@ -147,6 +154,9 @@ func profileIndexedValuesWithBudget(sampleCount, segmentSamples, maxTransitions,
 			riceCount++
 			previousValue, previousDelta, previousSecond = value, delta, secondDelta
 			count++
+		}
+		if segmentVisited {
+			updateSampledSegmentWidth(sampledSegmentIDs[:], sampledSegmentBits[:], &sampledSegments, segmentID, segmentWidth)
 		}
 	}
 

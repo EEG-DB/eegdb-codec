@@ -38,5 +38,6 @@ func AlgoConstants() []NamedConstant {
 		{"ALGO_ADAPTIVE_PCM", uint8(AlgoAdaptivePCM)},
 		{"ALGO_LPC_RICE", uint8(AlgoLPCRice)},
 		{"ALGO_SHARED_HUFFMAN", uint8(AlgoSharedHuffman)},
+		{"ALGO_COLUMNAR", uint8(AlgoColumnar)},
 	}
 }

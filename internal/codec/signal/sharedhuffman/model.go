@@ -168,6 +168,20 @@ func parseModel(data []byte, bits int) (*model, error) {
 	return m, nil
 }
 
+// encodedSize is exact, including the first sample and final byte padding.
+func (m *model) encodedSize(samples []int32) int {
+	bitCount := 0
+	for i := 1; i < len(samples); i++ {
+		code, ok := m.codes[int64(samples[i])-int64(samples[i-1])]
+		if !ok {
+			code = m.codes[escape]
+			bitCount += 32
+		}
+		bitCount += int(code.length)
+	}
+	return 4 + (bitCount+7)/8
+}
+
 func (m *model) encode(samples []int32) []byte {
 	out := make([]byte, 4, 4+len(samples)*2)
 	binary.LittleEndian.PutUint32(out, uint32(samples[0]))

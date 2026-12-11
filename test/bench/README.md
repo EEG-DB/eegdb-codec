@@ -1,5 +1,28 @@
 # Benchmarks
 
+Compare codec versions using the real adaptive entry points on complete channels:
+
+```bash
+EEGDB_BENCH_EDF_DIR=/path/to/recordings GOMAXPROCS=4 GOWORK=off \
+  go test ./test/bench -run '^TestRealAlgorithmBenchmark$' -count=1 -timeout=45m -v
+```
+
+This is the algorithm comparison: it passes each complete original digital
+channel to `EncodeInt16SamplesWithCodec` or `EncodeInt32SamplesWithCodec`, using
+the actual `Balanced` and `Smallest` selectors. All internal partitions and
+codec candidates are chosen by the implementation. It does not pre-cut 1/16/30/60
+second input windows, force an algorithm or use an exhaustive oracle. Source
+sample rates are preserved, including mixed-rate files; annotations are excluded.
+`EEGDB_BENCH_MAX_WINDOWS` does not truncate this benchmark.
+
+Each `ALGORITHM_RESULT` JSON line includes raw bytes, codec payload bytes,
+encode/decode time, and the actual selected algorithm, sample count and payload
+checksum for every channel. Complete round-trip equality checks, parsing and
+checksums are outside timing. These are codec measurements, not closed SSTable
+sizes or database throughput. Run the identical harness against an explicit Git
+baseline and the working tree on the same inputs, repeat at least three times,
+and compare median times; storage-window experiments are separate controls.
+
 Original EDF/BDF digital samples (no calibration, DC removal or quantization):
 
 ```bash
@@ -12,6 +35,23 @@ against the original signed 16/24-bit integers, and reports encoded bytes,
 bits/sample and compression ratio relative to the source sample width. Rice and
 LPC use their int32 APIs for both formats. Timing excludes file I/O and validation.
 Keep recordings outside the repository. Mixed-rate signal sets are rejected.
+
+Full-recording adaptive throughput, including mixed sample rates:
+
+```bash
+EEGDB_BENCH_EDF_DIR=/path/to/recordings GOWORK=off \
+  go test ./test/bench -run '^$' -bench '^BenchmarkRealEDFThroughput$' \
+  -benchtime=1x -count=3 -benchmem
+```
+
+This uses `Balanced` on one-second chunks, with separate aligned channel groups
+for each sample rate. It reads all non-annotation digital INT16/INT24 signals
+and validates every scalar and selected bundle before timing. File I/O and
+validation are excluded from timing. It reports the raw signal bytes, selected
+payload bytes, compression ratio and allocation counts without exhaustive
+oracle search. Each iteration resets selector state and covers the full recording;
+use the median of repeated runs when comparing versions. Storage framing and
+filesystem write costs are not included.
 
 Production-shaped adaptive oracle benchmark (one-second storage chunks):
 

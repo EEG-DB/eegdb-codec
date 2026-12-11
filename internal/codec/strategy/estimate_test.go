@@ -3,6 +3,8 @@ package strategy
 import (
 	"testing"
 
+	"github.com/eegdb/eegdb-codec/internal/codec/block"
+	"github.com/eegdb/eegdb-codec/internal/codec/signal/deltabp"
 	"github.com/eegdb/eegdb-codec/internal/codec/signal/rice"
 	"github.com/eegdb/eegdb-codec/pkg/wire"
 	"github.com/stretchr/testify/require"
@@ -190,4 +192,27 @@ func TestLPCLayoutEstimateSeparatesStructureAndResiduals(t *testing.T) {
 	require.Equal(t, 16+2*24+((4096-4)*8000*920/1000+7999)/8000, estimateLPCPayload(profile, 4096, 2))
 	require.Greater(t, estimateLPCPayload(profile, 4096, 8), estimateLPCPayload(profile, 4096, 2))
 	require.Zero(t, estimateLPCPayload(profile, 0, 0))
+}
+
+func TestBalancedShortDeltaTrialsUsePackedByteBudget(t *testing.T) {
+	values := make([]int16, 200)
+	for i := range values {
+		values[i] = int16((i%50 - 25) * 250)
+	}
+	profile := profileValues(values, len(values))
+	estimates := applyPCMPolicyEstimates(estimateInt16Candidates(profile, len(values), len(values)), profile, len(values), len(values), 2, SelectionBalanced)
+	require.Less(t, estimateBytesFor(estimates, wire.AlgoDeltaBitPack), estimateDeltaSignalPayload(profile, len(values), len(values), 2))
+
+	delta, err := deltabp.EncodeSegmentedInt16(values, len(values))
+	require.NoError(t, err)
+	payload, algo, err := wrapAdaptiveDelta(delta, SelectionBalanced, profile)
+	require.NoError(t, err)
+	require.Equal(t, wire.AlgoZstd, algo)
+	require.Less(t, len(payload), len(delta))
+	inner, innerAlgo, err := block.Unwrap(payload, algo, len(delta))
+	require.NoError(t, err)
+	require.Equal(t, wire.AlgoDeltaBitPack, innerAlgo)
+	decoded, err := deltabp.DecodeSegmentedInt16(inner, len(values))
+	require.NoError(t, err)
+	require.Equal(t, values, decoded)
 }
