@@ -142,7 +142,8 @@ func int32ToWavPackBuffer(samples []int32, bytesPerSample int) []int {
 		case 2:
 			out[i] = int(int16(v))
 		case 3:
-			out[i] = int(v & 0xffffff)
+			// The encoder accepts sign-extended PCM, not packed unsigned bytes.
+			out[i] = int(v)
 		default:
 			out[i] = int(v)
 		}

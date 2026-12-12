@@ -115,3 +115,26 @@ func TestWavPackInt24RoundTrip(t *testing.T) {
 	require.NoError(t, err)
 	assert.Equal(t, samples, got)
 }
+
+func TestWavPackInt24SignedTransientRoundTrip(t *testing.T) {
+	samples := make([]int32, 8192)
+	for i := range samples {
+		samples[i] = int32(i%257-128) * 32767
+		if i%997 == 0 {
+			samples[i] = 8388607
+		}
+		if i%991 == 0 {
+			samples[i] = -8388608
+		}
+	}
+	payload, algo, err := EncodeInt32SamplesWithCodec(samples, BlockCodecWavPack, 512, 1)
+	require.NoError(t, err)
+	got, err := DecodeInt32Samples(payload, algo, len(samples))
+	require.NoError(t, err)
+	require.Equal(t, samples, got)
+	for _, start := range []int{0, 4090, 7680} {
+		got, err := DecodeInt32SamplesRange(payload, algo, len(samples), start, start+512)
+		require.NoError(t, err)
+		require.Equal(t, samples[start:start+512], got)
+	}
+}
