@@ -1,6 +1,7 @@
 package strategy
 
 import (
+	"maps"
 	"math"
 
 	"github.com/eegdb/eegdb-codec/internal/codec/block"
@@ -498,4 +499,13 @@ func bundleKey(dataType wire.DataType, ids []uint16, samples int, rate float64) 
 		hash *= 1099511628211
 	}
 	return bundleChoiceKey{dataType: dataType, count: len(ids), samples: samples, rateBits: math.Float64bits(rate), channelHash: hash}
+}
+
+// Clone isolates trial decisions, audit counters and learned costs.
+// Cached LPC plans are immutable after construction.
+func (s *AdaptiveSelector) Clone() *AdaptiveSelector {
+	c := *s
+	c.chunks = maps.Clone(s.chunks)
+	c.bundles = maps.Clone(s.bundles)
+	return &c
 }

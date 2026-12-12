@@ -249,3 +249,17 @@ func correlatedInt16Bundle(channelCount, sampleCount int) ([]uint16, [][]int16) 
 	}
 	return ids, channels
 }
+
+func TestSelectorTrialIsIndependent(t *testing.T) {
+	s := NewAdaptiveSelector(1, block.BlockCodecBalanced)
+	s.chunks[chunkChoiceKey{}] = adaptiveChoice{uses: 3}
+	s.bundles[bundleChoiceKey{}] = adaptiveChoice{uses: 4}
+	trial := s.Clone()
+	require.Equal(t, s, trial)
+	clear(trial.chunks)
+	clear(trial.bundles)
+	trial.clock++
+	require.Equal(t, uint32(3), s.chunks[chunkChoiceKey{}].uses)
+	require.Equal(t, uint32(4), s.bundles[bundleChoiceKey{}].uses)
+	require.Zero(t, s.clock)
+}

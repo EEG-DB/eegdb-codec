@@ -88,3 +88,9 @@ func (s *AdaptiveSelector) ExploreBundleInt24WithProfiles(ids []uint16, values [
 	result, err := s.inner.ExploreBundleInt32WithProfiles(ids, values, internalProfiles(profiles), rate, maxEncodedBytes)
 	return publicBundleEncoding(result), err
 }
+
+// Clone starts a speculative encoding from the same history. Encoding on
+// the copy does not train the original selector.
+func (s *AdaptiveSelector) Clone() *AdaptiveSelector {
+	return &AdaptiveSelector{inner: s.inner.Clone()}
+}
