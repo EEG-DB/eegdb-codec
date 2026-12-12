@@ -1,4 +1,4 @@
-.PHONY: gen test test-int bench bench-datasets codec-shared clean
+.PHONY: gen test test-int bench codec-shared clean
 
 
 BUILD_DIR=bin
@@ -43,16 +43,6 @@ ifeq ($(OS),Windows_NT)
 	$(PS) -Command "$$env:GOCACHE = if ($$env:GOCACHE) { $$env:GOCACHE } else { Join-Path ([System.IO.Path]::GetTempPath()) 'eegdb-codec-gocache' }; go test ./test/bench/... -run '^$$' -bench . -benchmem"
 else
 	GOCACHE=$${GOCACHE:-/tmp/eegdb-codec-gocache} go test ./test/bench/... -run '^$$' -bench . -benchmem
-endif
-
-# Multi-dataset table. Copy test/bench/datasets.example.tsv → datasets.tsv and fill paths.
-# Release-quality: BENCH_TIME=2s BENCH_COUNT=5 make bench-datasets
-bench-datasets:
-ifeq ($(OS),Windows_NT)
-	@echo "bench-datasets is bash-oriented; run scripts/bench-datasets.sh under WSL/Git Bash"
-else
-	@chmod +x scripts/bench-datasets.sh
-	./scripts/bench-datasets.sh $${BENCH_MANIFEST:-test/bench/datasets.example.tsv}
 endif
 
 codec-shared: gen

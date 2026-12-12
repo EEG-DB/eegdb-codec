@@ -104,10 +104,10 @@ The encoder trains on the first `max(1,min(N/4,32*frameSamples,32768))` samples.
 Validate the production API and measure performance with real EDF recordings:
 
 ```bash
-EEGDB_BENCH_EDF_DIR=/path/to/recordings go test ./test/bench \
-  -run '^TestRealEDFSharedHuffmanProduction$' -v -count=1
-EEGDB_BENCH_EDF_DIR=/path/to/recordings go test ./test/bench -run '^$' \
-  -bench '^BenchmarkSharedHuffmanProduction$' -benchmem -count=3
+python3 scripts/benchmark.py --output /tmp/codec-shared \
+  --filter '^BenchmarkCodec/.*/shared-huffman' --count 5
+python3 scripts/benchmark.py --input /data/recording.edf \
+  --output /tmp/codec-shared-edf --filter '^BenchmarkCodec/.*/shared-huffman' --count 5
 ```
 
 报告中应注明数据来源、样本类型、硬件、命令和代码版本。codec payload 大小不等于完整 SSTable 大小。

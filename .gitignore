@@ -12,5 +12,5 @@ __pycache__/
 .pytest_cache/
 .mypy_cache/
 
-# Local multi-dataset bench paths (may point at private recordings)
-test/bench/datasets.tsv
+
+benchmark-results/
