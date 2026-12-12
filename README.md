@@ -104,3 +104,9 @@ Persist the algorithm identifier, data type, sample count and application format
 基准入口与输入格式见 [BENCHMARK.md](docs/BENCHMARK.md)，更多资料见 [文档索引](docs/README.md)。
 
 See [BENCHMARK.md](docs/BENCHMARK.md) for benchmark entry points and input formats, and the [documentation index](docs/README.md) for other guides.
+
+## 动态窗口建议 / Dynamic window recommendations
+
+调用方按统一时间轴对每个数值通道调用 `MeasureSignalTile`，再用同一个 `WindowEvidence` 汇总当前时间片。每次 `Add` 返回通道自己的变化判断，`RecommendBoundary` 结合投票和累计字节估算建议公共边界。整数按相邻差值估算位宽，浮点按原始宽度计费。估值用于分块，最终压缩大小以实际编码为准。
+
+Call `MeasureSignalTile` per numeric channel on a common timeline. Use one `WindowEvidence` per interval. Each `Add` returns a local change decision. `RecommendBoundary` combines channel votes and accumulated byte estimates. Integer cost uses a delta width estimate and floating-point cost uses raw width. Measure actual encoded payloads to compare compression sizes.

@@ -1,0 +1,62 @@
+package codec
+
+import "math"
+
+// SignalTile describes one short interval on the caller's time axis.
+type SignalTile struct {
+	EstimatedBytes         int
+	samples                int
+	first, last, roughness float64
+}
+
+// MeasureSignalTile estimates a delta code width for integers and uses raw
+// byte cost for floats. Absolute differences preserve the channel's own units.
+func MeasureSignalTile[T int16 | int32 | int64 | float32 | float64](x []T) SignalTile {
+	if len(x) == 0 {
+		return SignalTile{}
+	}
+	t := SignalTile{samples: len(x), first: float64(x[0]), last: float64(x[len(x)-1])}
+	for i := 1; i < len(x); i++ {
+		t.roughness += math.Abs(float64(x[i]) - float64(x[i-1]))
+	}
+	t.roughness /= float64(max(1, len(x)-1))
+	switch any(x).(type) {
+	case []float32:
+		t.EstimatedBytes = 4 * len(x)
+	case []float64:
+		t.EstimatedBytes = 8 * len(x)
+	default:
+		bits := 1 + math.Ceil(math.Log2(1+2*t.roughness))
+		t.EstimatedBytes = (len(x)*int(bits) + 7) / 8
+	}
+	return t
+}
+
+// WindowEvidence accumulates independent channels covering the same interval.
+type WindowEvidence struct {
+	EstimatedBytes  int
+	active, changes int
+}
+
+// Add reports a local boundary. Ignore undersampled pairs when voting.
+// A sustained change in delta scale or a large jump between tiles can
+// justify resetting the predictor even for two flat plateaus.
+func (e *WindowEvidence) Add(prev, cur SignalTile) bool {
+	e.EstimatedBytes += cur.EstimatedBytes
+	if min(prev.samples, cur.samples) < 8 {
+		return false
+	}
+	e.active++
+	lo, hi := min(prev.roughness, cur.roughness), max(prev.roughness, cur.roughness)
+	if hi > 5*lo || math.Abs(cur.first-prev.last) > 16*hi {
+		e.changes++
+		return true
+	}
+	return false
+}
+
+// RecommendBoundary considers the cost already accumulated before this
+// interval. A local change needs support from a third of voting channels.
+func (e WindowEvidence) RecommendBoundary(accumulated, target int) bool {
+	return (target > 0 && accumulated >= target) || (e.active > 0 && 3*e.changes >= e.active)
+}
