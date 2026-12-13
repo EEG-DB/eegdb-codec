@@ -117,7 +117,8 @@ func estimatePCMCandidates(profile SignalProfile, sampleCount, segmentSamples, s
 		return nil
 	}
 	rawBytes := saturatingMultiply(sampleCount, sampleBytes)
-	estimates := []payloadEstimate{{algo: wire.AlgoNone, bytes: rawBytes}}
+	estimates := make([]payloadEstimate, 1, 8)
+	estimates[0] = payloadEstimate{algo: wire.AlgoNone, bytes: rawBytes}
 	if sampleCount < 2 {
 		return estimates
 	}

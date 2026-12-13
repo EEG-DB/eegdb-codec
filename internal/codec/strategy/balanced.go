@@ -56,6 +56,9 @@ func pcmEstimates[T int16 | int32](x []T, segmentSize, width int, p SignalProfil
 			refineBalanced(x, segmentSize, parts, p, estimates)
 		}
 	}
+	if scales == (estimateScales{}) {
+		return filterEstimatesForMode(estimates, mode)
+	}
 	return filterEstimatesForMode(calibratePayloadEstimates(estimates, scales), mode)
 }
 

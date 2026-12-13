@@ -27,8 +27,9 @@ func EstimateBytes[T int16 | int32](x []T, partitions int) int {
 		}
 		for lag := range r {
 			var dot float64
-			for i := lag; i < n; i++ {
-				dot += v[i] * v[i-lag]
+			left, right := v[:n-lag], v[lag:n]
+			for i, a := range left {
+				dot += a * right[i]
 			}
 			r[lag] += dot
 		}

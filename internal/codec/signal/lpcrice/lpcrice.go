@@ -4,7 +4,7 @@ import (
 	"encoding/binary"
 	"fmt"
 	"math"
-	"sort"
+	"slices"
 )
 
 const (
@@ -217,40 +217,53 @@ func partitionCounts(ranges [][2]int) []int {
 // coefficients or computing residuals. Exact-cost merging may reduce this count.
 // Both PCM domains share the same proposal rules.
 func PartitionCount[T ~int16 | ~int32](samples []T) int {
-	return len(dynamicPartitionRanges(samples))
+	var ranges [64][2]int
+	return len(partitionRangesInto(samples, ranges[:0]))
 }
 
 func dynamicPartitionRanges[T ~int16 | ~int32](samples []T) [][2]int {
+	return partitionRangesInto(samples, nil)
+}
+
+func partitionRangesInto[T ~int16 | ~int32](samples []T, ranges [][2]int) [][2]int {
 	if len(samples) == 0 {
 		return nil
 	}
 	blocks := (len(samples) + lpcRiceSmallPartitionSize - 1) / lpcRiceSmallPartitionSize
-	roughness := make([]uint64, blocks)
-	peaks := make([]uint64, blocks)
+	if blocks == 1 {
+		return append(ranges, [2]int{0, len(samples)})
+	}
+	// Common windows need no heap scratch. Both medians share a sort buffer.
+	var buf [3 * 64]uint64
+	scratch := buf[:]
+	if blocks > 64 {
+		scratch = make([]uint64, 3*blocks)
+	}
+	roughness, peaks, ordered := scratch[:blocks], scratch[blocks:2*blocks], scratch[2*blocks:3*blocks]
+	var total uint64
 	for block := range roughness {
 		start := block * lpcRiceSmallPartitionSize
 		end := min(start+lpcRiceSmallPartitionSize, len(samples))
 		first := max(1, start)
+		var sum, peak uint64
 		for index := first; index < end; index++ {
 			delta := int64(samples[index]) - int64(samples[index-1])
 			if delta < 0 {
 				delta = -delta
 			}
 			absolute := uint64(delta)
-			roughness[block] += absolute
-			peaks[block] = max(peaks[block], absolute)
+			sum += absolute
+			peak = max(peak, absolute)
 		}
+		roughness[block], peaks[block] = sum, peak
+		total += sum
 	}
-	ordered := append([]uint64(nil), roughness...)
-	sort.Slice(ordered, func(i, j int) bool { return ordered[i] < ordered[j] })
-	median := ordered[len(ordered)/2]
-	orderedPeaks := append([]uint64(nil), peaks...)
-	sort.Slice(orderedPeaks, func(i, j int) bool { return orderedPeaks[i] < orderedPeaks[j] })
-	medianPeak := orderedPeaks[len(orderedPeaks)/2]
-	var total uint64
-	for _, value := range roughness {
-		total += value
-	}
+	copy(ordered, roughness)
+	slices.Sort(ordered)
+	median := ordered[blocks/2]
+	copy(ordered, peaks)
+	slices.Sort(ordered)
+	medianPeak := ordered[blocks/2]
 	mean := total / uint64(len(roughness))
 	isTransient := func(block int) bool {
 		value := roughness[block]
@@ -262,7 +275,9 @@ func dynamicPartitionRanges[T ~int16 | ~int32](samples []T) [][2]int {
 		return peakTransient || value >= median*4 && value >= mean*2
 	}
 
-	ranges := make([][2]int, 0, blocks)
+	if cap(ranges) < blocks {
+		ranges = make([][2]int, 0, blocks)
+	}
 	for block := 0; block < blocks; {
 		start := block * lpcRiceSmallPartitionSize
 		if isTransient(block) {

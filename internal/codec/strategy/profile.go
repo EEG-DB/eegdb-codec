@@ -213,6 +213,8 @@ func bestRiceBitsPermille(residualSums []uint64, count uint64) uint32 {
 	}
 	best := ^uint64(0)
 	for _, residualSum := range residualSums {
+		// The cost difference for k -> k+1 is count minus half
+		// the current quotient sum. Once nonnegative it stays so.
 		for k := uint(0); k < 32; k++ {
 			// sum(v)>>k differs from sum(v>>k) by less than count. That bounded
 			// approximation removes 32 updates per predictor from every sampled
@@ -220,6 +222,9 @@ func bestRiceBitsPermille(residualSums []uint64, count uint64) uint32 {
 			cost := count*(uint64(k)+1) + (residualSum >> k)
 			if cost < best {
 				best = cost
+			}
+			if residualSum>>k <= 2*count {
+				break
 			}
 		}
 	}
