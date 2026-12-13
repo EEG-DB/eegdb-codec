@@ -263,3 +263,35 @@ func TestSelectorTrialIsIndependent(t *testing.T) {
 	require.Equal(t, uint32(4), s.bundles[bundleChoiceKey{}].uses)
 	require.Zero(t, s.clock)
 }
+
+func TestJointSelectionMatchesSplitCacheAndExploration(t *testing.T) {
+	ids, x := correlatedInt16Bundle(5, 1000)
+	old, next := NewAdaptiveSelector(1, block.BlockCodecBalanced), NewAdaptiveSelector(1, block.BlockCodecBalanced)
+	for i, budget := range []int{9000, 9000, 9000, 200, 9000, 9000} {
+		audit := i == 2
+		if i == 4 {
+			for j := range x[2] {
+				x[2][j] = int16(j * 739)
+			}
+		}
+		profiles := make([]SignalProfile, len(ids))
+		for j := range ids {
+			profiles[j] = profileValues(x[j], 500)
+		}
+		var want BundleEncoding
+		var err error
+		var decided bool
+		if !audit {
+			want, decided, err = old.TryCachedBundleInt16WithProfiles(ids, x, profiles, 500, budget)
+			require.NoError(t, err)
+		}
+		if !decided {
+			want, err = old.ExploreBundleInt16WithProfiles(ids, x, profiles, 500, budget)
+			require.NoError(t, err)
+		}
+		got, err := next.SelectBundleInt16WithProfiles(ids, x, profiles, 500, budget, audit)
+		require.NoError(t, err)
+		require.Equal(t, want, got)
+		require.Equal(t, old.bundles, next.bundles)
+	}
+}

@@ -118,6 +118,10 @@ Take the example of int16 PCM (`EncodeInt16SamplesWithCodec`):
 
 Bundle estimation reuses statistics from independent encoding. In addition to the first channel, Graph Rice considers two parents shortlisted from the previous eight using up to 96 scattered transitions. Each pair is sampled in up to six runs of at most 64 samples. MC Rice subtracts the first channel directly. Graph Rice also fits a scale using the encoder’s Q12 rounding and limits. Estimates include frame headers, stream headers and channel descriptors. Because parent dependencies add work to range reads, `balanced` requires predicted savings of 8% of the independent budget plus 256 bytes before exploring Graph Rice. The usual cost rule still applies to the measured size. The trial threshold does not apply to `smallest`. Both scalar and bundle histories use bounded LRU caches.
 
+`SelectBundleInt16WithProfiles` 和 `SelectBundleInt24WithProfiles` 在缓存检查和重新选择之间共享一次联合预估。Graph Rice 按帧重新拟合父通道系数，根据当前最小字节数和 Rice 位数下界淘汰候选。每个通道只写出最终方案的码流。解码时，`DecodeGraphRiceInt16Channels` 和 `DecodeGraphRiceInt24Channels` 接收通道下标列表及半开样本区间，按请求顺序返回。每帧只解码所请求通道及其依赖，同一父通道只解码一次。
+
+`SelectBundleInt16WithProfiles` and `SelectBundleInt24WithProfiles` share one joint estimate between cache checks and exploration. Graph Rice fits parent coefficients per frame and prunes candidates using the current byte budget and a lower bound on Rice bit cost. Only the winning plan emits a bitstream for each channel. `DecodeGraphRiceInt16Channels` and `DecodeGraphRiceInt24Channels` take channel indices and a half-open sample range, returning results in request order. Each frame decodes only requested channels and their ancestors, reconstructing each shared parent once.
+
 浮点在自适应模式下检查可用的 `offset + integer × step` 映射是否能逐位还原，并与 Gorilla XOR → 可选块压缩（含 raw 回退）比较。有损 UV 模式逐样本验证误差后同样与 Gorilla/raw 比较。
 
 Floating point checks whether available `offset + integer × step` maps can be returned to place and compares with Gorilla XOR <unk> optional block compression (including raw back). The same comparison is made after the UV model has been sample-by-sampled error.

@@ -94,3 +94,17 @@ func (s *AdaptiveSelector) ExploreBundleInt24WithProfiles(ids []uint16, values [
 func (s *AdaptiveSelector) Clone() *AdaptiveSelector {
 	return &AdaptiveSelector{inner: s.inner.Clone()}
 }
+
+// SelectBundleInt16WithProfiles tries reuse then explores using the same joint
+// statistics. Set audit to force exploration even on a stable cache hit.
+func (s *AdaptiveSelector) SelectBundleInt16WithProfiles(ids []uint16, values [][]int16, profiles []AdaptiveProfile, rate float64, budget int, audit bool) (BundleEncoding, error) {
+	result, err := s.inner.SelectBundleInt16WithProfiles(ids, values, internalProfiles(profiles), rate, budget, audit)
+	return publicBundleEncoding(result), err
+}
+
+// SelectBundleInt24WithProfiles tries reuse then explores using the same joint
+// statistics. Set audit to force exploration even on a stable cache hit.
+func (s *AdaptiveSelector) SelectBundleInt24WithProfiles(ids []uint16, values [][]int32, profiles []AdaptiveProfile, rate float64, budget int, audit bool) (BundleEncoding, error) {
+	result, err := s.inner.SelectBundleInt32WithProfiles(ids, values, internalProfiles(profiles), rate, budget, audit)
+	return publicBundleEncoding(result), err
+}

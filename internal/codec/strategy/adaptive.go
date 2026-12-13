@@ -509,3 +509,25 @@ func (s *AdaptiveSelector) Clone() *AdaptiveSelector {
 	c.bundles = maps.Clone(s.bundles)
 	return &c
 }
+
+// SelectBundleInt16WithProfiles shares one joint profile across reuse and exploration.
+func (s *AdaptiveSelector) SelectBundleInt16WithProfiles(ids []uint16, channels [][]int16, profiles []SignalProfile, rate float64, budget int, audit bool) (BundleEncoding, error) {
+	p := profileBundleFromProfiles(channels, profiles)
+	if !audit && canTryBundleCache(s, wire.DataTypeADC_RAW_INT16, ids, channels, rate, budget) {
+		if result, decided, err := s.tryCachedBundleInt16(ids, channels, p, rate, budget); decided || err != nil {
+			return result, err
+		}
+	}
+	return s.exploreBundleInt16(ids, channels, p, rate, budget)
+}
+
+// SelectBundleInt32WithProfiles shares one joint profile across reuse and exploration.
+func (s *AdaptiveSelector) SelectBundleInt32WithProfiles(ids []uint16, channels [][]int32, profiles []SignalProfile, rate float64, budget int, audit bool) (BundleEncoding, error) {
+	p := profileBundleFromProfiles(channels, profiles)
+	if !audit && canTryBundleCache(s, wire.DataTypeADC_RAW_INT24, ids, channels, rate, budget) {
+		if result, decided, err := s.tryCachedBundleInt32(ids, channels, p, rate, budget); decided || err != nil {
+			return result, err
+		}
+	}
+	return s.exploreBundleInt32(ids, channels, p, rate, budget)
+}
