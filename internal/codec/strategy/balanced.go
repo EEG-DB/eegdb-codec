@@ -19,9 +19,9 @@ func refineBalanced[T int16 | int32](samples []T, segmentSize, partitions int, p
 			if n <= maxExactDeltaSamples {
 				size := deltabp.SegmentedSize(samples, segmentSize)
 				estimates[i].exact = !balancedDeltaMayBenefit(p, size)
-				// Smooth deltas need not repeat byte patterns. Reserve the
-				// wrapper discount for repeated deltas, but keep Zstd eligible.
-				if estimates[i].exact || p.deltaRepeatPermille < 250 || !worthwhileUpgrade(size, e.bytes, candidateCost(wire.AlgoDeltaBitPack), candidateCost(wire.AlgoZstd)) {
+				// Smooth deltas need not repeat byte patterns. Preserve the
+				// discount for repeated deltas or very low curvature.
+				if estimates[i].exact || (p.deltaRepeatPermille < 250 && p.secondRatioPermille > 250) || !worthwhileUpgrade(size, e.bytes, candidateCost(wire.AlgoDeltaBitPack), candidateCost(wire.AlgoZstd)) {
 					estimates[i].bytes = size
 				}
 			}

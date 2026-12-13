@@ -242,3 +242,20 @@ func TestBalancedLPCProbeOnPeriodicSignal(t *testing.T) {
 	require.Less(t, projected, estimateLPCPayload(p, len(x), parts))
 	require.Zero(t, lpcrice.EstimateBytes(make([]int16, 64), 1))
 }
+
+func TestBalancedKeepsSmoothPeriodicDeltaWrapper(t *testing.T) {
+	x := make([]int16, 5120)
+	for i := range x {
+		x[i] = int16(4000 * math.Sin(2*math.Pi*10*float64(i)/512))
+	}
+	audit, err := AuditEstimates(x, 512, 1, SelectionBalanced)
+	require.NoError(t, err)
+	require.Equal(t, wire.AlgoDeltaBitPack, audit.Selected)
+	for _, c := range audit.Candidates {
+		if c.Family == audit.Selected {
+			require.Equal(t, wire.AlgoZstd, c.Wire)
+			return
+		}
+	}
+	t.Fatal("missing selected Delta candidate")
+}
