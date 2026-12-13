@@ -89,8 +89,8 @@ func TestGraphRiceLearnsLinearChannelScale(t *testing.T) {
 	require.NoError(t, err)
 	hdr, err := parseGraphRiceFrame(firstGraphRiceFrame(t, bundle))
 	require.NoError(t, err)
-	assert.InDelta(t, 2*graphCoeffOne, hdr.CoefficientsQ12[1], 8)
-	assert.InDelta(t, -graphCoeffOne/2, hdr.CoefficientsQ12[2], 8)
+	assert.InDelta(t, 2*GraphCoeffOne, hdr.CoefficientsQ12[1], 8)
+	assert.InDelta(t, -GraphCoeffOne/2, hdr.CoefficientsQ12[2], 8)
 	for ch := range channels {
 		got, err := DecodeGraphRiceInt16Channel(bundle, ch, 111, 1900)
 		require.NoError(t, err)

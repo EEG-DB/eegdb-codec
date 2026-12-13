@@ -81,3 +81,21 @@ func AuditEstimates[T int16 | int32](x []T, rate, seconds float64, mode Selectio
 	}
 	return a, nil
 }
+
+// AuditBundleCosts bypasses cost pruning so the benchmark can measure
+// rejected candidates too. Sizes include per-channel bundle descriptors.
+func AuditBundleCosts[T int16 | int32](x [][]T, profiles []SignalProfile, rate float64) (reference, graph int) {
+	if len(x) < 2 || len(x) != len(profiles) {
+		return 0, 0
+	}
+	p := profileBundleFromProfiles(x, profiles)
+	for _, e := range estimateBundleCandidates(p, len(x), len(x[0]), int(^uint(0)>>1), rate, false) {
+		switch e.algo {
+		case wire.AlgoMultiChannelRice:
+			reference = e.bytes
+		case wire.AlgoGraphRice:
+			graph = e.bytes
+		}
+	}
+	return
+}

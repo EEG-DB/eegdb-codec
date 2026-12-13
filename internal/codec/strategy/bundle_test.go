@@ -112,3 +112,45 @@ func TestBundleEstimateTracksCorrelatedEncodingLayouts(t *testing.T) {
 	require.Positive(t, selectedActual)
 	require.LessOrEqual(t, selectedActual*100, bestActual*125)
 }
+
+func TestGraphTrialBudget(t *testing.T) {
+	for _, tc := range []struct {
+		mode      SelectionMode
+		estimate  int
+		wantTrial bool
+	}{
+		{SelectionBalanced, 9400, false},
+		{SelectionBalanced, 8000, true},
+		{SelectionSmallest, 9400, true},
+	} {
+		calls := 0
+		estimates := []payloadEstimate{{algo: wire.AlgoNone, bytes: 10000}, {algo: wire.AlgoGraphRice, bytes: tc.estimate}}
+		got, err := chooseBundle(adaptiveBlockCodec(tc.mode), wire.AlgoNone, 4, 10000, tc.mode, estimates, func(algo wire.Algo) ([]byte, error) {
+			calls++
+			return make([]byte, tc.estimate-4*flac.BundleChannelDescSize), nil
+		})
+		require.NoError(t, err)
+		require.Equal(t, tc.wantTrial, calls > 0)
+		require.Equal(t, tc.wantTrial, got.Used)
+	}
+}
+
+func TestBundleCostsTrackNegativeGain(t *testing.T) {
+	ids := []uint16{0, 1}
+	channels := [][]int16{make([]int16, 4096), make([]int16, 4096)}
+	state := uint32(1)
+	for i := range channels[0] {
+		state = 1664525*state + 1013904223
+		channels[0][i] = int16(state>>18) - 8192
+		channels[1][i] = -2 * channels[0][i]
+	}
+	profiles := []SignalProfile{profileValues(channels[0], 512), profileValues(channels[1], 512)}
+	mc, graph := AuditBundleCosts(channels, profiles, 512)
+	require.Less(t, graph, mc)
+	for algo, estimate := range map[wire.Algo]int{wire.AlgoGraphRice: graph, wire.AlgoMultiChannelRice: mc} {
+		payload, err := encodeBundleInt16(channels, ids, 512, algo)
+		require.NoError(t, err)
+		actual := len(payload) + len(ids)*flac.BundleChannelDescSize
+		require.InEpsilon(t, actual, estimate, 0.05, algo)
+	}
+}

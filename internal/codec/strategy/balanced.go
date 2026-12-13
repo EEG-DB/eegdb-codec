@@ -26,12 +26,7 @@ func refineBalanced[T int16 | int32](samples []T, segmentSize, partitions int, p
 				}
 			}
 		case wire.AlgoPredictiveRice:
-			// The aggregate quotient includes the fractional remainders discarded
-			// by individual shifts. The bias tends to half a bit for larger k.
-			parts := (n + 2047) / 2048
-			bits := int(p.riceBitsPermille)
-			correction := min(440, max(0, (bits-1500)/5))
-			estimates[i].bytes = 9 + parts*5 + ((n-parts)*(bits-correction)+7999)/8000
+			estimates[i].bytes = estimateRiceStreamPayload(p.riceBitsPermille, n)
 		case wire.AlgoLPCRice:
 			// Strong alternation or smooth motion can make the fixed Rice
 			// predictors poor proxies for higher-order prediction.

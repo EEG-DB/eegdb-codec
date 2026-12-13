@@ -65,33 +65,36 @@ func estimateBundleCandidates(profile SignalProfile, channelCount, sampleCount, 
 	}
 	estimates := []payloadEstimate{{algo: wire.AlgoNone, bytes: maxEncodedBytes}}
 	descriptors := saturatingMultiply(channelCount, flac.BundleChannelDescSize)
-	perChannel := estimateRiceStreamPayload(profile.bundleIndependentRiceBitsPermille, sampleCount, 4)
+	perChannel := estimateRiceStreamPayload(profile.bundleIndependentRiceBitsPermille, sampleCount)
 	independent := saturatingMultiply(perChannel, channelCount)
 	if allowFLAC && channelCount <= 8 {
 		estimates = appendIfCompetitive(estimates, wire.AlgoMultiChannelFLAC, descriptors+128+independent*105/100, maxEncodedBytes, 1000)
 	}
-	referenceStreams := estimateRiceStreamsPayload(profile.bundleReferenceRiceBitsPermille, channelCount, sampleCount, 4)
+	referenceStreams := estimateRiceStreamsPayload(profile.bundleReferenceRiceBitsPermille, channelCount, sampleCount)
 	estimates = appendIfCompetitive(estimates, wire.AlgoMultiChannelRice, descriptors+24+channelCount*12+referenceStreams, maxEncodedBytes, 1000)
 	graphBytes := descriptors + estimateGraphRicePayload(profile.bundleGraphRiceBitsPermille, channelCount, sampleCount, sampleRate)
 	estimates = appendIfCompetitive(estimates, wire.AlgoGraphRice, graphBytes, maxEncodedBytes, 1000)
 	return estimates
 }
 
-// Use a conservative metadata allowance when ranking Rice candidates. Exact
-// compact sizes are checked after encoding; promoting all marginal short-block
-// candidates from header savings alone can substantially increase search CPU.
-func estimateRiceStreamPayload(bitsPermille uint32, sampleCount, sampleBytes int) int {
+// Individual Rice shifts discard fractional remainders that the aggregate
+// quotient retains. The bias approaches half a bit at larger k.
+func correctedRiceBits(bits uint32) int {
+	return int(bits) - min(440, max(0, (int(bits)-1500)/5))
+}
+
+func estimateRiceStreamPayload(bitsPermille uint32, sampleCount int) int {
 	partitions := (sampleCount + 2047) / 2048
-	overhead := 16 + partitions*(12+sampleBytes)
-	bits := saturatingMultiply(maxInt(0, sampleCount-partitions), int(bitsPermille))
+	overhead := 9 + partitions*5
+	bits := saturatingMultiply(maxInt(0, sampleCount-partitions), correctedRiceBits(bitsPermille))
 	if bits == math.MaxInt {
 		return math.MaxInt
 	}
 	return overhead + (bits+7999)/8000
 }
 
-func estimateRiceStreamsPayload(bitsPermille uint32, streams, sampleCount, sampleBytes int) int {
-	return saturatingMultiply(estimateRiceStreamPayload(bitsPermille, sampleCount, sampleBytes), streams)
+func estimateRiceStreamsPayload(bitsPermille uint32, streams, sampleCount int) int {
+	return saturatingMultiply(estimateRiceStreamPayload(bitsPermille, sampleCount), streams)
 }
 
 func estimateGraphRicePayload(bitsPermille uint32, channelCount, sampleCount int, sampleRate float64) int {
@@ -103,9 +106,9 @@ func estimateGraphRicePayload(bitsPermille uint32, channelCount, sampleCount int
 		frameSamples = 2048
 	}
 	frames := (sampleCount + frameSamples - 1) / frameSamples
-	fixed := 20 + frames*8 + frames*(24+channelCount*48)
+	fixed := 20 + frames*8 + frames*(24+channelCount*30)
 	residuals := saturatingMultiply(maxInt(0, sampleCount-frames), channelCount)
-	bits := saturatingMultiply(residuals, int(bitsPermille))
+	bits := saturatingMultiply(residuals, correctedRiceBits(bitsPermille))
 	if bits == math.MaxInt {
 		return math.MaxInt
 	}

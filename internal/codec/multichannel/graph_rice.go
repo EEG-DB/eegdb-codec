@@ -16,7 +16,7 @@ const (
 	grrbHeaderFixedSize = 16
 	grrbNoParent        = int16(-1)
 	graphCoeffShift     = 12
-	graphCoeffOne       = int32(1 << graphCoeffShift)
+	GraphCoeffOne       = int32(1 << graphCoeffShift)
 	graphCoeffLimit     = int32(8 << graphCoeffShift)
 
 	// graphRiceParentWindow：父通道只在前 K 路（外加通道 0）中搜索，复杂度 O(n·K)。
@@ -117,7 +117,7 @@ func encodeGraphRiceFrame(channels [][]int32, channelIDs []uint16, bits uint8, s
 		tryParent := func(parent int, coeff int32) error {
 			src, ref := channels[ch], channels[parent]
 			for i := 0; i < n; i++ {
-				residual[i] = src[i] - graphScaleSample(ref[i], coeff)
+				residual[i] = src[i] - GraphScaleSample(ref[i], coeff)
 			}
 			payload, err := encoder.EncodeIfSmaller(residual, len(bestPayload))
 			if err != nil {
@@ -137,8 +137,8 @@ func encodeGraphRiceFrame(channels [][]int32, channelIDs []uint16, bits uint8, s
 			if err := tryParent(parent, coeff); err != nil {
 				return err
 			}
-			if coeff != graphCoeffOne {
-				return tryParent(parent, graphCoeffOne)
+			if coeff != GraphCoeffOne {
+				return tryParent(parent, GraphCoeffOne)
 			}
 			return nil
 		}
@@ -416,7 +416,7 @@ func decodeGraphRiceFrameChannel(bundle []byte, channelIndex int, sampleStart, s
 				return nil, err
 			}
 			for i := range values {
-				values[i] += graphScaleSample(parentValues[i], hdr.CoefficientsQ12[idx])
+				values[i] += GraphScaleSample(parentValues[i], hdr.CoefficientsQ12[idx])
 			}
 		}
 		memo[idx] = values
@@ -473,7 +473,8 @@ func decodeGraphRiceFramedChannel(bundle []byte, channelIndex, sampleStart, samp
 	return out, nil
 }
 
-func graphScaleSample(v int32, coeff int32) int32 {
+// GraphScaleSample applies the wire Q12 coefficient with symmetric rounding.
+func GraphScaleSample(v int32, coeff int32) int32 {
 	product := int64(v) * int64(coeff)
 	if product < 0 {
 		return -int32((-product + 1<<(graphCoeffShift-1)) >> graphCoeffShift)
@@ -489,10 +490,15 @@ func graphFitCoefficient(src, parent []int32) int32 {
 		xy += float64(src[i]) * float64(x)
 		xx += float64(x) * float64(x)
 	}
+	return GraphCoefficient(xy, xx)
+}
+
+// GraphCoefficient quantizes a zero-intercept slope from cross and parent energies.
+func GraphCoefficient(xy, xx float64) int32 {
 	if xx == 0 {
-		return graphCoeffOne
+		return GraphCoeffOne
 	}
-	q := int64(math.Round((xy / xx) * float64(graphCoeffOne)))
+	q := int64(math.Round((xy / xx) * float64(GraphCoeffOne)))
 	if q > int64(graphCoeffLimit) {
 		q = int64(graphCoeffLimit)
 	}

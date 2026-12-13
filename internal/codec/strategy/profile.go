@@ -1,6 +1,10 @@
 package strategy
 
-import "math/bits"
+import (
+	"math/bits"
+
+	"github.com/eegdb/eegdb-codec/internal/codec/multichannel"
+)
 
 const (
 	maxProfileTransitions       = 2048
@@ -320,12 +324,9 @@ func profileBundleFromProfiles[T ~int16 | ~int32](channels [][]T, profiles []Sig
 	referenceBits := uint64(profiles[0].riceBitsPermille)
 	graphBits := referenceBits
 	for channel := 1; channel < len(channels); channel++ {
-		reference := profileChannelDifference(channels[channel], channels[0])
-		referenceBits += uint64(reference.riceBitsPermille)
-		bestBits := profiles[channel].riceBitsPermille
-		if reference.riceBitsPermille < bestBits {
-			bestBits = reference.riceBitsPermille
-		}
+		unit, fitted := channelRiceCosts(channels[channel], channels[0])
+		referenceBits += uint64(unit)
+		bestBits := min(profiles[channel].riceBitsPermille, fitted)
 		start := channel - maxGraphParentCandidates
 		if start < 1 {
 			start = 1
@@ -334,10 +335,8 @@ func profileBundleFromProfiles[T ~int16 | ~int32](channels [][]T, profiles []Sig
 			if parent < 0 {
 				continue
 			}
-			candidate := profileChannelDifference(channels[channel], channels[parent])
-			if candidate.riceBitsPermille < bestBits {
-				bestBits = candidate.riceBitsPermille
-			}
+			_, candidate := channelRiceCosts(channels[channel], channels[parent])
+			bestBits = min(bestBits, candidate)
 		}
 		graphBits += uint64(bestBits)
 	}
@@ -390,13 +389,54 @@ func coarseChannelDifferenceScore[T ~int16 | ~int32](values, reference []T) uint
 	return score
 }
 
-func profileChannelDifference[T ~int16 | ~int32](values, reference []T) SignalProfile {
-	if len(values) != len(reference) {
-		return SignalProfile{}
+// channelRiceCosts samples up to six contiguous runs across the window.
+// MC Rice always subtracts its parent directly. Graph Rice may fit a Q12
+// coefficient instead. Reset predictor history at every gap.
+func channelRiceCosts[T ~int16 | ~int32](values, parent []T) (unit, graph uint32) {
+	n := len(values)
+	if n < 2 || n != len(parent) {
+		return 0, 0
 	}
-	return profileIndexedValues(len(values), len(values), func(index int) int64 {
-		return int64(values[index]) - int64(reference[index])
-	})
+	const width = 64
+	runs := min(6, 1+(n-1)/width)
+	size := min(n/runs, width)
+	var direct, scaled [4]uint64
+	for run := 0; run < runs; run++ {
+		start := run * (n - size) / max(1, runs-1)
+		x, y := parent[start:start+size], values[start:start+size]
+		var xy, xx float64
+		for i, v := range x {
+			xx += float64(v) * float64(v)
+			xy += float64(v) * float64(y[i])
+		}
+		coeff := multichannel.GraphCoefficient(xy, xx)
+		accumulateRice(&direct, y, x, multichannel.GraphCoeffOne)
+		accumulateRice(&scaled, y, x, coeff)
+	}
+	count := uint64(runs * (size - 1))
+	unit = bestRiceBitsPermille(direct[:], count)
+	return unit, min(unit, bestRiceBitsPermille(scaled[:], count))
+}
+
+func accumulateRice[T ~int16 | ~int32](sums *[4]uint64, values, parent []T, coeff int32) {
+	var prev, d1, d2 int64
+	for i, v := range values {
+		ref := int32(parent[i])
+		if coeff != multichannel.GraphCoeffOne {
+			ref = multichannel.GraphScaleSample(ref, coeff)
+		}
+		r := int64(v) - int64(ref)
+		if i > 0 {
+			d := r - prev
+			second := d - d1
+			sums[0] += zigZag64(d)
+			sums[1] += zigZag64(second)
+			sums[2] += zigZag64(r)
+			sums[3] += zigZag64(second - d2)
+			d1, d2 = d, second
+		}
+		prev = r
+	}
 }
 
 func averageProfiles(profiles []SignalProfile) SignalProfile {

@@ -90,3 +90,18 @@ The optional `--validation` regex labels relative paths without fitting any para
 | first_loss / selected_loss | 预估第一或实际策略选中的载荷总大小相对候选最小载荷总和的增幅。 / Excess total bytes of the predicted first choice or the actual policy over the sum of candidate minima. |
 | extra_attempts / no_gain | 首选之后的实际尝试次数及其中未刷新最小字节数的次数，包含原始数据回退。 / Attempts after the first and those that did not improve the running minimum, including raw fallback. |
 | plan_time_pct | 特征和计划构建耗时占其与实际选择编码耗时之和的比例，排除事后穷举和校验。 / Instrumented elapsed share for profiling and plan construction relative to planning plus selection and encoding, excluding subsequent exhaustive checks. |
+
+## 预估开销与多通道误差 / Estimator cost and bundle accuracy
+
+```bash
+go test ./test/bench -run '^$' -bench '^BenchmarkScalarEstimate$' -benchmem -cpu=1
+EEGDB_BENCH_INPUT=/path/to/recording.edf go test ./test/bench -run '^$' -bench '^BenchmarkBundleEstimate$' -benchtime=15x -cpu=1
+```
+
+单通道测试计时整个 PCM 输入的 balanced 预估。多通道测试按数字样本类型、采样率和样本数分组，在记录中央截取放得下的 1、10、30 秒窗口。每组至少需要两个通道。计时只包含复用已有单通道统计量后的联合预估。试编码和逐通道无损解码校验在计时区间外完成。
+
+The scalar benchmark times balanced estimation on the full PCM input. The bundle benchmark groups digital channels by sample type, rate and sample count. It uses centered 1, 10 and 30 second windows that fit each group of at least two channels. Only joint estimation with existing scalar profiles is timed. Trial encoding and lossless verification of every decoded channel run outside the timer.
+
+`mc-est-B`、`graph-est-B` 是筛选前的预估字节数，`mc-B`、`graph-B` 是实测值，均包含联合编码的通道描述符。`separate-B` 是独立编码的 payload 总和。按算法计算 WAPE 时，用绝对字节误差之和除以实测字节数之和。预估胜出不代表存储层一定会采用该编码。
+
+`mc-est-B` and `graph-est-B` report estimates before pruning. `mc-B` and `graph-B` give measured sizes. All four include bundle channel descriptors. `separate-B` sums independent payloads. Compute WAPE per algorithm by dividing the sum of absolute byte errors by the sum of measured bytes. A predicted saving alone does not determine the storage decision.

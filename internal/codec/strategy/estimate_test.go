@@ -216,3 +216,40 @@ func TestBalancedShortDeltaTrialsUsePackedByteBudget(t *testing.T) {
 	require.NoError(t, err)
 	require.Equal(t, values, decoded)
 }
+
+func TestChannelRiceCostsSeparateUnitAndFittedParents(t *testing.T) {
+	for _, n := range []int{2, 65, 127, 384, 8192} {
+		parent, child := make([]int32, n), make([]int32, n)
+		for i := range parent {
+			parent[i] = int32((i*7919)%8388608) - 4194304
+			child[i] = -2*parent[i] - 1
+		}
+		unit, graph := channelRiceCosts(child, parent)
+		require.Less(t, graph, unit)
+		require.Less(t, graph, uint32(4000))
+		unit, graph = channelRiceCosts(parent, parent)
+		require.Equal(t, uint32(1000), unit)
+		require.Equal(t, unit, graph)
+	}
+}
+
+func TestChannelRiceCostsSilentParent(t *testing.T) {
+	unit, graph := channelRiceCosts([]int16{-32768, 32767, 0}, []int16{0, 0, 0})
+	require.Positive(t, unit)
+	require.Equal(t, unit, graph)
+}
+
+func TestRiceCostEarlyExitMatchesFullSearch(t *testing.T) {
+	for _, n := range []uint64{1, 63, 384, 2048} {
+		for k := uint(0); k < 32; k++ {
+			for _, q := range []uint64{2*n - 1, 2 * n, 2*n + 1} {
+				sum := q << k
+				best := ^uint64(0)
+				for shift := uint(0); shift < 32; shift++ {
+					best = min(best, n*uint64(shift+1)+(sum>>shift))
+				}
+				require.Equal(t, uint32(1000*best/n), bestRiceBitsPermille([]uint64{sum}, n))
+			}
+		}
+	}
+}

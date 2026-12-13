@@ -108,6 +108,18 @@ func chooseBundle(policy block.BlockCodec, preferred wire.Algo, channelCount, ma
 		}
 		estimates = filtered
 	}
+	// Graph search also creates parent dependencies during range reads.
+	// In balanced mode budget for both passes before paying for a trial.
+	if mode == SelectionBalanced {
+		filtered := estimates[:0]
+		for _, estimate := range estimates {
+			if estimate.algo == wire.AlgoGraphRice && !worthwhileUpgrade(maxEncodedBytes, estimate.bytes, 0, 2*candidateCost(estimate.algo)) {
+				continue
+			}
+			filtered = append(filtered, estimate)
+		}
+		estimates = filtered
+	}
 	ranked := rankPayloadEstimates(estimates, mode, preferred)
 	var firstErr error
 	bundleSucceeded := false
