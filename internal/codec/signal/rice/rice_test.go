@@ -4,6 +4,7 @@ import (
 	"encoding/binary"
 	"fmt"
 	"math"
+
 	"testing"
 
 	"github.com/stretchr/testify/assert"
@@ -297,12 +298,12 @@ func TestRiceKMatchesExhaustiveSearch(t *testing.T) {
 						want, best = k, cost
 					}
 				}
-				require.Equal(t, want, chooseRiceK(values, maxK), "count=%d mode=%d maxK=%d", count, mode, maxK)
+				require.Equal(t, want, testedRiceK(values, maxK), "count=%d mode=%d maxK=%d", count, mode, maxK)
 			}
 		}
 	}
 	// C(0) == C(1) for residual 1: ties must select k=0.
-	require.Zero(t, chooseRiceK([]uint64{1}, 31))
+	require.Zero(t, testedRiceK([]uint64{1}, 31))
 }
 
 func TestInt32EncoderReuseAndSizeLimit(t *testing.T) {
@@ -492,7 +493,7 @@ func TestRiceKMeanSearchMatchesConvexSearch(t *testing.T) {
 			values[i] = state >> shift
 		}
 		for _, maxK := range []uint8{0, 1, 8, 16, 31, 63} {
-			require.Equal(t, chooseRiceKBinary(values, maxK), chooseRiceK(values, maxK), "shift=%d maxK=%d", shift, maxK)
+			require.Equal(t, chooseRiceKBinary(values, maxK), testedRiceK(values, maxK), "shift=%d maxK=%d", shift, maxK)
 		}
 	}
 }
@@ -526,5 +527,47 @@ func TestCompactRiceWireAndInvalidMetadata(t *testing.T) {
 		bad[4] = version
 		_, err := DecodePredictiveRiceInt32Range(bad, 4, 0, 4)
 		require.ErrorContains(t, err, "unsupported predictive rice version")
+	}
+}
+
+func testedRiceK(v []uint64, k uint8) uint8 { got, _ := partitionCost(v, k, ^uint64(0)); return got }
+
+func TestRiceReaderWordBoundaries(t *testing.T) {
+	for k := uint8(0); k <= 31; k++ {
+		for _, q := range []uint64{0, 1, 31, 62, 63, 64, 65, 127, 137} {
+			var w riceBitWriter
+			v := q<<k | ((uint64(1) << k) - 1)
+			writeRiceCode(&w, v, k)
+			writeRiceCode(&w, 5, 2)
+			r := riceBitReader{data: w.bytes()}
+			got, err := readRiceCode(&r, k)
+			require.NoError(t, err)
+			require.Equal(t, v, got)
+			got, err = readRiceCode(&r, 2)
+			require.NoError(t, err)
+			require.Equal(t, uint64(5), got)
+		}
+	}
+	for _, data := range [][]byte{nil, make([]byte, 16), {128}, {0, 0, 0, 0, 0, 0, 0, 128, 0}} {
+		_, err := readRiceCode(&riceBitReader{data: data}, 31)
+		require.Error(t, err)
+	}
+}
+
+func TestPartitionCostNeverPrunesWinningLayout(t *testing.T) {
+	for n := 1; n <= 2047; n = n*2 + 1 {
+		for shift := uint(0); shift < 34; shift++ {
+			v := make([]uint64, n)
+			for i := range v {
+				v[i] = uint64((i*73+int(shift))%137) << shift
+			}
+			for _, maxK := range []uint8{0, 1, 16, 31} {
+				want := chooseRiceKBinary(v, maxK)
+				cost := riceEncodedBitCost(v, want)
+				k, got := partitionCost(v, maxK, cost)
+				require.Equal(t, want, k)
+				require.Equal(t, cost, got)
+			}
+		}
 	}
 }

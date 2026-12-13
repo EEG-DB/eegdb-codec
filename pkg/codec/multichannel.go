@@ -38,3 +38,15 @@ func DecodeGraphRiceInt16Channel(data []byte, channelIndex, start, end int) ([]i
 func DecodeGraphRiceInt24Channel(data []byte, channelIndex, start, end int) ([]int32, error) {
 	return multichannel.DecodeGraphRiceInt24Channel(data, channelIndex, start, end)
 }
+
+// DecodeGraphRiceInt16Channels decodes [start,end) in requested channel-index
+// order. Repeated indices have independent outputs. Parents are shared per frame.
+func DecodeGraphRiceInt16Channels(data []byte, indices []int, start, end int) ([][]int16, error) {
+	return multichannel.DecodeGraphRiceInt16Channels(data, indices, start, end)
+}
+
+// DecodeGraphRiceInt24Channels decodes [start,end) in requested channel-index
+// order. Repeated indices have independent outputs. Parents are shared per frame.
+func DecodeGraphRiceInt24Channels(data []byte, indices []int, start, end int) ([][]int32, error) {
+	return multichannel.DecodeGraphRiceInt24Channels(data, indices, start, end)
+}

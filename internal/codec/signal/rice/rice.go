@@ -372,8 +372,7 @@ func analyzeRicePartitionLimited(samples []int32, maxK uint8, residuals []uint64
 		if !fillRiceResiduals(samples, predictor, residuals, limit) {
 			continue
 		}
-		k := chooseRiceK(residuals, maxK)
-		cost := riceEncodedBitCost(residuals, k)
+		k, cost := partitionCost(residuals, maxK, limit)
 		if cost < best.bits {
 			best = ricePartitionPlan{predictor: predictor, k: k, bits: cost}
 		}
@@ -567,7 +566,13 @@ func decodeAdaptivePredictiveRice(payload []byte, numSamples, start, end int) ([
 			return nil, fmt.Errorf("adaptive predictive rice has too many samples")
 		}
 		if partEnd > start && sample < end {
-			values := make([]int32, count)
+			var values []int32
+			full := start <= sample && partEnd <= end
+			if full {
+				values = out[len(out) : len(out)+count]
+			} else {
+				values = make([]int32, count)
+			}
 			values[0] = first
 			br := riceBitReader{data: payload[off : off+byteLen]}
 			for i := 1; i < count; i++ {
@@ -578,7 +583,11 @@ func decodeAdaptivePredictiveRice(payload []byte, numSamples, start, end int) ([
 				values[i] = int32(ricePrediction(values, i, predictor) + zigZagDecode64(mapped))
 			}
 			lo, hi := maxInt(start-sample, 0), minInt(end-sample, count)
-			out = append(out, values[lo:hi]...)
+			if full {
+				out = out[:len(out)+count]
+			} else {
+				out = append(out, values[lo:hi]...)
+			}
 		}
 		off += byteLen
 		sample = partEnd
@@ -602,62 +611,48 @@ func maxInt(a, b int) int {
 	return b
 }
 
-func chooseRiceK(values []uint64, maxK uint8) uint8 {
-	if len(values) == 0 || maxK == 0 {
-		return 0
+// partitionCost is for bounded PCM residuals (at most 2047 per partition).
+// For m=floor(log2(mean)), increasing k saves sum(ceil((v>>k)/2))
+// quotient bits at the cost of n extra remainder bits. Below m-1 the
+// saving exceeds n, above m it is less than n. Score all three possible
+// minima in one pass, preserving the lower-k tie break.
+func partitionCost(values []uint64, maxK uint8, limit uint64) (uint8, uint64) {
+	n := uint64(len(values))
+	if n == 0 {
+		return 0, 0
 	}
-	// Start near the optimum using the mean residual. The exact convex cost
-	// differences below preserve the lowest-k tie break for every distribution.
 	var sum uint64
-	for _, value := range values {
-		next := sum + value
-		if next < sum {
-			return chooseRiceKBinary(values, maxK)
+	for _, v := range values {
+		if v > ^uint64(0)-sum {
+			k := chooseRiceKBinary(values, maxK)
+			return k, riceEncodedBitCost(values, k)
 		}
-		sum = next
+		sum += v
 	}
-	k := min(uint8(bits.Len64(sum/uint64(len(values)))), maxK)
-	decreasing := func(k uint8) bool {
-		remaining := uint64(len(values))
-		for _, value := range values {
-			saving := (value >> k) - (value >> (k + 1))
-			if saving > remaining {
-				return true
-			}
-			remaining -= saving
-		}
-		return false
+	if sum <= n || maxK == 0 {
+		return 0, n + sum
 	}
-	for k > 0 && !decreasing(k-1) {
-		k--
+	m := min(bits.Len64(sum/n)-1, int(maxK))
+	// Each individual shift drops less than one bit of quotient cost.
+	// The aggregate bound is minimized at m, including a clamped m.
+	if n*uint64(m)+(sum>>m)+1 > limit {
+		return 0, ^uint64(0)
 	}
-	for k < maxK && decreasing(k) {
-		k++
+	lo := max(0, m-1)
+	a, b, c := n*uint64(lo+1), n*uint64(lo+2), n*uint64(lo+3)
+	for _, v := range values {
+		q := v >> lo
+		a += q
+		b += q >> 1
+		c += q >> 2
 	}
-	return k
-}
-
-func chooseRiceKBinary(values []uint64, maxK uint8) uint8 {
-	low, high := uint8(0), maxK
-	for low < high {
-		mid := low + (high-low)/2
-		remaining := uint64(len(values))
-		decreasing := false
-		for _, value := range values {
-			saving := (value >> mid) - (value >> (mid + 1))
-			if saving > remaining {
-				decreasing = true
-				break
-			}
-			remaining -= saving
-		}
-		if decreasing {
-			low = mid + 1
-		} else {
-			high = mid
-		}
+	if a <= b {
+		return uint8(lo), a
 	}
-	return low
+	if b <= c || lo+2 > int(maxK) {
+		return uint8(lo + 1), b
+	}
+	return uint8(lo + 2), c
 }
 
 func writeRiceCode(bw *riceBitWriter, v uint64, k uint8) {
@@ -668,28 +663,31 @@ func writeRiceCode(bw *riceBitWriter, v uint64, k uint8) {
 }
 
 func readRiceCode(br *riceBitReader, k uint8) (uint64, error) {
-	q := uint64(0)
-	for {
-		b, err := br.readBit()
-		if err != nil {
-			return 0, err
-		}
-		if b {
-			break
-		}
-		q++
-	}
-	rem := uint64(0)
-	for i := uint8(0); i < k; i++ {
-		b, err := br.readBit()
-		if err != nil {
-			return 0, err
-		}
-		if b {
-			rem |= uint64(1) << i
+	var q uint64
+	for br.word == 0 {
+		q += uint64(br.n)
+		if !br.refill() {
+			return 0, fmt.Errorf("predictive rice bitstream truncated")
 		}
 	}
-	return (q << k) | rem, nil
+	zeros := uint8(bits.TrailingZeros64(br.word))
+	q += uint64(zeros)
+	br.word >>= zeros + 1
+	br.n -= zeros + 1
+	rem := br.word
+	if br.n < k {
+		low := br.n
+		if !br.refill() || br.n < k-low {
+			return 0, fmt.Errorf("predictive rice bitstream truncated")
+		}
+		rem |= br.word << low
+		br.word >>= k - low
+		br.n -= k - low
+	} else {
+		br.word >>= k
+		br.n -= k
+	}
+	return q<<k | rem&((uint64(1)<<k)-1), nil
 }
 
 func zigZagEncode64(v int64) uint64 {
@@ -744,19 +742,69 @@ func (w *riceBitWriter) bytes() []byte {
 
 type riceBitReader struct {
 	data []byte
-	pos  int
+	word uint64
 	n    uint8
 }
 
-func (r *riceBitReader) readBit() (bool, error) {
-	if r.pos >= len(r.data) {
-		return false, fmt.Errorf("predictive rice bitstream truncated")
+// refill reads only the remaining bytes of this partition. Unused high
+// bits stay zero, so a missing unary stop bit cannot hide in padding.
+func (r *riceBitReader) refill() bool {
+	if len(r.data) >= 8 {
+		r.word = binary.LittleEndian.Uint64(r.data)
+		r.n = 64
+		r.data = r.data[8:]
+		return true
 	}
-	b := (r.data[r.pos] & (1 << r.n)) != 0
-	r.n++
-	if r.n == 8 {
-		r.pos++
-		r.n = 0
+	r.word, r.n = 0, 0
+	for _, b := range r.data {
+		r.word |= uint64(b) << r.n
+		r.n += 8
 	}
-	return b, nil
+	r.data = nil
+	return r.n != 0
+}
+
+// Competition retains the exact best layout while the analyzer reuses its
+// scratch for the next candidate. Only the winner emits a bitstream.
+type Competition struct {
+	analyzer riceAnalyzer
+	best     riceEncodingPlan
+}
+
+func (c *Competition) Reset() { c.best.size = 0 }
+
+func (c *Competition) Consider(samples []int32) (bool, error) {
+	plan, err := c.analyzer.prepareLimited(samples, 31, c.best.size)
+	if err != nil || plan.size == 0 {
+		return false, err
+	}
+	plan.partitions = append(c.best.partitions[:0], plan.partitions...)
+	c.best = plan
+	return true, nil
+}
+
+// Encode receives the same samples as the last successful Consider.
+func (c *Competition) Encode(samples []int32) []byte { return encodeRicePlan(samples, c.best) }
+
+func chooseRiceKBinary(values []uint64, maxK uint8) uint8 {
+	low, high := uint8(0), maxK
+	for low < high {
+		mid := low + (high-low)/2
+		remaining := uint64(len(values))
+		decreasing := false
+		for _, value := range values {
+			saving := (value >> mid) - (value >> (mid + 1))
+			if saving > remaining {
+				decreasing = true
+				break
+			}
+			remaining -= saving
+		}
+		if decreasing {
+			low = mid + 1
+		} else {
+			high = mid
+		}
+	}
+	return low
 }

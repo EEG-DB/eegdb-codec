@@ -216,3 +216,33 @@ func TestGraphRiceEncodingGolden(t *testing.T) {
 		}
 	}
 }
+
+func TestGraphRiceBatchChannels(t *testing.T) {
+	x := make([][]int32, 5)
+	for c := range x {
+		x[c] = make([]int32, 1234)
+		for i := range x[c] {
+			x[c][i] = int32((i*9973+c*731)%170003 - 85001)
+			if c > 1 {
+				x[c][i] = -2*x[(i/256)%2][i] + int32(c)
+			}
+		}
+	}
+	data, err := EncodeGraphRiceInt24(x, []uint16{2, 8, 11, 19, 42}, 256)
+	require.NoError(t, err)
+	ids := []int{4, 2, 4, 0}
+	got, err := DecodeGraphRiceInt24Channels(data, ids, 203, 1191)
+	require.NoError(t, err)
+	for i, c := range ids {
+		require.Equal(t, x[c][203:1191], got[i])
+	}
+	got[0][0]++
+	require.NotEqual(t, got[0][0], got[2][0])
+	for _, c := range []int{-1, 5} {
+		_, err = DecodeGraphRiceInt24Channels(data, []int{1, c}, 1, 11)
+		require.Error(t, err)
+	}
+	data[len(data)-1] ^= 1
+	_, err = DecodeGraphRiceInt24Channels(data, ids, 0, 256)
+	require.Error(t, err)
+}
