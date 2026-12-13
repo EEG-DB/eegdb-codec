@@ -207,3 +207,28 @@ func DecodeSegmentedInt32Range(data []byte, numSamples, start, end int) ([]int32
 	}
 	return out, nil
 }
+
+// SegmentedSize counts the unwrapped payload, including segment padding.
+// The first sample occupies two bytes for INT16 and four for INT24.
+func SegmentedSize[T int16 | int32](x []T, segmentSize int) int {
+	if len(x) == 0 {
+		return 0
+	}
+	if segmentSize <= 1 {
+		segmentSize = segment.FallbackSamples
+	}
+	header := 3
+	if _, ok := any(x).([]int32); ok {
+		header = 5
+	}
+	if len(x) <= segmentSize {
+		return deltaBlobSize(len(x), header, deltaWidth(x))
+	}
+	total := 8
+	for len(x) > 0 {
+		n := min(segmentSize, len(x))
+		total += 4 + deltaBlobSize(n, header, deltaWidth(x[:n]))
+		x = x[n:]
+	}
+	return total
+}

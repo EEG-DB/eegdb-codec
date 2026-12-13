@@ -202,3 +202,43 @@ func TestPreparedLPCSelectionMaterializesOnlyWinner(t *testing.T) {
 		}
 	}
 }
+
+func TestBalancedSkipsExactUncompetitiveDelta(t *testing.T) {
+	calls := map[wire.Algo]int{}
+	plans := []estimatedPCMPlan{
+		{payloadEstimate: payloadEstimate{algo: wire.AlgoNone, bytes: 2000}, encode: countingEncoder(calls, wire.AlgoNone, 2000)},
+		{payloadEstimate: payloadEstimate{algo: wire.AlgoLPCRice, bytes: 900}, encode: countingEncoder(calls, wire.AlgoLPCRice, 900)},
+		{payloadEstimate: payloadEstimate{algo: wire.AlgoDeltaBitPack, bytes: 1200, exact: true}, encode: countingEncoder(calls, wire.AlgoDeltaBitPack, 1200)},
+	}
+	result, err := encodeEstimatedPCMPlans(plans, SelectionBalanced, wire.AlgoNone)
+	require.NoError(t, err)
+	require.Equal(t, wire.AlgoLPCRice, result.algo)
+	require.Zero(t, calls[wire.AlgoDeltaBitPack])
+}
+
+func TestBalancedReconsidersAfterLargeMiss(t *testing.T) {
+	calls := map[wire.Algo]int{}
+	plans := []estimatedPCMPlan{
+		{payloadEstimate: payloadEstimate{algo: wire.AlgoNone, bytes: 2000}, encode: countingEncoder(calls, wire.AlgoNone, 2000)},
+		{payloadEstimate: payloadEstimate{algo: wire.AlgoPredictiveRice, bytes: 930}, encode: countingEncoder(calls, wire.AlgoPredictiveRice, 930)},
+		{payloadEstimate: payloadEstimate{algo: wire.AlgoDeltaBitPack, bytes: 900}, encode: countingEncoder(calls, wire.AlgoDeltaBitPack, 1600)},
+	}
+	result, err := encodeEstimatedPCMPlans(plans, SelectionBalanced, wire.AlgoNone)
+	require.NoError(t, err)
+	require.Equal(t, wire.AlgoPredictiveRice, result.algo)
+	require.Zero(t, calls[wire.AlgoNone])
+}
+
+func TestBalancedLPCProbeOnPeriodicSignal(t *testing.T) {
+	x := make([]int16, 4096)
+	wave := []int16{1000, -350, -650}
+	for i := range x {
+		x[i] = wave[i%3] + int16(i%17)
+	}
+	parts := lpcrice.PartitionCount(x)
+	p := profileValuesForMode(x, 256, 2, SelectionBalanced)
+	projected := lpcrice.EstimateBytes(x, parts)
+	require.Positive(t, projected)
+	require.Less(t, projected, estimateLPCPayload(p, len(x), parts))
+	require.Zero(t, lpcrice.EstimateBytes(make([]int16, 64), 1))
+}

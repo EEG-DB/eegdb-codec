@@ -1,6 +1,11 @@
 package codec
 
-import "math"
+import (
+	"math"
+
+	"github.com/eegdb/eegdb-codec/internal/codec/strategy"
+	"github.com/eegdb/eegdb-codec/pkg/wire"
+)
 
 // SignalTile describes one short interval on the caller's time axis.
 type SignalTile struct {
@@ -59,4 +64,12 @@ func (e *WindowEvidence) Add(prev, cur SignalTile) bool {
 // interval. A local change needs support from a third of voting channels.
 func (e WindowEvidence) RecommendBoundary(accumulated, target int) bool {
 	return (target > 0 && accumulated >= target) || (e.active > 0 && 3*e.changes >= e.active)
+}
+
+// EstimateBalancedPCM estimates the minimum single-channel payload and its
+// algorithm family before the balanced speed tradeoff. int32 represents signed
+// INT24. The estimate excludes storage headers, bundles and stream history.
+// Empty input returns AlgoNone and zero bytes.
+func EstimateBalancedPCM[T int16 | int32](samples []T, sampleRate, segmentDurationSec float64) (wire.Algo, int) {
+	return strategy.EstimateBalancedPCM(samples, sampleRate, segmentDurationSec)
 }

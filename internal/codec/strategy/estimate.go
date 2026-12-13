@@ -19,6 +19,7 @@ const (
 // payloadEstimate describes an encoding family without running its encoder.
 // Bytes is the estimated compressed payload only; storage headers are excluded.
 type payloadEstimate struct {
+	exact bool // No wrapper or calibration is needed for this size.
 	algo  wire.Algo
 	bytes int
 	// baseBytes retains the uncalibrated estimate for observation feedback.
@@ -32,7 +33,7 @@ func calibratePayloadEstimates(estimates []payloadEstimate, scales estimateScale
 	for index := range calibrated {
 		calibrated[index].baseBytes = calibrated[index].bytes
 		slot := int(calibrated[index].algo)
-		if slot < 0 || slot >= len(scales) || scales[slot] == 0 {
+		if calibrated[index].exact || slot < 0 || slot >= len(scales) || scales[slot] == 0 {
 			continue
 		}
 		calibrated[index].bytes = scaledBytes(calibrated[index].bytes, int(scales[slot]))
@@ -280,7 +281,11 @@ func rankPayloadEstimates(estimates []payloadEstimate, policy SelectionMode, pre
 	if policy == SelectionBalanced && len(ranked) > 1 {
 		selected := ranked[0]
 		for _, estimate := range ranked[1:] {
-			if worthwhileUpgrade(selected.bytes, estimate.bytes, estimateCandidateCost(selected.algo, policy), estimateCandidateCost(estimate.algo, policy)) {
+			from, to := estimateCandidateCost(selected.algo, policy), estimateCandidateCost(estimate.algo, policy)
+			// Cap the fixed startup penalty for short PCM windows. A saving
+			// above 5% justifies a Rice predictor even on a small payload.
+			riceGain := (estimate.algo == wire.AlgoPredictiveRice || estimate.algo == wire.AlgoLPCRice) && estimate.bytes < selected.bytes-selected.bytes/20
+			if worthwhileUpgrade(selected.bytes, estimate.bytes, from, to) || riceGain {
 				selected = estimate
 			}
 		}

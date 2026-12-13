@@ -110,3 +110,13 @@ See [BENCHMARK.md](docs/BENCHMARK.md) for benchmark entry points and input forma
 调用方按统一时间轴对每个数值通道调用 `MeasureSignalTile`，再用同一个 `WindowEvidence` 汇总当前时间片。每次 `Add` 返回通道自己的变化判断，`RecommendBoundary` 结合投票和累计字节估算建议公共边界。整数按相邻差值估算位宽，浮点按原始宽度计费。估值用于分块，最终压缩大小以实际编码为准。
 
 Call `MeasureSignalTile` per numeric channel on a common timeline. Use one `WindowEvidence` per interval. Each `Add` returns a local change decision. `RecommendBoundary` combines channel votes and accumulated byte estimates. Integer cost uses a delta width estimate and floating-point cost uses raw width. Measure actual encoded payloads to compare compression sizes.
+
+### 单通道载荷预估 / Scalar payload estimation
+
+`family, size := codec.EstimateBalancedPCM(samples, sampleRate, segmentSeconds)` 在不编码的情况下返回 balanced 冷启动候选中预计字节数最小的算法族及其估值。输入为 INT16 或用 int32 保存的有符号 INT24。估值不含存储头、通道联合编码和历史校正。最终选择还会权衡速度，Delta 可能再套用 Zstd。该估值适合筛选候选，不能当作分配缓冲区的上限。
+
+`codec.EstimateBalancedPCM` returns the family with the smallest predicted balanced cold-start payload and its byte estimate without encoding. Inputs are INT16 or signed INT24 stored in int32. The estimate excludes storage headers, bundles and calibration history. Speed preferences may change the final choice and Delta may use Zstd. Use this for screening candidates only. It is not a buffer size bound.
+
+balanced 对至多 16,384 点的入围 Delta 候选细化分段位宽和字节对齐开销，按实际封装条件判断是否还需试压。Predictive Rice 估算分区头和商取整误差。对于明显平滑或交替的信号，LPC-Rice 最多抽取两段各 512 点，使用自相关和 Levinson–Durbin 递推估计预测残差。复测方法见[基准指南](docs/BENCHMARK.md)。
+
+For admitted Delta candidates up to 16,384 samples, balanced refines segment widths and byte padding and checks wrapper eligibility before another trial. Predictive Rice accounts for partition headers and quotient rounding. For strongly smooth or alternating signals, LPC-Rice probes up to two runs of 512 samples each and estimates residual power using autocorrelation and Levinson–Durbin recursion. See the [benchmark guide](docs/BENCHMARK.md).

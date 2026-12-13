@@ -63,3 +63,16 @@ func TestSingleSegmentPayloadDecodes(t *testing.T) {
 	require.NoError(t, err)
 	assert.Equal(t, samples, got)
 }
+
+func TestSegmentedSizeCountsPaddingAndINT24Warmups(t *testing.T) {
+	x := []int16{0, 0, 0, 1, 2, 3, 32767, -32768, 1, 1, 1}
+	y := []int32{-8388608, 8388607, 3, 4, 3, 3, 3, 1, 1}
+	for _, n := range []int{0, 1, 2, 3, 4, 9, 11, 12} {
+		b, err := EncodeSegmentedInt16(x, n)
+		require.NoError(t, err)
+		require.Equal(t, len(b), SegmentedSize(x, n))
+		b, err = EncodeSegmentedInt32(y, n)
+		require.NoError(t, err)
+		require.Equal(t, len(b), SegmentedSize(y, n))
+	}
+}

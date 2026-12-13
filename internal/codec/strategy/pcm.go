@@ -88,12 +88,7 @@ func encodeInt16AdaptiveEstimated(samples []int16, sampleRate, segmentDurationSe
 
 func int16Plans(samples []int16, sampleRate, segmentDurationSec float64, profile SignalProfile, policy SelectionMode, scales estimateScales) []estimatedPCMPlan {
 	segmentSize := segment.SamplesForRate(sampleRate, segmentDurationSec)
-	estimates := estimateInt16Candidates(profile, len(samples), segmentSize)
-	estimates = applyPCMPolicyEstimates(estimates, profile, len(samples), segmentSize, 2, policy)
-	if policy != SelectionFast && len(samples) >= minPredictiveSamples {
-		estimates = appendIfCompetitive(estimates, wire.AlgoLPCRice, estimateLPCPayload(profile, len(samples), lpcrice.PartitionCount(samples)), len(samples)*2, 1050)
-	}
-	estimates = filterEstimatesForMode(calibratePayloadEstimates(estimates, scales), policy)
+	estimates := pcmEstimates(samples, segmentSize, 2, profile, policy, scales)
 	plans := make([]estimatedPCMPlan, 0, len(estimates))
 	for _, estimate := range estimates {
 		plan := estimatedPCMPlan{payloadEstimate: estimate}
@@ -101,6 +96,7 @@ func int16Plans(samples []int16, sampleRate, segmentDurationSec float64, profile
 		case wire.AlgoNone:
 			plan.encode = func() ([]byte, wire.Algo, error) { return raw.EncodeInt16(samples), wire.AlgoNone, nil }
 		case wire.AlgoDeltaBitPack:
+
 			plan.encode = func() ([]byte, wire.Algo, error) {
 				delta, err := deltabp.EncodeSegmentedInt16(samples, segmentSize)
 				if err != nil {
@@ -151,12 +147,7 @@ func encodeInt32AdaptiveEstimated(samples []int32, sampleRate, segmentDurationSe
 
 func int32Plans(samples []int32, sampleRate, segmentDurationSec float64, profile SignalProfile, policy SelectionMode, scales estimateScales) []estimatedPCMPlan {
 	segmentSize := segment.SamplesForRate(sampleRate, segmentDurationSec)
-	estimates := estimateInt32Candidates(profile, len(samples), segmentSize)
-	estimates = applyPCMPolicyEstimates(estimates, profile, len(samples), segmentSize, 3, policy)
-	if policy != SelectionFast && len(samples) >= minPredictiveSamples {
-		estimates = appendIfCompetitive(estimates, wire.AlgoLPCRice, estimateLPCPayload(profile, len(samples), lpcrice.PartitionCount(samples)), len(samples)*3, 1050)
-	}
-	estimates = filterEstimatesForMode(calibratePayloadEstimates(estimates, scales), policy)
+	estimates := pcmEstimates(samples, segmentSize, 3, profile, policy, scales)
 	plans := make([]estimatedPCMPlan, 0, len(estimates))
 	for _, estimate := range estimates {
 		plan := estimatedPCMPlan{payloadEstimate: estimate}
@@ -167,6 +158,7 @@ func int32Plans(samples []int32, sampleRate, segmentDurationSec float64, profile
 				return payload, wire.AlgoNone, err
 			}
 		case wire.AlgoDeltaBitPack:
+
 			plan.encode = func() ([]byte, wire.Algo, error) {
 				delta, err := deltabp.EncodeSegmentedInt32(samples, segmentSize)
 				if err != nil {
@@ -264,7 +256,8 @@ func encodeEstimatedPCMPlans(plans []estimatedPCMPlan, policy SelectionMode, pre
 		byAlgorithm[plan.algo] = plan
 	}
 	ranked := rankPayloadEstimates(estimates, policy, preferred)
-	if len(ranked) > 1 && ranked[0].algo == wire.AlgoLPCRice {
+	validateDelta := policy != SelectionFast && !byAlgorithm[wire.AlgoDeltaBitPack].exact
+	if validateDelta && len(ranked) > 1 && ranked[0].algo == wire.AlgoLPCRice {
 		// Delta+adaptive may become dramatically smaller after its fixed-width
 		// stream is compressed. Keep Delta in the challenger slot when LPC leads.
 		for index := 1; index < len(ranked); index++ {
@@ -304,7 +297,24 @@ func encodeEstimatedPCMPlans(plans []estimatedPCMPlan, policy SelectionMode, pre
 			if policy == SelectionFast {
 				break
 			}
-			forceDeltaValidation := estimate.algo == wire.AlgoLPCRice && index+1 < len(ranked) && ranked[index+1].algo == wire.AlgoDeltaBitPack
+			forceDeltaValidation := validateDelta && estimate.algo == wire.AlgoLPCRice && index+1 < len(ranked) && ranked[index+1].algo == wire.AlgoDeltaBitPack
+			if !forceDeltaValidation && policy == SelectionBalanced && index+1 < len(ranked) {
+				// The second cost-ranked entry may be raw or Delta even
+				// when a cheaper predicted payload is available after a miss.
+				if candidate.size() > estimate.bytes+estimate.bytes/10 {
+					for i := index + 2; i < len(ranked); i++ {
+						if ranked[i].bytes < ranked[index+1].bytes {
+							ranked[index+1], ranked[i] = ranked[i], ranked[index+1]
+						}
+					}
+				}
+				next := ranked[index+1]
+				// A raw fallback is already checked against the measured winner below.
+				// Do not materialize an unlikely challenger on every LPC selection.
+				if next.algo == wire.AlgoNone || next.bytes > candidate.size()+candidate.size()*3/100 {
+					break
+				}
+			}
 			if !forceDeltaValidation && !shouldValidatePCMChallenger(ranked, index, candidate.size(), byAlgorithm[wire.AlgoNone].bytes) {
 				break
 			}

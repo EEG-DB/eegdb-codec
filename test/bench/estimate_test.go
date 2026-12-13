@@ -173,6 +173,16 @@ func compareCold[T int16 | int32](t *testing.T, x []T, rate float64, winner code
 	if err != nil {
 		t.Fatal(err)
 	}
+	family, size := codec.EstimateBalancedPCM(x, rate, 1)
+	best := a.Candidates[0]
+	for _, c := range a.Candidates[1:] {
+		if c.Estimated < best.Estimated {
+			best = c
+		}
+	}
+	if family != best.Family || size != best.Estimated {
+		t.Fatalf("public estimate differs from candidate ranking: %s/%d vs %s/%d", family, size, best.Family, best.Estimated)
+	}
 	for _, c := range a.Candidates {
 		if c.Family == a.Selected && a.Selected == winner.PlannedAlgo && c.Wire == winner.Algo && c.Estimated == winner.EstimatedBytes && bytes.Equal(c.Payload, winner.Payload) {
 			return
