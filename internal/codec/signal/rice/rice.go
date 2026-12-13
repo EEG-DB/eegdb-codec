@@ -372,7 +372,7 @@ func analyzeRicePartitionLimited(samples []int32, maxK uint8, residuals []uint64
 		if !fillRiceResiduals(samples, predictor, residuals, limit) {
 			continue
 		}
-		k, cost := partitionCost(residuals, maxK, limit)
+		k, cost := PartitionCost(residuals, maxK, limit)
 		if cost < best.bits {
 			best = ricePartitionPlan{predictor: predictor, k: k, bits: cost}
 		}
@@ -507,7 +507,11 @@ func ricePrediction(samples []int32, i int, predictor uint8) int64 {
 func riceEncodedBitCost(values []uint64, k uint8) uint64 {
 	var bits uint64
 	for _, v := range values {
-		bits += (v >> k) + 1 + uint64(k)
+		q, base := v>>k, 1+uint64(k)
+		if ^uint64(0)-bits < base || ^uint64(0)-bits-base < q {
+			return ^uint64(0)
+		}
+		bits += q + base
 	}
 	return bits
 }
@@ -574,9 +578,9 @@ func decodeAdaptivePredictiveRice(payload []byte, numSamples, start, end int) ([
 				values = make([]int32, count)
 			}
 			values[0] = first
-			br := riceBitReader{data: payload[off : off+byteLen]}
+			br := BitReader{data: payload[off : off+byteLen]}
 			for i := 1; i < count; i++ {
-				mapped, err := readRiceCode(&br, k)
+				mapped, err := br.ReadCode(k)
 				if err != nil {
 					return nil, err
 				}
@@ -611,19 +615,20 @@ func maxInt(a, b int) int {
 	return b
 }
 
-// partitionCost is for bounded PCM residuals (at most 2047 per partition).
+// PartitionCost finds the minimum Rice cost for a PCM partition. It may
+// return MaxUint64 when the minimum would exceed limit.
 // For m=floor(log2(mean)), increasing k saves sum(ceil((v>>k)/2))
 // quotient bits at the cost of n extra remainder bits. Below m-1 the
 // saving exceeds n, above m it is less than n. Score all three possible
 // minima in one pass, preserving the lower-k tie break.
-func partitionCost(values []uint64, maxK uint8, limit uint64) (uint8, uint64) {
+func PartitionCost(values []uint64, maxK uint8, limit uint64) (uint8, uint64) {
 	n := uint64(len(values))
 	if n == 0 {
 		return 0, 0
 	}
 	var sum uint64
 	for _, v := range values {
-		if v > ^uint64(0)-sum {
+		if v > ^uint64(0)-64*n-sum {
 			k := chooseRiceKBinary(values, maxK)
 			return k, riceEncodedBitCost(values, k)
 		}
@@ -662,12 +667,13 @@ func writeRiceCode(bw *riceBitWriter, v uint64, k uint8) {
 	bw.writeBits(((v&mask)<<1)|1, k+1)
 }
 
-func readRiceCode(br *riceBitReader, k uint8) (uint64, error) {
+// ReadCode decodes a unary quotient and k low bits from this partition.
+func (br *BitReader) ReadCode(k uint8) (uint64, error) {
 	var q uint64
 	for br.word == 0 {
 		q += uint64(br.n)
 		if !br.refill() {
-			return 0, fmt.Errorf("predictive rice bitstream truncated")
+			return 0, fmt.Errorf("rice bitstream truncated")
 		}
 	}
 	zeros := uint8(bits.TrailingZeros64(br.word))
@@ -678,7 +684,7 @@ func readRiceCode(br *riceBitReader, k uint8) (uint64, error) {
 	if br.n < k {
 		low := br.n
 		if !br.refill() || br.n < k-low {
-			return 0, fmt.Errorf("predictive rice bitstream truncated")
+			return 0, fmt.Errorf("rice bitstream truncated")
 		}
 		rem |= br.word << low
 		br.word >>= k - low
@@ -740,15 +746,19 @@ func (w *riceBitWriter) bytes() []byte {
 	return append(w.buf, w.cur)
 }
 
-type riceBitReader struct {
+// BitReader buffers up to 64 LSB-first bits from one Rice partition.
+type BitReader struct {
 	data []byte
 	word uint64
 	n    uint8
 }
 
+// NewBitReader starts at the first bit of data.
+func NewBitReader(data []byte) BitReader { return BitReader{data: data} }
+
 // refill reads only the remaining bytes of this partition. Unused high
 // bits stay zero, so a missing unary stop bit cannot hide in padding.
-func (r *riceBitReader) refill() bool {
+func (r *BitReader) refill() bool {
 	if len(r.data) >= 8 {
 		r.word = binary.LittleEndian.Uint64(r.data)
 		r.n = 64

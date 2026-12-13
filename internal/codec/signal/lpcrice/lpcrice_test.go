@@ -639,3 +639,35 @@ func BenchmarkBoundaryPlanning(b *testing.B) {
 		})
 	}
 }
+
+func encodedBitCost(values []uint64, k uint8) uint64 {
+	var bits uint64
+	for _, value := range values {
+		cost := (value >> k) + 1 + uint64(k)
+		if ^uint64(0)-bits < cost {
+			return ^uint64(0)
+		}
+		bits += cost
+	}
+	return bits
+}
+
+func TestRelativeEstimateUsesMatchedResiduals(t *testing.T) {
+	x := make([]int32, 4096)
+	for i := range x {
+		x[i] = []int32{100000, -35000, -65000}[i%3] + int32(i%17)
+	}
+	for _, n := range []int{64, 1023, 1024, 4096} {
+		parts := PartitionCount(x[:n])
+		got := EstimateRelative(x[:n], parts, 17000)
+		if n < 1024 {
+			require.Equal(t, EstimateBytes(x[:n], parts), got)
+			continue
+		}
+		require.Positive(t, got)
+		require.Less(t, got, n*17/8)
+		// The fitted and fixed costs move together with the baseline.
+		require.Greater(t, EstimateRelative(x[:n], parts, 18000), got)
+	}
+	require.Zero(t, EstimateRelative(make([]int16, 1024), 1, 1000))
+}

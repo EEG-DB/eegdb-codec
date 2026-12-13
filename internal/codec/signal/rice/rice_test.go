@@ -530,7 +530,7 @@ func TestCompactRiceWireAndInvalidMetadata(t *testing.T) {
 	}
 }
 
-func testedRiceK(v []uint64, k uint8) uint8 { got, _ := partitionCost(v, k, ^uint64(0)); return got }
+func testedRiceK(v []uint64, k uint8) uint8 { got, _ := PartitionCost(v, k, ^uint64(0)); return got }
 
 func TestRiceReaderWordBoundaries(t *testing.T) {
 	for k := uint8(0); k <= 31; k++ {
@@ -539,17 +539,17 @@ func TestRiceReaderWordBoundaries(t *testing.T) {
 			v := q<<k | ((uint64(1) << k) - 1)
 			writeRiceCode(&w, v, k)
 			writeRiceCode(&w, 5, 2)
-			r := riceBitReader{data: w.bytes()}
-			got, err := readRiceCode(&r, k)
+			r := BitReader{data: w.bytes()}
+			got, err := r.ReadCode(k)
 			require.NoError(t, err)
 			require.Equal(t, v, got)
-			got, err = readRiceCode(&r, 2)
+			got, err = r.ReadCode(2)
 			require.NoError(t, err)
 			require.Equal(t, uint64(5), got)
 		}
 	}
 	for _, data := range [][]byte{nil, make([]byte, 16), {128}, {0, 0, 0, 0, 0, 0, 0, 128, 0}} {
-		_, err := readRiceCode(&riceBitReader{data: data}, 31)
+		_, err := (&BitReader{data: data}).ReadCode(31)
 		require.Error(t, err)
 	}
 }
@@ -564,7 +564,7 @@ func TestPartitionCostNeverPrunesWinningLayout(t *testing.T) {
 			for _, maxK := range []uint8{0, 1, 16, 31} {
 				want := chooseRiceKBinary(v, maxK)
 				cost := riceEncodedBitCost(v, want)
-				k, got := partitionCost(v, maxK, cost)
+				k, got := PartitionCost(v, maxK, cost)
 				require.Equal(t, want, k)
 				require.Equal(t, cost, got)
 			}

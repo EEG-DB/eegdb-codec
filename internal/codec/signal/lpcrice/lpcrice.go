@@ -5,6 +5,8 @@ import (
 	"fmt"
 	"math"
 	"slices"
+
+	"github.com/eegdb/eegdb-codec/internal/codec/signal/rice"
 )
 
 const (
@@ -538,10 +540,13 @@ func partitionAutocorrelationCentered(centered []int64, maxOrder int) []float64 
 		values[i] = float64(value)
 	}
 	r := make([]float64, maxOrder+1)
-	for lag := 0; lag <= maxOrder; lag++ {
-		for i := lag; i < len(values); i++ {
-			r[lag] += values[i] * values[i-lag]
+	for lag := 0; lag <= maxOrder && lag < len(values); lag++ {
+		var dot float64
+		right := values[lag:]
+		for i, v := range values[:len(values)-lag] {
+			dot += v * right[i]
 		}
+		r[lag] = dot
 	}
 	return r
 }
@@ -595,7 +600,10 @@ func estimateCoefficients(r []float64, order int) ([]int16, bool) {
 }
 
 func quantizeCoefficients(a []float64, order int) ([]int16, bool) {
-	coefficients := make([]int16, order)
+	return quantizeInto(a, make([]int16, order))
+}
+
+func quantizeInto(a []float64, coefficients []int16) ([]int16, bool) {
 	for i := range coefficients {
 		quantized := math.Round(a[i+1] * (1 << lpcCoefficientShift))
 		if quantized < math.MinInt16 || quantized > math.MaxInt16 {
@@ -693,10 +701,10 @@ func decodeRange(payload []byte, numSamples, start, end int) ([]int32, error) {
 			for i := lo; i < min(order, hi); i++ {
 				out = append(out, history[i])
 			}
-			reader := bitReader{data: payload[offset : offset+byteLen]}
+			reader := rice.NewBitReader(payload[offset : offset+byteLen])
 			nextHistory := 0
 			for i := order; i < hi; i++ {
-				mapped, err := readRice(&reader, k)
+				mapped, err := reader.ReadCode(k)
 				if err != nil {
 					return nil, err
 				}
@@ -747,45 +755,11 @@ func predictHistory(history []int32, next int, bias int32, coefficients []int16)
 }
 
 func chooseKAndBitCost(values []uint64, maxK uint8) (uint8, uint64) {
-	// C(k+1)-C(k) = n-sum((v>>k)-(v>>(k+1))) is nondecreasing.
-	// Find its first nonnegative value to keep the lowest-k tie break.
-	low, high := uint8(0), maxK
-	for low < high {
-		mid := low + (high-low)/2
-		remaining := uint64(len(values))
-		decreasing := false
-		for _, value := range values {
-			saving := (value >> mid) - (value >> (mid + 1))
-			if saving > remaining {
-				decreasing = true
-				break
-			}
-			remaining -= saving
-		}
-		if decreasing {
-			low = mid + 1
-		} else {
-			high = mid
-		}
-	}
-	cost := encodedBitCost(values, low)
+	k, cost := rice.PartitionCost(values, maxK, ^uint64(0))
 	if cost == ^uint64(0) {
-		// Choose k=0 deterministically when every cost saturates.
 		return 0, cost
 	}
-	return low, cost
-}
-
-func encodedBitCost(values []uint64, k uint8) uint64 {
-	var bits uint64
-	for _, value := range values {
-		cost := (value >> k) + 1 + uint64(k)
-		if ^uint64(0)-bits < cost {
-			return ^uint64(0)
-		}
-		bits += cost
-	}
-	return bits
+	return k, cost
 }
 
 func writeRice(writer *bitWriter, value uint64, k uint8) {
@@ -793,31 +767,6 @@ func writeRice(writer *bitWriter, value uint64, k uint8) {
 	writer.writeZeros(quotient)
 	writer.writeBits(1, 1)
 	writer.writeBits(value, k)
-}
-
-func readRice(reader *bitReader, k uint8) (uint64, error) {
-	var quotient uint64
-	for {
-		bit, err := reader.read()
-		if err != nil {
-			return 0, err
-		}
-		if bit {
-			break
-		}
-		quotient++
-	}
-	var remainder uint64
-	for i := uint8(0); i < k; i++ {
-		bit, err := reader.read()
-		if err != nil {
-			return 0, err
-		}
-		if bit {
-			remainder |= uint64(1) << i
-		}
-	}
-	return quotient<<k | remainder, nil
 }
 
 func zigZagEncode(value int64) uint64 { return uint64(value<<1) ^ uint64(value>>63) }
@@ -877,23 +826,4 @@ func (writer *bitWriter) bytes() []byte {
 		return writer.buffer
 	}
 	return append(writer.buffer, writer.current)
-}
-
-type bitReader struct {
-	data []byte
-	byte int
-	bit  uint8
-}
-
-func (reader *bitReader) read() (bool, error) {
-	if reader.byte >= len(reader.data) {
-		return false, fmt.Errorf("LPC-Rice bitstream truncated")
-	}
-	value := reader.data[reader.byte]&(1<<reader.bit) != 0
-	reader.bit++
-	if reader.bit == 8 {
-		reader.byte++
-		reader.bit = 0
-	}
-	return value, nil
 }
