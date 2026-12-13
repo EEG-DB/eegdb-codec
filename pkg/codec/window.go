@@ -73,3 +73,32 @@ func (e WindowEvidence) RecommendBoundary(accumulated, target int) bool {
 func EstimateBalancedPCM[T int16 | int32](samples []T, sampleRate, segmentDurationSec float64) (wire.Algo, int) {
 	return strategy.EstimateBalancedPCM(samples, sampleRate, segmentDurationSec)
 }
+
+// ReferenceGain estimates bits per sample saved by fitting a reference to
+// first differences. It is a change detector, not a payload size or a
+// commitment to a particular parent. Sample at most 32 adjacent pairs.
+func ReferenceGain[T int16 | int32](x, ref []T) float64 {
+	if len(x) != len(ref) || len(x) < 17 {
+		return 0
+	}
+	var xx, yy, xy float64
+	n := min(32, len(x)-1)
+	for i := 0; i < n; i++ {
+		j := 1 + i*(len(x)-2)/(n-1)
+		a := float64(x[j]) - float64(x[j-1])
+		b := float64(ref[j]) - float64(ref[j-1])
+		xx += a * a
+		yy += b * b
+		xy += a * b
+	}
+	if xx == 0 || yy == 0 {
+		return 0
+	}
+	// Residual power after fitting a slope, with a floor of one ADC
+	// count squared per transition for nearly identical channels.
+	residual := max(float64(n), xx-xy*xy/yy)
+	if residual >= xx {
+		return 0
+	}
+	return .5 * math.Log2(xx/residual)
+}

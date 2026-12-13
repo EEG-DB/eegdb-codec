@@ -109,11 +109,13 @@ func chooseBundle(policy block.BlockCodec, preferred wire.Algo, channelCount, ma
 		estimates = filtered
 	}
 	// Graph search also creates parent dependencies during range reads.
-	// In balanced mode budget for both passes before paying for a trial.
+	// Budget for both passes, allowing one percentage point of estimate
+	// uncertainty near the trial boundary. Keep the startup charge intact.
 	if mode == SelectionBalanced {
 		filtered := estimates[:0]
 		for _, estimate := range estimates {
-			if estimate.algo == wire.AlgoGraphRice && !worthwhileUpgrade(maxEncodedBytes, estimate.bytes, 0, 2*candidateCost(estimate.algo)) {
+			trialBytes := max(0, estimate.bytes-maxEncodedBytes/100)
+			if estimate.algo == wire.AlgoGraphRice && !worthwhileUpgrade(maxEncodedBytes, trialBytes, 0, 2*candidateCost(estimate.algo)) {
 				continue
 			}
 			filtered = append(filtered, estimate)

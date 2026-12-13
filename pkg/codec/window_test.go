@@ -20,3 +20,17 @@ func TestWindowEvidence(t *testing.T) {
 		t.Fatal("plateau or cost")
 	}
 }
+
+func TestReferenceGainTracksScaleAndPolarity(t *testing.T) {
+	x, y := make([]int32, 257), make([]int32, 257)
+	for i := range x {
+		x[i] = int32((i*7919)%20000) - 10000
+		y[i] = -3*x[i] + 1024
+	}
+	if ReferenceGain(x, y) < 10 {
+		t.Fatal("missed negative gain")
+	}
+	if ReferenceGain(x, x[:4]) != 0 || ReferenceGain(x[:16], y[:16]) != 0 || ReferenceGain(x, make([]int32, len(x))) != 0 {
+		t.Fatal("unsupported reference contributed evidence")
+	}
+}

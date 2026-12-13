@@ -6,6 +6,16 @@ import "math"
 // sample of one run with the first of the next. The recursion predicts
 // residual power without quantizing predictors or producing residual streams.
 func EstimateBytes[T int16 | int32](x []T, partitions int) int {
+	return estimate(x, partitions, 0)
+}
+
+// EstimateRelative compares fitted and fixed predictors on identical samples.
+// fixedBits is the fixed predictor estimate in thousandths of a bit per sample.
+func EstimateRelative[T int16 | int32](x []T, partitions, fixedBits int) int {
+	return estimate(x, partitions, fixedBits)
+}
+
+func estimate[T int16 | int32](x []T, partitions, fixedBits int) int {
 	const order = 12
 	const run = 512
 	if len(x) < order*2 || partitions < 1 {
@@ -36,6 +46,7 @@ func EstimateBytes[T int16 | int32](x []T, partitions int) int {
 	}
 	var rec coefficientRecursion
 	best := math.MaxInt
+	var model coefficientRecursion
 	for _, k := range []int{2, 4, 8, 12} {
 		if !rec.advance(r[:], k) {
 			break
@@ -52,10 +63,59 @@ func EstimateBytes[T int16 | int32](x []T, partitions int) int {
 			}
 		}
 		size := lpcHeaderSize + partitions*(lpcPartitionHeader+6*k) + int(math.Ceil(bits*float64(max(0, len(x)-partitions*k))/8))
-		best = min(best, size)
+		if size < best {
+			best, model = size, rec
+		}
 	}
 	if best == math.MaxInt {
 		return 0
 	}
+	if fixedBits > 0 && len(x) >= 1024 {
+		if size := relativeCost(x, partitions, fixedBits, model); size > 0 {
+			return size
+		}
+	}
 	return best
+}
+
+// Compare paired residuals rather than extrapolating absolute power
+// from the endpoints. Include each run's own predictor history and DC bias.
+func relativeCost[T int16 | int32](x []T, parts, fixedBits int, model coefficientRecursion) int {
+	const runs, width = 4, 64
+	order := model.order
+	var coefficients [12]int16
+	q, ok := quantizeInto(model.current[:], coefficients[:order])
+	if !ok {
+		return 0
+	}
+	var sums [5]uint64
+	for j := 0; j < runs; j++ {
+		start := (2*j+1)*len(x)/(2*runs) - width/2
+		var a [width + 12]int32
+		var sum int64
+		for i, v := range x[start-12 : start+width] {
+			a[i] = int32(v)
+			sum += int64(v)
+		}
+		bias := int32(sum / int64(len(a)))
+		for i := 12; i < len(a); i++ {
+			v, u, w := int64(a[i]), int64(a[i-1]), int64(a[i-2])
+			sums[0] += zigZagEncode(v)
+			sums[1] += zigZagEncode(v - u)
+			sums[2] += zigZagEncode(v - 2*u + w)
+			sums[3] += zigZagEncode(v - 3*u + 3*w - int64(a[i-3]))
+			sums[4] += zigZagEncode(v - predict(a[:], i, bias, q))
+		}
+	}
+	const count = runs * width
+	cost := func(sum uint64) int {
+		k := 0
+		for sum > 2*count {
+			k++
+			sum >>= 1
+		}
+		return (k+1)*1000 + int(sum)*1000/count
+	}
+	delta := cost(sums[4]) - cost(min(sums[0], sums[1], sums[2], sums[3]))
+	return lpcHeaderSize + parts*(lpcPartitionHeader+6*order) + (max(1000, fixedBits+delta)*max(0, len(x)-parts*order)+7999)/8000
 }

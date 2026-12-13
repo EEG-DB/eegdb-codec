@@ -120,6 +120,8 @@ func TestGraphTrialBudget(t *testing.T) {
 		wantTrial bool
 	}{
 		{SelectionBalanced, 9400, false},
+		{SelectionBalanced, 9044, true},
+		{SelectionBalanced, 9045, false},
 		{SelectionBalanced, 8000, true},
 		{SelectionSmallest, 9400, true},
 	} {

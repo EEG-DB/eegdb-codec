@@ -30,10 +30,10 @@ func refineBalanced[T int16 | int32](samples []T, segmentSize, partitions int, p
 		case wire.AlgoLPCRice:
 			// Strong alternation or smooth motion can make the fixed Rice
 			// predictors poor proxies for higher-order prediction.
-			if p.secondRatioPermille < 1700 && p.secondRatioPermille > 750 {
+			if n < 1024 && p.secondRatioPermille < 1700 && p.secondRatioPermille > 750 {
 				continue
 			}
-			if probe := lpcrice.EstimateBytes(samples, partitions); probe > 0 {
+			if probe := lpcrice.EstimateRelative(samples, partitions, correctedRiceBits(p.riceBitsPermille)); probe > 0 {
 				estimates[i].bytes = min(e.bytes, probe)
 			}
 		}
