@@ -66,3 +66,27 @@ Generation, file parsing, full round-trip comparisons and boundary-range checks 
 `--count` 是同一 Go 测试进程内的重复测量；它不是独立进程试验，也不生成逐请求 P95/P99。比较版本时使用相同输入、硬件、CPU 数、参数和缓存条件，保留每次报告。使用 `GOWORK=off` 可验证固定依赖；使用 workspace 时报告同时记录本地主模块的提交状态。无损和有损结果不可混排；本套件只比较无损路径。
 
 `--count` repeats measurements in the same Go test process; these are not independent-process trials or per-request P95/P99 measurements. Compare identical inputs, hardware, CPU counts, parameters and cache conditions, retaining each report. Use `GOWORK=off` for pinned dependencies; workspace runs also record local main-module revisions. Do not mix lossless and lossy results; this suite measures lossless paths only.
+
+## 压缩预估准确性 / Compression estimate accuracy
+
+```bash
+go test ./test/bench -run '^$' -bench '^BenchmarkEstimateAccuracy$' -benchtime=1x -cpu=1
+python3 scripts/estimate_accuracy.py --edf-dir ../open-data --output /tmp/codec-accuracy \
+  --jobs 4 --validation 'S005|chb01|SC400'
+```
+
+脚本递归读取 EDF/BDF。每个整数通道按 1、10、30 秒分别取开头、中间和结尾的完整窗口，同长度相同起点去重。窗口可以重叠。每窗独立运行 balanced 冷启动选择，段长 1 秒。对通过生产预筛的每个候选实际编码并逐样本验证。最小值仅限这个候选集，排除跨通道、存储格式和历史复用。Delta 的实际字节包含可能使用的外层压缩。
+
+The runner recursively reads EDF/BDF files. It samples full 1, 10 and 30 second windows at the start, middle and end of each integer channel, deduplicating equal starts per duration. Windows may overlap. Each window starts a fresh balanced selection with one-second segments. Every candidate admitted by the production filters is encoded and verified sample by sample. The minimum covers only those candidates and excludes bundles, storage layout and history reuse. Delta sizes include any secondary wrapper.
+
+`--validation` 用正则匹配相对路径，只标注分组，不训练参数。用受试者标识划分，避免同一人的记录跨组。新输出目录包含输入散列、日志、每窗 JSONL、按数据集、目录、文件、时长和分组汇总的 `summary.csv`，以及按候选算法汇总的 `families.csv`。开头的 `BenchmarkEstimateAccuracy` 命令使用合成数据，整体耗时包含所有候选编码和校验。
+
+The optional `--validation` regex labels relative paths without fitting any parameters. Split by subject to keep recordings together. A new output directory holds hashes, logs, per-window JSONL, `summary.csv` by dataset, folder, file, duration and split, and `families.csv` by candidate family. The standalone Go command uses synthetic data. Its elapsed time includes exhaustive trials and verification.
+
+| 指标 / Metric | 定义 / Definition |
+|---|---|
+| WAPE / bias / P95 | 汇总表针对预计字节最少的候选，算法表针对该算法所有入围窗口。绝对误差之和或有符号误差之和除以实际字节之和，P95 为单窗绝对相对误差第 95 百分位。 / Summary uses the smallest predicted candidate. Family rows use all admitted windows for that family. Divide summed absolute or signed errors by summed actual bytes. P95 uses per-window absolute relative errors. |
+| Top-1 / Top-2 | 按预估字节稳定排序，前一或前两个候选中有任一达到实测最小值即命中。 / Stable order by predicted size. Any actual minimum within the first one or two counts as a hit. |
+| first_loss / selected_loss | 预估第一或实际策略选中的载荷总大小相对候选最小载荷总和的增幅。 / Excess total bytes of the predicted first choice or the actual policy over the sum of candidate minima. |
+| extra_attempts / no_gain | 首选之后的实际尝试次数及其中未刷新最小字节数的次数，包含原始数据回退。 / Attempts after the first and those that did not improve the running minimum, including raw fallback. |
+| plan_time_pct | 特征和计划构建耗时占其与实际选择编码耗时之和的比例，排除事后穷举和校验。 / Instrumented elapsed share for profiling and plan construction relative to planning plus selection and encoding, excluding subsequent exhaustive checks. |

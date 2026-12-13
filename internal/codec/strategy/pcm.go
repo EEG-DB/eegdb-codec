@@ -82,6 +82,11 @@ type encodedPCMPlan struct {
 }
 
 func encodeInt16AdaptiveEstimated(samples []int16, sampleRate, segmentDurationSec float64, profile SignalProfile, policy SelectionMode, preferred wire.Algo, scales estimateScales) (adaptivePCMResult, error) {
+	plans := int16Plans(samples, sampleRate, segmentDurationSec, profile, policy, scales)
+	return encodeEstimatedPCMPlans(plans, policy, preferred)
+}
+
+func int16Plans(samples []int16, sampleRate, segmentDurationSec float64, profile SignalProfile, policy SelectionMode, scales estimateScales) []estimatedPCMPlan {
 	segmentSize := segment.SamplesForRate(sampleRate, segmentDurationSec)
 	estimates := estimateInt16Candidates(profile, len(samples), segmentSize)
 	estimates = applyPCMPolicyEstimates(estimates, profile, len(samples), segmentSize, 2, policy)
@@ -136,10 +141,15 @@ func encodeInt16AdaptiveEstimated(samples []int16, sampleRate, segmentDurationSe
 		}
 	}
 
-	return encodeEstimatedPCMPlans(plans, policy, preferred)
+	return plans
 }
 
 func encodeInt32AdaptiveEstimated(samples []int32, sampleRate, segmentDurationSec float64, profile SignalProfile, policy SelectionMode, preferred wire.Algo, scales estimateScales) (adaptivePCMResult, error) {
+	plans := int32Plans(samples, sampleRate, segmentDurationSec, profile, policy, scales)
+	return encodeEstimatedPCMPlans(plans, policy, preferred)
+}
+
+func int32Plans(samples []int32, sampleRate, segmentDurationSec float64, profile SignalProfile, policy SelectionMode, scales estimateScales) []estimatedPCMPlan {
 	segmentSize := segment.SamplesForRate(sampleRate, segmentDurationSec)
 	estimates := estimateInt32Candidates(profile, len(samples), segmentSize)
 	estimates = applyPCMPolicyEstimates(estimates, profile, len(samples), segmentSize, 3, policy)
@@ -202,7 +212,7 @@ func encodeInt32AdaptiveEstimated(samples []int32, sampleRate, segmentDurationSe
 		}
 	}
 
-	return encodeEstimatedPCMPlans(plans, policy, preferred)
+	return plans
 }
 
 // A Zstd trial needs a compressible residual and enough packed bytes to pay
