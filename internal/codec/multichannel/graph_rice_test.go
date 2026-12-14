@@ -87,7 +87,7 @@ func TestGraphRiceLearnsLinearChannelScale(t *testing.T) {
 	}
 	bundle, err := EncodeGraphRiceInt16(channels, []uint16{1, 2, 3}, 256)
 	require.NoError(t, err)
-	hdr, err := parseGraphRiceFrame(firstGraphRiceFrame(t, bundle))
+	hdr, err := parseGraphRiceFrame(firstGraphRiceFrame(t, bundle), GraphRiceHeader{})
 	require.NoError(t, err)
 	assert.InDelta(t, 2*GraphCoeffOne, hdr.CoefficientsQ12[1], 8)
 	assert.InDelta(t, -GraphCoeffOne/2, hdr.CoefficientsQ12[2], 8)
@@ -122,7 +122,7 @@ func TestGraphRiceInt24LargeMontageBounded(t *testing.T) {
 	require.Less(t, elapsed, timeout, "67ch GraphRice encode should stay O(n路K), got %v", elapsed)
 	t.Logf("67ch脳%d GraphRice encode: %v (%d bytes)", n, elapsed, len(blob))
 
-	hdr, err := parseGraphRiceFrame(firstGraphRiceFrame(t, blob))
+	hdr, err := parseGraphRiceFrame(firstGraphRiceFrame(t, blob), GraphRiceHeader{})
 	require.NoError(t, err)
 	assert.Equal(t, int16(-1), hdr.Parents[0])
 	// Adjacent-correlated channels should pick a recent parent within the window.
@@ -245,4 +245,39 @@ func TestGraphRiceBatchChannels(t *testing.T) {
 	data[len(data)-1] ^= 1
 	_, err = DecodeGraphRiceInt24Channels(data, ids, 0, 256)
 	require.Error(t, err)
+}
+
+func TestGraphRiceConcurrentRangeOwnership(t *testing.T) {
+	const n = 1543
+	ids := []uint16{1, 4, 7, 10}
+	x := make([][]int16, len(ids))
+	for ch := range x {
+		x[ch] = make([]int16, n)
+		for i := range x[ch] {
+			x[ch][i] = int16(i*173 + ch*13 + i%(ch+1))
+		}
+	}
+	data, err := EncodeGraphRiceInt16(x, ids, 256)
+	require.NoError(t, err)
+	for worker := 0; worker < 4; worker++ {
+		t.Run(fmt.Sprint(worker), func(t *testing.T) {
+			t.Parallel()
+			indices := []int{3, worker, 3}
+			got, err := DecodeGraphRiceInt16Channels(data, indices, 111, n-1)
+			require.NoError(t, err)
+			for i := 0; i < 8; i++ {
+				_, err := DecodeGraphRiceInt16Channels(data, []int{worker, len(ids)}, 0, n)
+				require.Error(t, err)
+				part, err := DecodeGraphRiceInt16Channel(data, worker, i*165, i*165+221)
+				require.NoError(t, err)
+				require.Equal(t, x[worker][i*165:i*165+221], part)
+				clear(part)
+			}
+			for i, ch := range indices {
+				require.Equal(t, x[ch][111:n-1], got[i])
+			}
+			got[0][0]++
+			require.NotEqual(t, got[0][0], got[2][0])
+		})
+	}
 }

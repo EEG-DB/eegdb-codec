@@ -26,7 +26,7 @@ func TestAdaptivePredictiveRicePartitionsAndRange(t *testing.T) {
 	payload := encodeAdaptivePredictiveRice(samples, 31, 256)
 	assert.Equal(t, byte(predictiveRiceVersion), payload[4])
 	assert.Equal(t, uint16(3), binary.LittleEndian.Uint16(payload[7:9]))
-	decoded, err := decodePredictiveRice[int32](payload, len(samples), 240, 540)
+	decoded, err := DecodePredictiveRiceInt32Range(payload, len(samples), 240, 540)
 	require.NoError(t, err)
 	assert.Equal(t, samples[240:540], decoded)
 }
@@ -34,7 +34,7 @@ func TestAdaptivePredictiveRicePartitionsAndRange(t *testing.T) {
 func TestPredictiveRiceRejectsV1(t *testing.T) {
 	payload := encodeAdaptivePredictiveRice([]int32{1, 2, 3, 4}, 31, 256)
 	payload[4] = 1
-	_, err := decodePredictiveRice[int32](payload, 4, 0, 4)
+	_, err := DecodePredictiveRiceInt32Range(payload, 4, 0, 4)
 	require.ErrorContains(t, err, "unsupported predictive rice version")
 }
 
@@ -177,7 +177,7 @@ func TestPredictiveRiceMatchesReferenceEncoding(t *testing.T) {
 				require.NoError(t, err)
 				require.Equal(t, len(got), size)
 				start, end := count/3, count-count/4
-				decoded, err := decodePredictiveRice[int32](got, count, start, end)
+				decoded, err := DecodePredictiveRiceInt32Range(got, count, start, end)
 				require.NoError(t, err)
 				require.Equal(t, samples[start:end], decoded)
 			}
@@ -624,4 +624,22 @@ func TestPooledRiceRangeOwnership(t *testing.T) {
 			}
 		})
 	}
+}
+
+func TestDecodeInt32RangeIntoReusesCapacity(t *testing.T) {
+	x := make([]int32, 1200)
+	for i := range x {
+		x[i] = int32(i*i - 123)
+	}
+	data, err := EncodePredictiveRiceInt32(x)
+	require.NoError(t, err)
+	dst := make([]int32, 512)
+	got, err := DecodeInt32RangeInto(dst[:10], data, len(x), 200, 712)
+	require.NoError(t, err)
+	require.Same(t, &dst[0], &got[0])
+	require.Equal(t, x[200:712], got)
+	full, err := DecodeInt32RangeInto(dst, data, len(x), 0, len(x))
+	require.NoError(t, err)
+	require.Equal(t, x, full)
+	require.Equal(t, x[200:712], got)
 }

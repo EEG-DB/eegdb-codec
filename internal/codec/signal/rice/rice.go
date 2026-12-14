@@ -67,7 +67,7 @@ func PredictiveRiceInt16Size(samples []int16) (int, error) {
 }
 
 func DecodePredictiveRiceInt16Range(payload []byte, numSamples, start, end int) ([]int16, error) {
-	return decodePredictiveRice[int16](payload, numSamples, start, end)
+	return decodePredictiveRice[int16](nil, payload, numSamples, start, end)
 }
 
 func EncodePredictiveRiceInt32(samples []int32) ([]byte, error) {
@@ -83,7 +83,7 @@ func PredictiveRiceInt32Size(samples []int32) (int, error) {
 }
 
 func DecodePredictiveRiceInt32Range(payload []byte, numSamples, start, end int) ([]int32, error) {
-	return decodePredictiveRice[int32](payload, numSamples, start, end)
+	return decodePredictiveRice[int32](nil, payload, numSamples, start, end)
 }
 
 // Encoder reuses analysis buffers across independent encoding attempts.
@@ -543,7 +543,13 @@ func riceEncodedBitCost(values []uint64, k uint8) uint64 {
 	return bits
 }
 
-func decodePredictiveRice[T int16 | int32](payload []byte, numSamples, start, end int) ([]T, error) {
+// DecodeInt32RangeInto overwrites dst, allocating only if it is too small.
+// The returned slice may alias dst. On error its contents are unspecified.
+func DecodeInt32RangeInto(dst []int32, payload []byte, numSamples, start, end int) ([]int32, error) {
+	return decodePredictiveRice(dst, payload, numSamples, start, end)
+}
+
+func decodePredictiveRice[T int16 | int32](dst []T, payload []byte, numSamples, start, end int) ([]T, error) {
 	if start < 0 || end > numSamples || start > end {
 		return nil, fmt.Errorf("invalid sample range [%d:%d) for %d samples", start, end, numSamples)
 	}
@@ -562,7 +568,10 @@ func decodePredictiveRice[T int16 | int32](payload []byte, numSamples, start, en
 	if partSize <= 0 || parts <= 0 || numSamples <= 0 || parts != (numSamples-1)/partSize+1 {
 		return nil, fmt.Errorf("invalid adaptive predictive rice header")
 	}
-	out := make([]T, 0, end-start)
+	out := dst[:0]
+	if cap(out) < end-start || out == nil {
+		out = make([]T, 0, end-start)
+	}
 	sample, off := 0, riceHeaderSize
 	for p := 0; p < parts; p++ {
 		if off >= len(payload) {
