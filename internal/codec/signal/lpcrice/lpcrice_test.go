@@ -671,3 +671,26 @@ func TestRelativeEstimateUsesMatchedResiduals(t *testing.T) {
 	}
 	require.Zero(t, EstimateRelative(make([]int16, 1024), 1, 1000))
 }
+
+func TestAutocorrelationPreservesLagOrder(t *testing.T) {
+	for _, n := range []int{0, 1, 3, 4, 11, 12, 13, 512, 2048} {
+		x := make([]float64, n)
+		for i := range x {
+			x[i] = math.Sin(float64(i)) * 1e7
+		}
+		for order := 0; order <= 12; order++ {
+			got, want := make([]float64, order+1), make([]float64, order+1)
+			for run := 0; run < 2; run++ {
+				addAutocorrelation(got, x)
+				for lag := range want {
+					var dot float64
+					for i := lag; i < n; i++ {
+						dot += x[i-lag] * x[i]
+					}
+					want[lag] += dot
+				}
+			}
+			require.Equal(t, want, got)
+		}
+	}
+}

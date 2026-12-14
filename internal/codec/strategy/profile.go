@@ -240,7 +240,7 @@ func bestRiceBitsPermille(residualSums []uint64, count uint64) uint32 {
 }
 
 func profileNeedsRefinement(profile SignalProfile, sampleCount, segmentSamples, sampleBytes int) bool {
-	estimates := estimatePCMCandidates(profile, sampleCount, segmentSamples, sampleBytes, sampleBytes == 3)
+	estimates := estimatePCMCandidates(new(pcmCandidates), profile, sampleCount, segmentSamples, sampleBytes, sampleBytes == 3)
 	best, runnerUp := int(^uint(0)>>1), int(^uint(0)>>1)
 	for _, estimate := range estimates {
 		if estimate.bytes < best {

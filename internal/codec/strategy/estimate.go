@@ -52,11 +52,11 @@ func scaledBytes(bytes, permille int) int {
 }
 
 func estimateInt16Candidates(profile SignalProfile, sampleCount, segmentSamples int) []payloadEstimate {
-	return estimatePCMCandidates(profile, sampleCount, segmentSamples, 2, false)
+	return estimatePCMCandidates(new(pcmCandidates), profile, sampleCount, segmentSamples, 2, false)
 }
 
 func estimateInt32Candidates(profile SignalProfile, sampleCount, segmentSamples int) []payloadEstimate {
-	return estimatePCMCandidates(profile, sampleCount, segmentSamples, 3, true)
+	return estimatePCMCandidates(new(pcmCandidates), profile, sampleCount, segmentSamples, 3, true)
 }
 
 func estimateBundleCandidates(profile SignalProfile, channelCount, sampleCount, maxEncodedBytes int, sampleRate float64, allowFLAC bool) []payloadEstimate {
@@ -115,12 +115,15 @@ func estimateGraphRicePayload(bitsPermille uint32, channelCount, sampleCount int
 	return fixed + (bits+7999)/8000
 }
 
-func estimatePCMCandidates(profile SignalProfile, sampleCount, segmentSamples, sampleBytes int, int24 bool) []payloadEstimate {
+// Seven baseline candidates plus LPC. Append can still grow this slice.
+type pcmCandidates [8]payloadEstimate
+
+func estimatePCMCandidates(buf *pcmCandidates, profile SignalProfile, sampleCount, segmentSamples, sampleBytes int, int24 bool) []payloadEstimate {
 	if sampleCount <= 0 {
 		return nil
 	}
 	rawBytes := saturatingMultiply(sampleCount, sampleBytes)
-	estimates := make([]payloadEstimate, 1, 8)
+	estimates := buf[:1]
 	estimates[0] = payloadEstimate{algo: wire.AlgoNone, bytes: rawBytes}
 	if sampleCount < 2 {
 		return estimates

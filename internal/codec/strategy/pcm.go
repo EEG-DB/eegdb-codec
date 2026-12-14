@@ -88,7 +88,7 @@ func encodeInt16AdaptiveEstimated(samples []int16, sampleRate, segmentDurationSe
 
 func int16Plans(samples []int16, sampleRate, segmentDurationSec float64, profile SignalProfile, policy SelectionMode, scales estimateScales) []estimatedPCMPlan {
 	segmentSize := segment.SamplesForRate(sampleRate, segmentDurationSec)
-	estimates := pcmEstimates(samples, segmentSize, 2, profile, policy, scales)
+	estimates := pcmEstimates(new(pcmCandidates), samples, segmentSize, 2, profile, policy, scales)
 	plans := make([]estimatedPCMPlan, 0, len(estimates))
 	for _, estimate := range estimates {
 		plan := estimatedPCMPlan{payloadEstimate: estimate}
@@ -147,7 +147,7 @@ func encodeInt32AdaptiveEstimated(samples []int32, sampleRate, segmentDurationSe
 
 func int32Plans(samples []int32, sampleRate, segmentDurationSec float64, profile SignalProfile, policy SelectionMode, scales estimateScales) []estimatedPCMPlan {
 	segmentSize := segment.SamplesForRate(sampleRate, segmentDurationSec)
-	estimates := pcmEstimates(samples, segmentSize, 3, profile, policy, scales)
+	estimates := pcmEstimates(new(pcmCandidates), samples, segmentSize, 3, profile, policy, scales)
 	plans := make([]estimatedPCMPlan, 0, len(estimates))
 	for _, estimate := range estimates {
 		plan := estimatedPCMPlan{payloadEstimate: estimate}

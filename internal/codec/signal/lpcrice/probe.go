@@ -35,14 +35,7 @@ func estimate[T int16 | int32](x []T, partitions, fixedBits int) int {
 		for i, a := range x[start : start+n] {
 			v[i] = float64(a) - mean
 		}
-		for lag := range r {
-			var dot float64
-			left, right := v[:n-lag], v[lag:n]
-			for i, a := range left {
-				dot += a * right[i]
-			}
-			r[lag] += dot
-		}
+		addAutocorrelation(r[:], v[:n])
 	}
 	var rec coefficientRecursion
 	best := math.MaxInt
@@ -118,4 +111,40 @@ func relativeCost[T int16 | int32](x []T, parts, fixedBits int, model coefficien
 	}
 	delta := cost(sums[4]) - cost(min(sums[0], sums[1], sums[2], sums[3]))
 	return lpcHeaderSize + parts*(lpcPartitionHeader+6*order) + (max(1000, fixedBits+delta)*max(0, len(x)-parts*order)+7999)/8000
+}
+
+// Accumulate four independent lags together, preserving summation order
+// within each lag so rounding cannot change predictor selection.
+func addAutocorrelation(r, values []float64) {
+	n := min(len(r), len(values))
+	lag := 0
+	for ; lag+4 <= n; lag += 4 {
+		right := values[lag:]
+		var a, b, c, d float64
+		i := 0
+		for ; i+3 < len(right); i++ {
+			v := values[i]
+			a += v * right[i]
+			b += v * right[i+1]
+			c += v * right[i+2]
+			d += v * right[i+3]
+		}
+		a += values[i] * right[i]
+		a += values[i+1] * right[i+1]
+		a += values[i+2] * right[i+2]
+		b += values[i] * right[i+1]
+		b += values[i+1] * right[i+2]
+		c += values[i] * right[i+2]
+		r[lag] += a
+		r[lag+1] += b
+		r[lag+2] += c
+		r[lag+3] += d
+	}
+	for ; lag < n; lag++ {
+		var dot float64
+		for i, v := range values[lag:] {
+			dot += values[i] * v
+		}
+		r[lag] += dot
+	}
 }

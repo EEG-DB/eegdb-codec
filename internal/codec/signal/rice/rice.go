@@ -4,6 +4,7 @@ import (
 	"encoding/binary"
 	"fmt"
 	"math/bits"
+	"sync"
 )
 
 const predictiveRiceMagic = "ERCE"
@@ -32,38 +33,47 @@ const (
 	ricePredictQuadratic
 )
 
-func EncodePredictiveRiceInt16(samples []int16) ([]byte, error) {
-	values := make([]int32, len(samples))
-	for i, v := range samples {
-		values[i] = int32(v)
+const maxPooledSamples = 16384
+
+// The encoded payload owns its bytes. Only temporary analysis buffers are
+// shared between calls, and large windows never enter the pool.
+var encoderPool = sync.Pool{New: func() any { return new(Encoder) }}
+
+func borrowEncoder(n int) *Encoder {
+	if n > maxPooledSamples {
+		return new(Encoder)
 	}
-	return encodePredictiveRice(values, 16)
+	return encoderPool.Get().(*Encoder)
+}
+
+func releaseEncoder(e *Encoder, n int) {
+	if n <= maxPooledSamples {
+		encoderPool.Put(e)
+	}
+}
+
+func EncodePredictiveRiceInt16(samples []int16) ([]byte, error) {
+	e := borrowEncoder(len(samples))
+	defer releaseEncoder(e, len(samples))
+	return e.EncodeInt16IfSmaller(samples, 0)
 }
 
 // PredictiveRiceInt16Size returns the exact encoded size without materializing
 // either candidate partition layout.
 func PredictiveRiceInt16Size(samples []int16) (int, error) {
-	values := make([]int32, len(samples))
-	for i, value := range samples {
-		values[i] = int32(value)
-	}
-	return predictiveRiceSize(values, 16)
+	e := borrowEncoder(len(samples))
+	defer releaseEncoder(e, len(samples))
+	return predictiveRiceSize(e.widen(samples), 16)
 }
 
 func DecodePredictiveRiceInt16Range(payload []byte, numSamples, start, end int) ([]int16, error) {
-	values, err := decodePredictiveRice(payload, numSamples, start, end)
-	if err != nil {
-		return nil, err
-	}
-	out := make([]int16, len(values))
-	for i, v := range values {
-		out[i] = int16(v)
-	}
-	return out, nil
+	return decodePredictiveRice[int16](payload, numSamples, start, end)
 }
 
 func EncodePredictiveRiceInt32(samples []int32) ([]byte, error) {
-	return encodePredictiveRice(samples, 31)
+	e := borrowEncoder(len(samples))
+	defer releaseEncoder(e, len(samples))
+	return e.EncodeIfSmaller(samples, 0)
 }
 
 // PredictiveRiceInt32Size returns the exact encoded size without materializing
@@ -73,7 +83,7 @@ func PredictiveRiceInt32Size(samples []int32) (int, error) {
 }
 
 func DecodePredictiveRiceInt32Range(payload []byte, numSamples, start, end int) ([]int32, error) {
-	return decodePredictiveRice(payload, numSamples, start, end)
+	return decodePredictiveRice[int32](payload, numSamples, start, end)
 }
 
 // Encoder reuses analysis buffers across independent encoding attempts.
@@ -93,6 +103,10 @@ func (encoder *Encoder) EncodeIfSmaller(samples []int32, maxBytes int) ([]byte, 
 
 // EncodeInt16IfSmaller applies the same byte limit with INT16 predictor parameters.
 func (encoder *Encoder) EncodeInt16IfSmaller(samples []int16, maxBytes int) ([]byte, error) {
+	return encoder.encodeIfSmaller(encoder.widen(samples), 16, maxBytes)
+}
+
+func (encoder *Encoder) widen(samples []int16) []int32 {
 	if cap(encoder.widened) < len(samples) {
 		encoder.widened = make([]int32, len(samples))
 	}
@@ -100,7 +114,7 @@ func (encoder *Encoder) EncodeInt16IfSmaller(samples []int16, maxBytes int) ([]b
 	for i, sample := range samples {
 		values[i] = int32(sample)
 	}
-	return encoder.encodeIfSmaller(values, 16, maxBytes)
+	return values
 }
 
 func (encoder *Encoder) encodeIfSmaller(samples []int32, maxK uint8, maxBytes int) ([]byte, error) {
@@ -112,19 +126,6 @@ func (encoder *Encoder) encodeIfSmaller(samples []int32, maxK uint8, maxBytes in
 		return nil, nil
 	}
 	return encodeRicePlan(samples, plan), nil
-}
-
-func encodePredictiveRice(samples []int32, maxK uint8) ([]byte, error) {
-	var analyzer riceAnalyzer
-	plan, err := analyzer.prepare(samples, maxK)
-	if err != nil {
-		return nil, err
-	}
-	return encodeRicePlan(samples, plan), nil
-}
-
-func (analyzer *riceAnalyzer) prepare(samples []int32, maxK uint8) (riceEncodingPlan, error) {
-	return analyzer.prepareLimited(samples, maxK, 0)
 }
 
 func (analyzer *riceAnalyzer) prepareLimited(samples []int32, maxK uint8, maxBytes int) (riceEncodingPlan, error) {
@@ -369,10 +370,11 @@ func analyzeRicePartitionLimited(samples []int32, maxK uint8, residuals []uint64
 			}
 			limit = min(limit, best.bits-1)
 		}
-		if !fillRiceResiduals(samples, predictor, residuals, limit) {
+		sum, ok := fillRiceResiduals(samples, predictor, residuals, limit)
+		if !ok {
 			continue
 		}
-		k, cost := PartitionCost(residuals, maxK, limit)
+		k, cost := partitionCostFromSum(residuals, sum, maxK, limit)
 		if cost < best.bits {
 			best = ricePartitionPlan{predictor: predictor, k: k, bits: cost}
 		}
@@ -382,13 +384,16 @@ func analyzeRicePartitionLimited(samples []int32, maxK uint8, residuals []uint64
 
 // Keep predictor dispatch outside the sample loop. Initial conditions match
 // ricePrediction, including the lower-order warmup for linear and quadratic.
-func fillRiceResiduals(samples []int32, predictor uint8, residuals []uint64, limit uint64) bool {
+func fillRiceResiduals(samples []int32, predictor uint8, residuals []uint64, limit uint64) (uint64, bool) {
+	// A third difference of int32 samples needs at most 35 ZigZag bits.
+	// Even the largest wire partition (65535 samples) fits a uint64 sum.
+	var sum uint64
 	lower := uint64(len(residuals))
 	if lower > limit {
-		return false
+		return 0, false
 	}
 	if len(samples) < 2 {
-		return true
+		return sum, true
 	}
 	previous := int64(samples[0])
 	var delta, second int64
@@ -398,9 +403,10 @@ func fillRiceResiduals(samples []int32, predictor uint8, residuals []uint64, lim
 			value := int64(samples[i])
 			residual := zigZagEncode64(value - previous)
 			residuals[i-1] = residual
+			sum += residual
 			lower += uint64(bits.Len64(residual))
 			if lower > limit {
-				return false
+				return 0, false
 			}
 			previous = value
 		}
@@ -410,9 +416,10 @@ func fillRiceResiduals(samples []int32, predictor uint8, residuals []uint64, lim
 			nextDelta := value - previous
 			residual := zigZagEncode64(nextDelta - delta)
 			residuals[i-1] = residual
+			sum += residual
 			lower += uint64(bits.Len64(residual))
 			if lower > limit {
-				return false
+				return 0, false
 			}
 			previous, delta = value, nextDelta
 		}
@@ -423,9 +430,10 @@ func fillRiceResiduals(samples []int32, predictor uint8, residuals []uint64, lim
 			nextSecond := nextDelta - delta
 			residual := zigZagEncode64(nextSecond - second)
 			residuals[i-1] = residual
+			sum += residual
 			lower += uint64(bits.Len64(residual))
 			if lower > limit {
-				return false
+				return 0, false
 			}
 			previous, delta, second = value, nextDelta, nextSecond
 			if i == 1 {
@@ -437,13 +445,14 @@ func fillRiceResiduals(samples []int32, predictor uint8, residuals []uint64, lim
 			value := int64(samples[i])
 			residual := zigZagEncode64(value)
 			residuals[i-1] = residual
+			sum += residual
 			lower += uint64(bits.Len64(residual))
 			if lower > limit {
-				return false
+				return 0, false
 			}
 		}
 	}
-	return true
+	return sum, true
 }
 
 // encodeAdaptivePredictiveRice makes independently decodable partitions.
@@ -469,15 +478,33 @@ func encodeRicePlan(samples []int32, plan riceEncodingPlan) []byte {
 		out = append(out, partition.predictor|partition.k<<2)
 		out = binary.AppendUvarint(out, zigZagEncode64(int64(part[0])))
 		out = binary.AppendUvarint(out, uint64(byteCount))
-		// Write directly into the preallocated output, including the partial byte.
-		bw := riceBitWriter{buf: out[len(out) : len(out) : len(out)+byteCount]}
-		for i := 1; i < len(part); i++ {
-			value := zigZagEncode64(int64(part[i]) - ricePrediction(part, i, partition.predictor))
-			writeRiceCode(&bw, value, partition.k)
-		}
-		out = out[:len(out)+len(bw.bytes())]
+		// The exact size is known. Unary zeros are already present in out.
+		dst := out[len(out) : len(out)+byteCount]
+		writePartition(dst, part, partition.predictor, partition.k)
+		out = out[:len(out)+byteCount]
 	}
 	return out
+}
+
+func writePartition(dst []byte, part []int32, predictor, k uint8) {
+	mask := uint64(1)<<k - 1
+	var pos uint64
+	for i := 1; i < len(part); i++ {
+		v := zigZagEncode64(int64(part[i]) - ricePrediction(part, i, predictor))
+		pos += v >> k
+		// Stop bit plus at most 31 remainder bits and 7 bits of alignment.
+		code := ((v&mask)<<1 | 1) << (pos & 7)
+		tail := dst[pos>>3:]
+		if len(tail) >= 8 {
+			binary.LittleEndian.PutUint64(tail, code|uint64(tail[0]))
+		} else {
+			for j := 0; code != 0; j++ {
+				tail[j] |= byte(code)
+				code >>= 8
+			}
+		}
+		pos += uint64(k) + 1
+	}
 }
 
 func ricePrediction(samples []int32, i int, predictor uint8) int64 {
@@ -516,7 +543,7 @@ func riceEncodedBitCost(values []uint64, k uint8) uint64 {
 	return bits
 }
 
-func decodePredictiveRice(payload []byte, numSamples, start, end int) ([]int32, error) {
+func decodePredictiveRice[T int16 | int32](payload []byte, numSamples, start, end int) ([]T, error) {
 	if start < 0 || end > numSamples || start > end {
 		return nil, fmt.Errorf("invalid sample range [%d:%d) for %d samples", start, end, numSamples)
 	}
@@ -529,19 +556,13 @@ func decodePredictiveRice(payload []byte, numSamples, start, end int) ([]int32, 
 	if payload[4] != predictiveRiceVersion {
 		return nil, fmt.Errorf("unsupported predictive rice version: %d", payload[4])
 	}
-	return decodeAdaptivePredictiveRice(payload, numSamples, start, end)
-}
 
-func decodeAdaptivePredictiveRice(payload []byte, numSamples, start, end int) ([]int32, error) {
-	if len(payload) < riceHeaderSize {
-		return nil, fmt.Errorf("adaptive predictive rice payload too short")
-	}
 	partSize := int(binary.LittleEndian.Uint16(payload[5:7]))
 	parts := int(binary.LittleEndian.Uint16(payload[7:9]))
 	if partSize <= 0 || parts <= 0 || numSamples <= 0 || parts != (numSamples-1)/partSize+1 {
 		return nil, fmt.Errorf("invalid adaptive predictive rice header")
 	}
-	out := make([]int32, 0, end-start)
+	out := make([]T, 0, end-start)
 	sample, off := 0, riceHeaderSize
 	for p := 0; p < parts; p++ {
 		if off >= len(payload) {
@@ -570,27 +591,36 @@ func decodeAdaptivePredictiveRice(payload []byte, numSamples, start, end int) ([
 			return nil, fmt.Errorf("adaptive predictive rice has too many samples")
 		}
 		if partEnd > start && sample < end {
-			var values []int32
-			full := start <= sample && partEnd <= end
-			if full {
-				values = out[len(out) : len(out)+count]
-			} else {
-				values = make([]int32, count)
+			// Keep prediction history at full precision even for INT16 output.
+			// Consume the entire partition to detect truncation after the range.
+			prev, older, oldest := first, first, first
+			if sample >= start {
+				out = append(out, T(first))
 			}
-			values[0] = first
 			br := BitReader{data: payload[off : off+byteLen]}
 			for i := 1; i < count; i++ {
 				mapped, err := br.ReadCode(k)
 				if err != nil {
 					return nil, err
 				}
-				values[i] = int32(ricePrediction(values, i, predictor) + zigZagDecode64(mapped))
-			}
-			lo, hi := maxInt(start-sample, 0), minInt(end-sample, count)
-			if full {
-				out = out[:len(out)+count]
-			} else {
-				out = append(out, values[lo:hi]...)
+				prediction := prev
+				switch predictor {
+				case ricePredictZero:
+					prediction = 0
+				case ricePredictLinear:
+					prediction = 2*prev - older
+				case ricePredictQuadratic:
+					if i <= 2 {
+						prediction = 2*prev - older
+					} else {
+						prediction = 3*(prev-older) + oldest
+					}
+				}
+				value := prediction + int32(zigZagDecode64(mapped))
+				oldest, older, prev = older, prev, value
+				if sample+i >= start && sample+i < end {
+					out = append(out, T(value))
+				}
 			}
 		}
 		off += byteLen
@@ -634,6 +664,11 @@ func PartitionCost(values []uint64, maxK uint8, limit uint64) (uint8, uint64) {
 		}
 		sum += v
 	}
+	return partitionCostFromSum(values, sum, maxK, limit)
+}
+
+func partitionCostFromSum(values []uint64, sum uint64, maxK uint8, limit uint64) (uint8, uint64) {
+	n := uint64(len(values))
 	if sum <= n || maxK == 0 {
 		return 0, n + sum
 	}
@@ -658,13 +693,6 @@ func PartitionCost(values []uint64, maxK uint8, limit uint64) (uint8, uint64) {
 		return uint8(lo + 1), b
 	}
 	return uint8(lo + 2), c
-}
-
-func writeRiceCode(bw *riceBitWriter, v uint64, k uint8) {
-	bw.writeZeros(v >> k)
-	// The stop bit and low-k remainder are contiguous in the LSB-first stream.
-	mask := (uint64(1) << k) - 1
-	bw.writeBits(((v&mask)<<1)|1, k+1)
 }
 
 // ReadCode decodes a unary quotient and k low bits from this partition.
@@ -702,48 +730,6 @@ func zigZagEncode64(v int64) uint64 {
 
 func zigZagDecode64(v uint64) int64 {
 	return int64(v>>1) ^ -int64(v&1)
-}
-
-type riceBitWriter struct {
-	buf []byte
-	cur byte
-	n   uint8
-}
-
-func (w *riceBitWriter) writeZeros(count uint64) {
-	remaining := uint64(8 - w.n)
-	if count < remaining {
-		w.n += uint8(count)
-		return
-	}
-	count -= remaining
-	w.buf = append(w.buf, w.cur)
-	w.cur = 0
-	w.buf = append(w.buf, make([]byte, int(count/8))...)
-	w.n = uint8(count % 8)
-}
-
-func (w *riceBitWriter) writeBits(value uint64, count uint8) {
-	value &= (uint64(1) << count) - 1
-	for count > 0 {
-		w.cur |= byte(value << w.n)
-		remaining := 8 - w.n
-		if count < remaining {
-			w.n += count
-			return
-		}
-		w.buf = append(w.buf, w.cur)
-		w.cur, w.n = 0, 0
-		value >>= remaining
-		count -= remaining
-	}
-}
-
-func (w *riceBitWriter) bytes() []byte {
-	if w.n == 0 {
-		return w.buf
-	}
-	return append(w.buf, w.cur)
 }
 
 // BitReader buffers up to 64 LSB-first bits from one Rice partition.

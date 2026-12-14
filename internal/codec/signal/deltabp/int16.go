@@ -16,15 +16,16 @@ func DeltaBitPackCompress(samples []int16) ([]byte, error) {
 }
 
 func deltaWidth[T ~int16 | ~int32](samples []T) uint {
-	var largest uint64
+	// The OR has the same highest set bit as the largest magnitude.
+	var combined uint64
 	for i := 1; i < len(samples); i++ {
 		delta := int64(samples[i]) - int64(samples[i-1])
 		if delta < 0 {
 			delta = -delta
 		}
-		largest = max(largest, uint64(delta))
+		combined |= uint64(delta)
 	}
-	width := uint(bits.Len64(largest))
+	width := uint(bits.Len64(combined))
 	if width != 0 {
 		width++ // Sign bit.
 	}

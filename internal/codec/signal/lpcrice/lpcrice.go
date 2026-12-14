@@ -540,14 +540,7 @@ func partitionAutocorrelationCentered(centered []int64, maxOrder int) []float64 
 		values[i] = float64(value)
 	}
 	r := make([]float64, maxOrder+1)
-	for lag := 0; lag <= maxOrder && lag < len(values); lag++ {
-		var dot float64
-		right := values[lag:]
-		for i, v := range values[:len(values)-lag] {
-			dot += v * right[i]
-		}
-		r[lag] = dot
-	}
+	addAutocorrelation(r, values)
 	return r
 }
 

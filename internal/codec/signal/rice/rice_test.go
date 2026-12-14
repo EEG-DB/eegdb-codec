@@ -26,7 +26,7 @@ func TestAdaptivePredictiveRicePartitionsAndRange(t *testing.T) {
 	payload := encodeAdaptivePredictiveRice(samples, 31, 256)
 	assert.Equal(t, byte(predictiveRiceVersion), payload[4])
 	assert.Equal(t, uint16(3), binary.LittleEndian.Uint16(payload[7:9]))
-	decoded, err := decodePredictiveRice(payload, len(samples), 240, 540)
+	decoded, err := decodePredictiveRice[int32](payload, len(samples), 240, 540)
 	require.NoError(t, err)
 	assert.Equal(t, samples[240:540], decoded)
 }
@@ -34,7 +34,7 @@ func TestAdaptivePredictiveRicePartitionsAndRange(t *testing.T) {
 func TestPredictiveRiceRejectsV1(t *testing.T) {
 	payload := encodeAdaptivePredictiveRice([]int32{1, 2, 3, 4}, 31, 256)
 	payload[4] = 1
-	_, err := decodePredictiveRice(payload, 4, 0, 4)
+	_, err := decodePredictiveRice[int32](payload, 4, 0, 4)
 	require.ErrorContains(t, err, "unsupported predictive rice version")
 }
 
@@ -161,14 +161,23 @@ func TestPredictiveRiceMatchesReferenceEncoding(t *testing.T) {
 				}
 				want, err := referenceEncodePredictiveRice(samples, maxK)
 				require.NoError(t, err)
-				got, err := encodePredictiveRice(samples, maxK)
+				var got []byte
+				if maxK == 16 {
+					narrow := make([]int16, count)
+					for i, v := range samples {
+						narrow[i] = int16(v)
+					}
+					got, err = EncodePredictiveRiceInt16(narrow)
+				} else {
+					got, err = EncodePredictiveRiceInt32(samples)
+				}
 				require.NoError(t, err)
 				require.Equal(t, want, got, "count=%d maxK=%d mode=%d", count, maxK, mode)
 				size, err := predictiveRiceSize(samples, maxK)
 				require.NoError(t, err)
 				require.Equal(t, len(got), size)
 				start, end := count/3, count-count/4
-				decoded, err := decodePredictiveRice(got, count, start, end)
+				decoded, err := decodePredictiveRice[int32](got, count, start, end)
 				require.NoError(t, err)
 				require.Equal(t, samples[start:end], decoded)
 			}
@@ -398,25 +407,25 @@ func (w *riceBitWriter) writeBit(v bool) {
 }
 
 func TestRiceWriterMatchesBitwiseEncoding(t *testing.T) {
-	for prefix := 0; prefix < 8; prefix++ {
-		for k := uint8(0); k <= 31; k++ {
-			for _, quotient := range []uint64{0, 1, 7, 8, 9, 63, 64, 65, 1024} {
-				var got, want riceBitWriter
-				for i := 0; i < prefix; i++ {
-					got.writeBit(i%2 == 0)
-					want.writeBit(i%2 == 0)
-				}
-				mask := (uint64(1) << k) - 1
-				value := (quotient << k) | (0xa5a5a5a5 & mask)
-				writeRiceCode(&got, value, k)
-				referenceWriteRiceCode(&want, value, k)
-				// Follow with another code to cover both sides of byte boundaries.
-				writeRiceCode(&got, 3, 1)
-				referenceWriteRiceCode(&want, 3, 1)
-				require.Equal(t, want.n, got.n)
-				require.Equal(t, want.cur, got.cur)
-				require.Equal(t, want.bytes(), got.bytes(), "prefix=%d k=%d quotient=%d", prefix, k, quotient)
+	for k := uint8(0); k <= 31; k++ {
+		for _, quotient := range []uint64{0, 1, 7, 8, 9, 63, 64, 65, 1024} {
+			mask := uint64(1)<<k - 1
+			value := quotient<<k | (0xa5a5a5a5 & mask)
+			if value > math.MaxUint32 {
+				continue
 			}
+			var want riceBitWriter
+			samples := []int32{0}
+			for i := uint64(0); i < 16; i++ {
+				for _, code := range []uint64{i, value} {
+					samples = append(samples, int32(zigZagDecode64(code)))
+					referenceWriteRiceCode(&want, code, k)
+				}
+			}
+			expected := want.bytes()
+			got := make([]byte, len(expected))
+			writePartition(got, samples, ricePredictZero, k)
+			require.Equal(t, expected, got, "k=%d quotient=%d", k, quotient)
 		}
 	}
 }
@@ -478,7 +487,13 @@ func TestResidualSearchMatchesPredictorsAtSignedExtremes(t *testing.T) {
 				want[i-1] = zigZagEncode64(int64(samples[i]) - ricePrediction(samples, i, predictor))
 			}
 			got := make([]uint64, count-1)
-			require.True(t, fillRiceResiduals(samples, predictor, got, ^uint64(0)))
+			sum, ok := fillRiceResiduals(samples, predictor, got, ^uint64(0))
+			require.True(t, ok)
+			var total uint64
+			for _, v := range want {
+				total += v
+			}
+			require.Equal(t, total, sum)
 			require.Equal(t, want, got, "count=%d predictor=%d", count, predictor)
 		}
 	}
@@ -537,8 +552,8 @@ func TestRiceReaderWordBoundaries(t *testing.T) {
 		for _, q := range []uint64{0, 1, 31, 62, 63, 64, 65, 127, 137} {
 			var w riceBitWriter
 			v := q<<k | ((uint64(1) << k) - 1)
-			writeRiceCode(&w, v, k)
-			writeRiceCode(&w, 5, 2)
+			referenceWriteRiceCode(&w, v, k)
+			referenceWriteRiceCode(&w, 5, 2)
 			r := BitReader{data: w.bytes()}
 			got, err := r.ReadCode(k)
 			require.NoError(t, err)
@@ -569,5 +584,44 @@ func TestPartitionCostNeverPrunesWinningLayout(t *testing.T) {
 				require.Equal(t, cost, got)
 			}
 		}
+	}
+}
+
+type riceBitWriter struct {
+	buf []byte
+	cur byte
+	n   uint8
+}
+
+func (w *riceBitWriter) bytes() []byte {
+	if w.n == 0 {
+		return w.buf
+	}
+	return append(w.buf, w.cur)
+}
+
+func TestPooledRiceRangeOwnership(t *testing.T) {
+	for worker := 0; worker < 4; worker++ {
+		t.Run(fmt.Sprint(worker), func(t *testing.T) {
+			t.Parallel()
+			for _, n := range []int{1, 257, 2049, maxPooledSamples, maxPooledSamples + 1, 512} {
+				samples := make([]int16, n)
+				for i := range samples {
+					samples[i] = int16(i*i + worker)
+				}
+				payload, err := EncodePredictiveRiceInt16(samples)
+				require.NoError(t, err)
+				size, err := PredictiveRiceInt16Size(samples)
+				require.NoError(t, err)
+				require.Len(t, payload, size)
+				_, err = EncodePredictiveRiceInt16(make([]int16, n))
+				require.NoError(t, err)
+				for _, span := range [][2]int{{0, n}, {n / 3, n / 3}, {n / 4, n - n/4}} {
+					got, err := DecodePredictiveRiceInt16Range(payload, n, span[0], span[1])
+					require.NoError(t, err)
+					require.Equal(t, samples[span[0]:span[1]], got)
+				}
+			}
+		})
 	}
 }
