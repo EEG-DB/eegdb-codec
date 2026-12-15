@@ -51,9 +51,60 @@ func grrbHeaderSize(numChannels int) int {
 	return grrbHeaderFixedSize + numChannels*grrbEntrySize + 4 // + header CRC
 }
 
+// GraphSearch selects encoder work only. The decoder reads the existing GRF2 frame lengths.
+type GraphSearch uint8
+
+const (
+	StandardGraph GraphSearch = iota
+	ArchiveGraph
+)
+
+func (search GraphSearch) FrameSamples(rate float64) int {
+	n := max(256, min(2048, int(math.Round(rate))))
+	if search == ArchiveGraph {
+		return max(n, 1024)
+	}
+	return n
+}
+
+func (search GraphSearch) parentWindow() int {
+	if search == ArchiveGraph {
+		return 64
+	}
+	return graphRiceParentWindow
+}
+
+// graphScore compares the total transition error in each polarity. The same
+// polarity must hold across the probe. At most 96 signed 32-bit differences
+// of differences fit comfortably into the uint64 accumulators.
+func graphScore[T ~int16 | ~int32](values, reference []T, search GraphSearch) uint64 {
+	if len(values) < 2 || len(values) != len(reference) {
+		return math.MaxUint64
+	}
+	transitions := min(len(values)-1, graphRiceProbeTransitions)
+	var direct, inverse uint64
+	for sample := 0; sample < transitions; sample++ {
+		i := 1 + sample*(len(values)-2)/max(1, transitions-1)
+		x := int64(values[i]) - int64(values[i-1])
+		y := int64(reference[i]) - int64(reference[i-1])
+		direct += uint64(max(x-y, y-x))
+		if search == ArchiveGraph {
+			inverse += uint64(max(x+y, -x-y))
+		}
+	}
+	if search == ArchiveGraph {
+		return min(direct, inverse)
+	}
+	return direct
+}
+
 // EncodeGraphRiceInt16 encodes aligned int16 EEG channels using adaptive
 // parent-channel residuals and predictive Rice payloads.
 func EncodeGraphRiceInt16(channels [][]int16, channelIDs []uint16, sampleRate float64) ([]byte, error) {
+	return EncodeGraphRiceInt16WithSearch(channels, channelIDs, sampleRate, StandardGraph)
+}
+
+func EncodeGraphRiceInt16WithSearch(channels [][]int16, channelIDs []uint16, sampleRate float64, search GraphSearch) ([]byte, error) {
 	if len(channels) != len(channelIDs) {
 		return nil, fmt.Errorf("grrb: channel data/id count mismatch")
 	}
@@ -61,21 +112,17 @@ func EncodeGraphRiceInt16(channels [][]int16, channelIDs []uint16, sampleRate fl
 	for i, ch := range channels {
 		int32Ch[i] = samplesToInt32(ch)
 	}
-	return encodeGraphRice(int32Ch, channelIDs, 16, sampleRate)
+	return encodeGraphRiceFramed(int32Ch, channelIDs, 16, sampleRate, search)
 }
 
 // EncodeGraphRiceInt24 encodes aligned int24 EEG channels.
 func EncodeGraphRiceInt24(channels [][]int32, channelIDs []uint16, sampleRate float64) ([]byte, error) {
-	return encodeGraphRice(channels, channelIDs, 24, sampleRate)
-}
-
-func encodeGraphRice(channels [][]int32, channelIDs []uint16, bits uint8, sampleRate float64) ([]byte, error) {
-	return encodeGraphRiceFramed(channels, channelIDs, bits, sampleRate)
+	return encodeGraphRiceFramed(channels, channelIDs, 24, sampleRate, StandardGraph)
 }
 
 // encodeGraphRiceFrame encodes one GRF2 frame. GRRB is an internal frame
 // representation, not an accepted top-level bundle format.
-func encodeGraphRiceFrame(channels [][]int32, channelIDs []uint16, bits uint8, sampleRate float64) ([]byte, error) {
+func encodeGraphRiceFrame(channels [][]int32, channelIDs []uint16, bits uint8, sampleRate float64, search GraphSearch) ([]byte, error) {
 	if len(channels) != len(channelIDs) {
 		return nil, fmt.Errorf("grrb: channel data/id count mismatch")
 	}
@@ -100,11 +147,11 @@ func encodeGraphRiceFrame(channels [][]int32, channelIDs []uint16, bits uint8, s
 		parents[ch] = grrbNoParent
 	}
 
-	var search rice.Competition
+	var cost rice.Competition
 	residual, winner := make([]int32, n), make([]int32, n)
 	for ch := 0; ch < nCh; ch++ {
-		search.Reset()
-		if _, err := search.Consider(channels[ch]); err != nil {
+		cost.Reset()
+		if _, err := cost.Consider(channels[ch]); err != nil {
 			return nil, err
 		}
 		bestSamples := channels[ch]
@@ -116,7 +163,7 @@ func encodeGraphRiceFrame(channels [][]int32, channelIDs []uint16, bits uint8, s
 			for i := 0; i < n; i++ {
 				residual[i] = src[i] - GraphScaleSample(ref[i], coeff)
 			}
-			improved, err := search.Consider(residual)
+			improved, err := cost.Consider(residual)
 			if err != nil {
 				return err
 			}
@@ -145,7 +192,7 @@ func encodeGraphRiceFrame(channels [][]int32, channelIDs []uint16, bits uint8, s
 			return nil
 		}
 		if ch == 0 {
-			payloads[ch] = search.Encode(bestSamples)
+			payloads[ch] = cost.Encode(bestSamples)
 			continue
 		}
 		if err := tryParentCoefficients(0); err != nil {
@@ -153,11 +200,7 @@ func encodeGraphRiceFrame(channels [][]int32, channelIDs []uint16, bits uint8, s
 		}
 		// Use a cheap transition-residual probe to shortlist the recent window,
 		// then pay the full Rice cost only for the strongest candidates.
-		start := ch - graphRiceParentWindow
-		if start < 1 {
-			start = 1
-		}
-		for _, parent := range shortlistGraphRiceParents(channels[ch], channels, start, ch) {
+		for _, parent := range GraphParents(channels, ch, search) {
 			if parent < 0 {
 				continue
 			}
@@ -165,7 +208,7 @@ func encodeGraphRiceFrame(channels [][]int32, channelIDs []uint16, bits uint8, s
 				return nil, err
 			}
 		}
-		payloads[ch] = search.Encode(bestSamples)
+		payloads[ch] = cost.Encode(bestSamples)
 		parents[ch] = bestParent
 		coefficients[ch] = bestCoeff
 	}
@@ -205,14 +248,18 @@ func encodeGraphRiceFrame(channels [][]int32, channelIDs []uint16, bits uint8, s
 	return out, nil
 }
 
-func shortlistGraphRiceParents(values []int32, channels [][]int32, first, end int) [graphRiceExactParents]int {
+// GraphParents shortlists two preceding channels for both estimation and encoding.
+// Channel zero is always evaluated separately as the global reference.
+func GraphParents[T ~int16 | ~int32](channels [][]T, end int, search GraphSearch) [graphRiceExactParents]int {
+	values := channels[end]
+	first := max(1, end-search.parentWindow())
 	selected := [graphRiceExactParents]int{-1, -1}
 	scores := [graphRiceExactParents]uint64{math.MaxUint64, math.MaxUint64}
 	for parent := first; parent < end; parent++ {
-		if parent < 0 || parent >= len(channels) || len(channels[parent]) != len(values) {
+		if len(channels[parent]) != len(values) {
 			continue
 		}
-		score := graphRiceParentScore(values, channels[parent])
+		score := graphScore(values, channels[parent], search)
 		for slot := range selected {
 			if score >= scores[slot] {
 				continue
@@ -227,41 +274,13 @@ func shortlistGraphRiceParents(values []int32, channels [][]int32, first, end in
 	return selected
 }
 
-func graphRiceParentScore(values, reference []int32) uint64 {
-	if len(values) < 2 || len(values) != len(reference) {
-		return math.MaxUint64
-	}
-	transitions := min(len(values)-1, graphRiceProbeTransitions)
-	var score uint64
-	for sample := 0; sample < transitions; sample++ {
-		index := 1 + sample*(len(values)-2)/max(1, transitions-1)
-		residual := int64(values[index]) - int64(reference[index])
-		previous := int64(values[index-1]) - int64(reference[index-1])
-		delta := residual - previous
-		if delta < 0 {
-			delta = -delta
-		}
-		if uint64(delta) > math.MaxUint64-score {
-			return math.MaxUint64
-		}
-		score += uint64(delta)
-	}
-	return score
-}
-
 // encodeGraphRiceFramed relearns the parent channel and Q12 coefficient for
 // every time frame.
-func encodeGraphRiceFramed(channels [][]int32, channelIDs []uint16, bits uint8, sampleRate float64) ([]byte, error) {
+func encodeGraphRiceFramed(channels [][]int32, channelIDs []uint16, bits uint8, sampleRate float64, search GraphSearch) ([]byte, error) {
 	if len(channels) < 2 || len(channels) != len(channelIDs) || len(channels[0]) == 0 {
 		return nil, fmt.Errorf("grf2: invalid channel set")
 	}
-	frameSamples := int(math.Round(sampleRate))
-	if frameSamples < 256 {
-		frameSamples = 256
-	}
-	if frameSamples > 2048 {
-		frameSamples = 2048
-	}
+	frameSamples := search.FrameSamples(sampleRate)
 	n := len(channels[0])
 	frameCount := (n + frameSamples - 1) / frameSamples
 	if frameCount <= 0 || frameCount > 65535 {
@@ -289,7 +308,7 @@ func encodeGraphRiceFramed(channels [][]int32, channelIDs []uint16, bits uint8, 
 			}
 			frameChannels[channel] = channels[channel][start:end]
 		}
-		payload, err := encodeGraphRiceFrame(frameChannels, channelIDs, bits, sampleRate)
+		payload, err := encodeGraphRiceFrame(frameChannels, channelIDs, bits, sampleRate, search)
 		if err != nil {
 			return nil, err
 		}

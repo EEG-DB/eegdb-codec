@@ -1,6 +1,7 @@
 package strategy
 
 import (
+	"encoding/binary"
 	"errors"
 	"testing"
 
@@ -99,7 +100,7 @@ func TestBundleEstimateTracksCorrelatedEncodingLayouts(t *testing.T) {
 		if estimate.algo == wire.AlgoNone {
 			continue
 		}
-		payload, err := encodeBundleInt16(channels, ids, 512, estimate.algo)
+		payload, err := encodeBundleInt16(channels, ids, 512, estimate.algo, int16GraphSearch(SelectionBalanced))
 		require.NoError(t, err)
 		actual := len(payload) + len(channels)*flac.BundleChannelDescSize
 		if actual < bestActual {
@@ -150,9 +151,51 @@ func TestBundleCostsTrackNegativeGain(t *testing.T) {
 	mc, graph := AuditBundleCosts(channels, profiles, 512)
 	require.Less(t, graph, mc)
 	for algo, estimate := range map[wire.Algo]int{wire.AlgoGraphRice: graph, wire.AlgoMultiChannelRice: mc} {
-		payload, err := encodeBundleInt16(channels, ids, 512, algo)
+		payload, err := encodeBundleInt16(channels, ids, 512, algo, int16GraphSearch(SelectionBalanced))
 		require.NoError(t, err)
 		actual := len(payload) + len(ids)*flac.BundleChannelDescSize
 		require.InEpsilon(t, actual, estimate, 0.05, algo)
 	}
+}
+
+func TestSmallestGraphExplorationAndReuse(t *testing.T) {
+	ids, x := correlatedInt16Bundle(12, 2400)
+	for ch := range x {
+		if ch%2 != 0 {
+			for i, v := range x[ch] {
+				x[ch][i] = -v
+			}
+		}
+	}
+	const budget = 12 * 2400 * 2
+	s := NewAdaptiveSelector(1, block.BlockCodecSmallest)
+	first, err := s.ExploreBundleInt16(ids, x, 160, budget)
+	require.NoError(t, err)
+	require.Equal(t, wire.AlgoGraphRice, first.Algo)
+	require.EqualValues(t, 3, binary.LittleEndian.Uint16(first.Payload[6:]))
+	cached, decided, err := s.TryCachedBundleInt16(ids, x, 160, budget)
+	require.NoError(t, err)
+	require.True(t, decided)
+	require.Equal(t, first, cached)
+	require.Equal(t, 256, int16GraphSearch(SelectionBalanced).FrameSamples(160))
+	require.Equal(t, 2048, int16GraphSearch(SelectionSmallest).FrameSamples(4096))
+}
+
+func TestArchiveSavingsDoNotPruneGraphTrialOrExceedBudget(t *testing.T) {
+	ids, channels := correlatedInt16Bundle(12, 2400)
+	profiles := make([]SignalProfile, len(channels))
+	for i, x := range channels {
+		profiles[i] = profileValues(x, 160)
+		profiles[i].archiveSavings = 1200
+	}
+	selector := NewAdaptiveSelector(1, block.BlockCodecSmallest)
+	const budget = 1000
+	got, err := selector.SelectBundleInt16WithProfiles(ids, channels, profiles, 160, budget, true)
+	require.NoError(t, err)
+	require.False(t, got.Used)
+	key := bundleKey(wire.DataTypeADC_RAW_INT16, ids, 2400, 160)
+	prior := selector.bundles[key]
+	require.Equal(t, budget+len(channels)*1200, prior.lastReferenceBytes)
+	require.NotEqual(t, wire.AlgoNone, prior.algo)
+	require.Greater(t, prior.lastEncodedBytes, budget)
 }

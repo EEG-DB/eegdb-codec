@@ -7,6 +7,7 @@ import (
 
 	"github.com/eegdb/eegdb-codec/internal/codec/block"
 	"github.com/eegdb/eegdb-codec/internal/codec/format/flac"
+	"github.com/eegdb/eegdb-codec/internal/codec/multichannel"
 	"github.com/eegdb/eegdb-codec/pkg/wire"
 )
 
@@ -61,6 +62,10 @@ func estimateInt32Candidates(profile SignalProfile, sampleCount, segmentSamples 
 }
 
 func estimateBundleCandidates(profile SignalProfile, channelCount, sampleCount, maxEncodedBytes int, sampleRate float64, allowFLAC bool) []payloadEstimate {
+	return estimateBundleCandidatesWithSearch(profile, channelCount, sampleCount, maxEncodedBytes, sampleRate, allowFLAC, multichannel.StandardGraph)
+}
+
+func estimateBundleCandidatesWithSearch(profile SignalProfile, channelCount, sampleCount, maxEncodedBytes int, sampleRate float64, allowFLAC bool, search multichannel.GraphSearch) []payloadEstimate {
 	if channelCount < 2 || sampleCount <= 0 || maxEncodedBytes <= 0 {
 		return nil
 	}
@@ -73,7 +78,7 @@ func estimateBundleCandidates(profile SignalProfile, channelCount, sampleCount, 
 	}
 	referenceStreams := estimateRiceStreamsPayload(profile.bundleReferenceRiceBitsPermille, channelCount, sampleCount)
 	estimates = appendIfCompetitive(estimates, wire.AlgoMultiChannelRice, descriptors+24+channelCount*12+referenceStreams, maxEncodedBytes, 1000)
-	graphBytes := descriptors + estimateGraphRicePayload(profile.bundleGraphRiceBitsPermille, channelCount, sampleCount, sampleRate)
+	graphBytes := descriptors + estimateGraphRicePayload(profile.bundleGraphRiceBitsPermille, channelCount, sampleCount, search.FrameSamples(sampleRate))
 	estimates = appendIfCompetitive(estimates, wire.AlgoGraphRice, graphBytes, maxEncodedBytes, 1000)
 	return estimates
 }
@@ -98,14 +103,7 @@ func estimateRiceStreamsPayload(bitsPermille uint32, streams, sampleCount int) i
 	return saturatingMultiply(estimateRiceStreamPayload(bitsPermille, sampleCount), streams)
 }
 
-func estimateGraphRicePayload(bitsPermille uint32, channelCount, sampleCount int, sampleRate float64) int {
-	frameSamples := int(math.Round(sampleRate))
-	if frameSamples < 256 {
-		frameSamples = 256
-	}
-	if frameSamples > 2048 {
-		frameSamples = 2048
-	}
+func estimateGraphRicePayload(bitsPermille uint32, channelCount, sampleCount int, frameSamples int) int {
 	frames := (sampleCount + frameSamples - 1) / frameSamples
 	fixed := 20 + frames*8 + frames*(24+channelCount*30)
 	residuals := saturatingMultiply(maxInt(0, sampleCount-frames), channelCount)

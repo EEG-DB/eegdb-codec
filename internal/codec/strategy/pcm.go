@@ -576,7 +576,11 @@ func EncodeInt16(samples []int16, blockCodec block.BlockCodec, sampleRate, segme
 		mode := selectionMode(blockCodec)
 		profile := profileValuesForMode(samples, segment.SamplesForRate(sampleRate, segmentDurationSec), 2, mode)
 		result, err := encodeInt16AdaptiveEstimated(samples, sampleRate, segmentDurationSec, profile, mode, wire.AlgoNone, estimateScales{})
-		return result.payload, result.algo, err
+		if err != nil {
+			return nil, 0, err
+		}
+		payload, algo := archiveInt16(samples, mode, result.payload, result.algo)
+		return payload, algo, nil
 	}
 	var candidates []pcmCandidate
 
@@ -643,6 +647,17 @@ func EncodeInt32(samples []int32, blockCodec block.BlockCodec, sampleRate, segme
 	}
 
 	return pickSmallestCandidate(candidates)
+}
+
+// Keep the scalar selector history tied to its original candidates. An archive
+// challenger must also beat the measured winner on every cache hit.
+func archiveInt16(samples []int16, mode SelectionMode, payload []byte, algo wire.Algo) ([]byte, wire.Algo) {
+	if mode == SelectionSmallest {
+		if smaller := adaptivepcm.ArchiveInt16IfSmaller(samples, len(payload)); smaller != nil {
+			return smaller, wire.AlgoAdaptivePCM
+		}
+	}
+	return payload, algo
 }
 
 // Probe run/dictionary coding on fresh selections. The cached path already

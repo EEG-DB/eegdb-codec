@@ -124,6 +124,9 @@ func (s *AdaptiveSelector) EncodeInt16(streamKey uint64, samples []int16, sample
 			payload, algo = enforceInt16Baselines(samples, sampleRate, s.segmentDurationSec, payload, algo)
 			reused := algo == choice.algo
 			s.observeChunk(key, profile, algo, choice.algo, reused, len(payload), 0, choice.lastReferenceBytes, encodingPlan)
+			before := len(payload)
+			payload, algo = archiveInt16(samples, s.mode, payload, algo)
+			profile.archiveSavings = before - len(payload)
 			return AdaptiveEncoding{Payload: payload, Algo: algo, Reused: reused, Profile: profile, PlannedAlgo: choice.algo}, nil
 		}
 	}
@@ -133,6 +136,8 @@ func (s *AdaptiveSelector) EncodeInt16(streamKey uint64, samples []int16, sample
 	}
 	reused := reuse && result.algo == choice.algo
 	s.observeChunk(key, profile, result.algo, result.plannedAlgo, reused, result.winnerBytes, result.winnerEstimate, result.runnerUpBytes, result.encodingPlan)
+	result.payload, result.algo = archiveInt16(samples, s.mode, result.payload, result.algo)
+	profile.archiveSavings = result.winnerBytes - len(result.payload)
 	return AdaptiveEncoding{Payload: result.payload, Algo: result.algo, Reused: reused, Profile: profile, Explored: true, PlannedAlgo: result.plannedAlgo, EstimatedBytes: result.decisionEstimate, RunnerUpBytes: result.runnerUpBytes}, nil
 }
 
@@ -164,7 +169,7 @@ func (s *AdaptiveSelector) TryCachedBundleInt16WithProfiles(ids []uint16, channe
 	if !canTryBundleCache(s, wire.DataTypeADC_RAW_INT16, ids, channels, sampleRate, maxEncodedBytes) {
 		return BundleEncoding{}, false, nil
 	}
-	return s.tryCachedBundleInt16(ids, channels, profileBundleFromProfiles(channels, profiles), sampleRate, maxEncodedBytes)
+	return s.tryCachedBundleInt16(ids, channels, profileBundleFromProfilesWithSearch(channels, profiles, int16GraphSearch(s.mode)), sampleRate, maxEncodedBytes)
 }
 
 func (s *AdaptiveSelector) TryCachedBundleInt32WithProfiles(ids []uint16, channels [][]int32, profiles []SignalProfile, sampleRate float64, maxEncodedBytes int) (result BundleEncoding, decided bool, err error) {
@@ -175,7 +180,7 @@ func (s *AdaptiveSelector) TryCachedBundleInt32WithProfiles(ids []uint16, channe
 }
 
 func (s *AdaptiveSelector) ExploreBundleInt16WithProfiles(ids []uint16, channels [][]int16, profiles []SignalProfile, sampleRate float64, maxEncodedBytes int) (BundleEncoding, error) {
-	return s.exploreBundleInt16(ids, channels, profileBundleFromProfiles(channels, profiles), sampleRate, maxEncodedBytes)
+	return s.exploreBundleInt16(ids, channels, profileBundleFromProfilesWithSearch(channels, profiles, int16GraphSearch(s.mode)), sampleRate, maxEncodedBytes)
 }
 
 func (s *AdaptiveSelector) ExploreBundleInt32WithProfiles(ids []uint16, channels [][]int32, profiles []SignalProfile, sampleRate float64, maxEncodedBytes int) (BundleEncoding, error) {
@@ -316,7 +321,7 @@ func (s *AdaptiveSelector) TryCachedBundleInt16(ids []uint16, channels [][]int16
 	if !canTryBundleCache(s, wire.DataTypeADC_RAW_INT16, ids, channels, sampleRate, maxEncodedBytes) {
 		return BundleEncoding{}, false, nil
 	}
-	return s.tryCachedBundleInt16(ids, channels, profileBundle(channels), sampleRate, maxEncodedBytes)
+	return s.tryCachedBundleInt16(ids, channels, profileBundleWithSearch(channels, int16GraphSearch(s.mode)), sampleRate, maxEncodedBytes)
 }
 
 func (s *AdaptiveSelector) tryCachedBundleInt16(ids []uint16, channels [][]int16, profile SignalProfile, sampleRate float64, maxEncodedBytes int) (result BundleEncoding, decided bool, err error) {
@@ -334,7 +339,7 @@ func (s *AdaptiveSelector) tryCachedBundleInt16(ids []uint16, channels [][]int16
 	}
 	choice := s.bundles[key]
 	if choice.lastEncodedBytes > 0 && worthwhileUpgrade(maxEncodedBytes, choice.lastEncodedBytes, 0, candidateCost(preferred)) {
-		payload, encodeErr := encodeBundleInt16(channels, ids, sampleRate, preferred)
+		payload, encodeErr := encodeBundleInt16(channels, ids, sampleRate, preferred, int16GraphSearch(s.mode))
 		actualBytes := len(payload) + len(ids)*flac.BundleChannelDescSize
 		if encodeErr == nil && len(payload) > 0 && worthwhileUpgrade(maxEncodedBytes, actualBytes, 0, candidateCost(preferred)) {
 			s.observeBundle(key, profile, preferred, true, actualBytes, maxEncodedBytes)
@@ -400,7 +405,7 @@ func (s *AdaptiveSelector) tryCachedBundleInt32(ids []uint16, channels [][]int32
 // ExploreBundleInt16 estimates eligible bundle codecs against a previously
 // encoded separate-channel budget, encodes one winner, and records the result.
 func (s *AdaptiveSelector) ExploreBundleInt16(ids []uint16, channels [][]int16, sampleRate float64, maxEncodedBytes int) (BundleEncoding, error) {
-	return s.exploreBundleInt16(ids, channels, profileBundle(channels), sampleRate, maxEncodedBytes)
+	return s.exploreBundleInt16(ids, channels, profileBundleWithSearch(channels, int16GraphSearch(s.mode)), sampleRate, maxEncodedBytes)
 }
 
 func (s *AdaptiveSelector) exploreBundleInt16(ids []uint16, channels [][]int16, profile SignalProfile, sampleRate float64, maxEncodedBytes int) (BundleEncoding, error) {
@@ -512,7 +517,27 @@ func (s *AdaptiveSelector) Clone() *AdaptiveSelector {
 
 // SelectBundleInt16WithProfiles shares one joint profile across reuse and exploration.
 func (s *AdaptiveSelector) SelectBundleInt16WithProfiles(ids []uint16, channels [][]int16, profiles []SignalProfile, rate float64, budget int, audit bool) (BundleEncoding, error) {
-	p := profileBundleFromProfiles(channels, profiles)
+	// A scalar improvement must not prune a previously eligible graph or
+	// change the reference budget learned by the bundle cache. Still enforce
+	// the smaller, actual budget (including descriptors) before returning.
+	trialBudget := budget
+	if s.mode == SelectionSmallest && budget > 0 && len(profiles) == len(channels) {
+		for _, profile := range profiles {
+			if profile.archiveSavings > math.MaxInt-trialBudget {
+				return BundleEncoding{}, nil
+			}
+			trialBudget += profile.archiveSavings
+		}
+	}
+	result, err := s.selectInt16Bundle(ids, channels, profiles, rate, trialBudget, audit)
+	if err == nil && result.Used && bundleEncodedBytes(result, len(ids)) >= budget {
+		return BundleEncoding{}, nil
+	}
+	return result, err
+}
+
+func (s *AdaptiveSelector) selectInt16Bundle(ids []uint16, channels [][]int16, profiles []SignalProfile, rate float64, budget int, audit bool) (BundleEncoding, error) {
+	p := profileBundleFromProfilesWithSearch(channels, profiles, int16GraphSearch(s.mode))
 	if !audit && canTryBundleCache(s, wire.DataTypeADC_RAW_INT16, ids, channels, rate, budget) {
 		if result, decided, err := s.tryCachedBundleInt16(ids, channels, p, rate, budget); decided || err != nil {
 			return result, err

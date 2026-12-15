@@ -168,6 +168,11 @@ func decodeFrames(payload []byte, magic string, numSamples, start, end int, is16
 
 func decodeFrame(payload []byte, kind uint8, count int, is16 bool) ([]int32, error) {
 	switch kind {
+	case frameWavelet, frameAdaptive:
+		if !is16 {
+			return nil, fmt.Errorf("adaptive pcm: INT16 only")
+		}
+		return decodeArchive(payload, kind, count)
 	case frameDelta:
 		if !is16 {
 			return deltabp.DeltaBitPackDecompressInt32(payload, count)

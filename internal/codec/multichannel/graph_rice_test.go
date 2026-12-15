@@ -178,7 +178,7 @@ func TestGraphRiceDynamicParentFramesRoundTrip(t *testing.T) {
 }
 
 func TestGraphRiceRejectsUnframedGRRB(t *testing.T) {
-	frame, err := encodeGraphRiceFrame([][]int32{{1, 2, 3}, {1, 2, 4}}, []uint16{0, 1}, 24, 256)
+	frame, err := encodeGraphRiceFrame([][]int32{{1, 2, 3}, {1, 2, 4}}, []uint16{0, 1}, 24, 256, StandardGraph)
 	require.NoError(t, err)
 	_, err = DecodeGraphRiceInt24Channel(frame, 0, 0, 3)
 	require.ErrorContains(t, err, "only GRF2")
@@ -280,4 +280,39 @@ func TestGraphRiceConcurrentRangeOwnership(t *testing.T) {
 			require.NotEqual(t, got[0][0], got[2][0])
 		})
 	}
+}
+
+func TestArchiveGraphDistantInvertedParent(t *testing.T) {
+	const n = 2061
+	x := make([][]int16, 19)
+	ids := make([]uint16, len(x))
+	state := uint32(9)
+	for ch := range x {
+		ids[ch] = uint16(ch)
+		x[ch] = make([]int16, n)
+		for i := range x[ch] {
+			state = state*1664525 + 1013904223
+			x[ch][i] = int16(state>>17) - 16384
+		}
+	}
+	for i := range x[18] {
+		x[18][i] = -x[2][i]
+	}
+	require.NotContains(t, GraphParents(x, 18, StandardGraph), 2)
+	require.Equal(t, 2, GraphParents(x, 18, ArchiveGraph)[0])
+	compact, err := EncodeGraphRiceInt16WithSearch(x, ids, 160, ArchiveGraph)
+	require.NoError(t, err)
+	standard, err := EncodeGraphRiceInt16(x, ids, 160)
+	require.NoError(t, err)
+	require.Less(t, len(compact), len(standard))
+	require.EqualValues(t, 3, binary.LittleEndian.Uint16(compact[6:]))
+	h, err := parseGraphRiceFrame(firstGraphRiceFrame(t, compact), GraphRiceHeader{})
+	require.NoError(t, err)
+	require.EqualValues(t, 1024, h.NumSamples)
+	require.EqualValues(t, 2, h.Parents[18])
+	require.Equal(t, -GraphCoeffOne, h.CoefficientsQ12[18])
+	got, err := DecodeGraphRiceInt16Channels(compact, []int{18, 2}, 1013, n)
+	require.NoError(t, err)
+	require.Equal(t, x[18][1013:], got[0])
+	require.Equal(t, x[2][1013:], got[1])
 }

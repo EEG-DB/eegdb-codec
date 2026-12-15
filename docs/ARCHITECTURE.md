@@ -114,9 +114,13 @@ Take the example of int16 PCM (`EncodeInt16SamplesWithCodec`):
 5. 编码估算首选；在估值接近或首选实测偏差较大时验证一个挑战者，失败或实际载荷不如 raw 时回退，返回 `(payload, algo)`<br>Encoding estimate first; validate a challenger when valuation closes or the preferred test deviation is high, or when failure or actual load is less than raw, back to `(payload, algo)`
 6. 上层把 `algo` 与 chunk 元数据一起写入 EEGDB<br>Writing `algo` to EEGDB with chunk metadata
 
-多通道预估复用独立编码时的通道统计量。除首通道外，Graph Rice 从最近 8 个候选父通道中按最多 96 个分散的相邻差分选出两个。每对通道最多抽取 6 段，每段最多 64 个样本。MC Rice 直接减去首通道，Graph Rice 还会使用与编码器相同的 Q12 规则拟合比例。预估包含帧头、流头和通道描述符。考虑到父通道会增加区间读取开销，`balanced` 在探索 Graph Rice 时要求预计至少节省独立编码大小的 约 7% 加 256 字节。试算预留了 1 个百分点的估算误差。实际编码后仍按实测大小和常规成本规则决定是否采用。`smallest` 不设这项试编码门槛。单通道和联合编码历史均采用有界 LRU。
+多通道预估复用独立编码时的通道统计量。除首通道外，Graph Rice 默认从最近 8 个候选父通道中按最多 96 个分散的相邻差分选出两个。每对通道最多抽取 6 段，每段最多 64 个样本。MC Rice 直接减去首通道，Graph Rice 还会使用与编码器相同的 Q12 规则拟合比例。预估包含帧头、流头和通道描述符。考虑到父通道会增加区间读取开销，`balanced` 在探索 Graph Rice 时要求预计至少节省独立编码大小的 约 7% 加 256 字节。试算预留了 1 个百分点的估算误差。实际编码后仍按实测大小和常规成本规则决定是否采用。`smallest` 不设这项试编码门槛。单通道和联合编码历史均采用有界 LRU。
 
-Bundle estimation reuses statistics from independent encoding. In addition to the first channel, Graph Rice considers two parents shortlisted from the previous eight using up to 96 scattered transitions. Each pair is sampled in up to six runs of at most 64 samples. MC Rice subtracts the first channel directly. Graph Rice also fits a scale using the encoder’s Q12 rounding and limits. Estimates include frame headers, stream headers and channel descriptors. Because parent dependencies add work to range reads, `balanced` requires predicted savings of about 7% of the independent budget plus 256 bytes before exploring Graph Rice. This allows one percentage point of estimation error. The usual cost rule still applies to the measured size. The trial threshold does not apply to `smallest`. Both scalar and bundle histories use bounded LRU caches.
+Bundle estimation reuses statistics from independent encoding. In addition to the first channel, Graph Rice normally considers two parents shortlisted from the previous eight using up to 96 scattered transitions. Each pair is sampled in up to six runs of at most 64 samples. MC Rice subtracts the first channel directly. Graph Rice also fits a scale using the encoder’s Q12 rounding and limits. Estimates include frame headers, stream headers and channel descriptors. Because parent dependencies add work to range reads, `balanced` requires predicted savings of about 7% of the independent budget plus 256 bytes before exploring Graph Rice. This allows one percentage point of estimation error. The usual cost rule still applies to the measured size. The trial threshold does not apply to `smallest`. Both scalar and bundle histories use bounded LRU caches.
+
+INT16 的 `smallest` 模式把 Graph Rice 的帧长下限从 256 点提高到 1024 点，上限仍为 2048 点。它在最近 64 路中分别累计同向和反向差分的绝对误差，取较小的总误差排序，仍只精算两路及首通道。预估、试编码和缓存复用采用相同策略。长帧减少重复的通道目录，但读取短区间时可能需要多解码一些样本。INT24、`balanced` 和直接调用 `EncodeGraphRiceInt16` 保持原策略。GRF2 格式和解码器不变。
+
+In INT16 `smallest` mode, Graph Rice uses a 1024-sample frame minimum and the existing 2048-sample maximum. It ranks the previous 64 channels by the smaller of two total absolute transition errors, one for each polarity. Only two shortlisted channels and the first channel enter exact trials. Estimation, encoding and cache reuse share this policy. Longer frames reduce directory overhead but may increase short-range decode work. INT24, `balanced` and direct `EncodeGraphRiceInt16` calls retain the standard policy. The GRF2 format and decoder are unchanged.
 
 `SelectBundleInt16WithProfiles` 和 `SelectBundleInt24WithProfiles` 在缓存检查和重新选择之间共享一次联合预估。Graph Rice 按帧重新拟合父通道系数，根据当前最小字节数和 Rice 位数下界淘汰候选。每个通道只写出最终方案的码流。解码时，`DecodeGraphRiceInt16Channels` 和 `DecodeGraphRiceInt24Channels` 接收通道下标列表及半开样本区间，按请求顺序返回。每帧只解码所请求通道及其依赖，同一父通道只解码一次。
 
@@ -363,3 +367,15 @@ codec BlockCodec    = protobuf BlockCodec - 1
 `UNSPECIFIED`由EEGDB服务器解决至`BlockCodecBalanced`. 此映射属于EEGDB及其客户端; 将数据库协议导入到这个编码库将扭转依赖方向.
 
 `UNSPECIFIED` is resolved by the EEGDB server to `BlockCodecBalanced`. This mapping belongs in EEGDB and its clients; importing the database protocol into this codec library would reverse the dependency direction.
+
+<a id="ap16-archive"></a>
+
+## INT16 归档候选 / INT16 archive candidates
+
+`smallest` 先按原策略产生独立通道候选，缓存命中时同样比较。至少 256 点时再试 AP16 归档编码。把采样均匀分为最多 2048 点的独立帧，逐帧取两种新方案中较小者，仅当整个 AP16（含目录、帧头、填充）严格小于原候选才采用。联合编码保留原始试算预算，返回前按实际独立编码总大小复核。区间解码仅重建相交帧。
+
+The INT16 `smallest` selector first computes its original scalar candidate, including on cache hits. From 256 samples onward it also compares an AP16 container with independent frames of up to 2048 samples. It selects the smaller new encoding per frame and requires a strict reduction including all headers and padding. Bundle selection retains its original trial budget but checks the final size against the actual scalar budget.
+
+- AP16 type 4 uses two levels of reversible integer CDF 5/3 lifting with symmetric boundaries. It differences the coarsest low band, then writes three one-byte Rice parameters followed by a continuous Rice stream in low, coarse detail, fine detail order.
+- AP16 type 5 uses four-tap normalized LMS on first differences with Q14 weights updated from reconstructed samples. A single byte initializes the Rice shift. The folded residual mean then updates after every sample. The encoder and decoder share integer state transitions in `internal/codec/signal/adaptivepcm/archive.go`.
+- Both reset at frame boundaries. The outer algorithm remains `AlgoAdaptivePCM`. Reading these frames requires a decoder with AP16 type 4 and type 5 support. INT24 and AP16 types 1–3 retain their original interpretation.

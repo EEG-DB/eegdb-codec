@@ -4,6 +4,7 @@ import (
 	"math"
 	"testing"
 
+	"github.com/eegdb/eegdb-codec/internal/codec/multichannel"
 	"github.com/stretchr/testify/require"
 )
 
@@ -114,7 +115,7 @@ func TestGraphParentProbeKeepsMostCorrelatedChannel(t *testing.T) {
 	for index := range channels[9] {
 		channels[9][index] = channels[3][index] + 7
 	}
-	selected := selectGraphParents(channels[9], channels, 1, 9)
+	selected := multichannel.GraphParents(channels, 9, multichannel.StandardGraph)
 	require.Contains(t, selected, 3)
 }
 
