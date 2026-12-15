@@ -30,7 +30,7 @@ func TestEncodeInt16SamplesLZ4RoundTrip(t *testing.T) {
 	assert.Equal(t, samples, got)
 }
 
-func TestEncodeInt16SamplesSmallDeltaUsesDeltaOnly(t *testing.T) {
+func TestEncodeInt16SmallDeltaOrDiscrete(t *testing.T) {
 	samples := make([]int16, 1000)
 	samples[0] = 100
 	for i := 1; i < len(samples); i++ {
@@ -39,7 +39,7 @@ func TestEncodeInt16SamplesSmallDeltaUsesDeltaOnly(t *testing.T) {
 
 	payload, algo, err := EncodeInt16Samples(samples)
 	require.NoError(t, err)
-	assert.Contains(t, []wire.Algo{wire.AlgoDeltaBitPack, wire.AlgoLZ4, wire.AlgoPredictiveRice, wire.AlgoLPCRice}, algo)
+	assert.Contains(t, []wire.Algo{wire.AlgoDeltaBitPack, wire.AlgoLZ4, wire.AlgoPredictiveRice, wire.AlgoLPCRice, wire.AlgoColumnar}, algo)
 	assert.Less(t, len(payload), len(samples)*2)
 
 	got, err := DecodeInt16Samples(payload, algo, len(samples))

@@ -7,6 +7,7 @@ import (
 	"encoding/binary"
 	"fmt"
 	"math/bits"
+	"unsafe"
 
 	"github.com/eegdb/eegdb-codec/internal/codec/block"
 	"github.com/eegdb/eegdb-codec/pkg/wire"
@@ -57,7 +58,11 @@ func Discrete[T ~int16 | ~int32](samples []T) ([]byte, bool) {
 	for _, v := range dictionary[:cardinality] {
 		dictionaryBytes += uvarintSize(mapped(v))
 	}
-	if min(runBytes, dictionaryBytes) >= len(samples)*2 {
+	sampleBytes := 2
+	if unsafe.Sizeof(samples[0]) == 4 {
+		sampleBytes = 3
+	}
+	if min(runBytes, dictionaryBytes) >= len(samples)*sampleBytes {
 		return nil, false
 	}
 	if runBytes <= dictionaryBytes {

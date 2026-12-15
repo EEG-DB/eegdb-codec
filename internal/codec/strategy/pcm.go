@@ -83,7 +83,11 @@ type encodedPCMPlan struct {
 
 func encodeInt16AdaptiveEstimated(samples []int16, sampleRate, segmentDurationSec float64, profile SignalProfile, policy SelectionMode, preferred wire.Algo, scales estimateScales) (adaptivePCMResult, error) {
 	plans := int16Plans(samples, sampleRate, segmentDurationSec, profile, policy, scales)
-	return encodeEstimatedPCMPlans(plans, policy, preferred)
+	result, err := encodeEstimatedPCMPlans(plans, policy, preferred)
+	if err == nil && policy != SelectionFast {
+		result = considerDiscrete(samples, result)
+	}
+	return result, err
 }
 
 func int16Plans(samples []int16, sampleRate, segmentDurationSec float64, profile SignalProfile, policy SelectionMode, scales estimateScales) []estimatedPCMPlan {
@@ -142,7 +146,11 @@ func int16Plans(samples []int16, sampleRate, segmentDurationSec float64, profile
 
 func encodeInt32AdaptiveEstimated(samples []int32, sampleRate, segmentDurationSec float64, profile SignalProfile, policy SelectionMode, preferred wire.Algo, scales estimateScales) (adaptivePCMResult, error) {
 	plans := int32Plans(samples, sampleRate, segmentDurationSec, profile, policy, scales)
-	return encodeEstimatedPCMPlans(plans, policy, preferred)
+	result, err := encodeEstimatedPCMPlans(plans, policy, preferred)
+	if err == nil && policy != SelectionFast {
+		result = considerDiscrete(samples, result)
+	}
+	return result, err
 }
 
 func int32Plans(samples []int32, sampleRate, segmentDurationSec float64, profile SignalProfile, policy SelectionMode, scales estimateScales) []estimatedPCMPlan {
@@ -635,4 +643,15 @@ func EncodeInt32(samples []int32, blockCodec block.BlockCodec, sampleRate, segme
 	}
 
 	return pickSmallestCandidate(candidates)
+}
+
+// Probe run/dictionary coding on fresh selections. The cached path already
+// supports Columnar and invalidates it when the dictionary overflows.
+func considerDiscrete[T ~int16 | ~int32](samples []T, incumbent adaptivePCMResult) adaptivePCMResult {
+	payload, ok := columnar.Discrete(samples)
+	if !ok || len(payload) >= len(incumbent.payload) {
+		return incumbent
+	}
+	return adaptivePCMResult{payload: payload, algo: wire.AlgoColumnar, plannedAlgo: wire.AlgoColumnar,
+		winnerBytes: len(payload), winnerEstimate: len(payload), decisionEstimate: len(payload), runnerUpBytes: len(incumbent.payload)}
 }
