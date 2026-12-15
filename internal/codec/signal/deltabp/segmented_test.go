@@ -76,3 +76,21 @@ func TestSegmentedSizeCountsPaddingAndINT24Warmups(t *testing.T) {
 		require.Equal(t, len(b), SegmentedSize(y, n))
 	}
 }
+
+func TestSegmentCountsAndTrailingData(t *testing.T) {
+	a, err := EncodeSegmentedInt16([]int16{1, 2, 3, 4, 5, 6, 7, 8}, 4)
+	require.NoError(t, err)
+	b, err := EncodeSegmentedInt32([]int32{1, 2, 3, 4, 5, 6, 7, 8}, 4)
+	require.NoError(t, err)
+	for _, n := range []int{7, 9} {
+		_, err = DecodeSegmentedInt16(a, n)
+		require.Error(t, err)
+		_, err = DecodeSegmentedInt32Range(b, n, 0, 2)
+		require.Error(t, err)
+	}
+	_, err = DecodeSegmentedInt16(append(a, 0), 8)
+	require.Error(t, err)
+	b[16] = 34
+	_, err = DecodeSegmentedInt32Range(b, 8, 5, 6)
+	require.Error(t, err)
+}
