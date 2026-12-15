@@ -4,9 +4,9 @@
 
 This repository implements compression and decompression of EEG samples and events. The public Go API is in `pkg/codec`, and data types and algorithm identifiers are in `pkg/wire`. `cmd/eegdb-codec` builds a read-only C decoder ABI. The library operates on supplied samples and bytes. Database files and network connections are managed by its callers.
 
-许可证：[Apache-2.0](LICENSE)。`internal/codec/format/wavpack/` 的 WavPack 代码使用 BSD 3-Clause，许可文本在该目录。
+本项目采用 [PolyForm Noncommercial 1.0.0](LICENSE) 或[商业授权](COMMERCIAL_LICENSE.md)。`internal/codec/format/wavpack/` 的 WavPack 代码使用 BSD 3-Clause，许可文本在该目录。
 
-License: [Apache-2.0](LICENSE). The WavPack code under `internal/codec/format/wavpack/` uses the BSD 3-Clause license, whose text is included in that directory.
+This project is available under [PolyForm Noncommercial 1.0.0](LICENSE) or a separate [Commercial License](COMMERCIAL_LICENSE.md). The WavPack code under `internal/codec/format/wavpack/` uses the BSD 3-Clause license, whose text is included in that directory.
 
 <a id="go-快速开始"></a>
 

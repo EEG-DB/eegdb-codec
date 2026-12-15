@@ -48,9 +48,12 @@ endif
 codec-shared: gen
 ifeq ($(OS),Windows_NT)
 	$(PS) -Command "New-Item -ItemType Directory -Force -Path '$(BUILD_DIR)' | Out-Null; $$env:GOCACHE = if ($$env:GOCACHE) { $$env:GOCACHE } else { Join-Path ([System.IO.Path]::GetTempPath()) 'eegdb-codec-gocache' }; $$env:CGO_ENABLED='1'; go build -buildvcs=false -buildmode=c-shared -o '$(CODEC_SHARED)' ./cmd/eegdb-codec"
+	$(PS) -Command "Copy-Item LICENSE,NOTICE,COMMERCIAL_LICENSE.md -Destination '$(BUILD_DIR)' -ErrorAction Stop; Copy-Item internal/codec/format/wavpack/license.txt '$(BUILD_DIR)/WAVPACK-LICENSE' -ErrorAction Stop"
 else
 	@mkdir -p $(BUILD_DIR)
 	GOCACHE=$${GOCACHE:-/tmp/eegdb-codec-gocache} CGO_ENABLED=1 go build -buildvcs=false -buildmode=c-shared -o $(CODEC_SHARED) ./cmd/eegdb-codec
+	cp LICENSE NOTICE COMMERCIAL_LICENSE.md $(BUILD_DIR)/
+	cp internal/codec/format/wavpack/license.txt $(BUILD_DIR)/WAVPACK-LICENSE
 endif
 
 clean:
