@@ -1,6 +1,7 @@
 package strategy
 
 import (
+	"github.com/eegdb/eegdb-codec/internal/codec/segment"
 	"math"
 	"sort"
 
@@ -129,7 +130,7 @@ func estimatePCMCandidates(buf *pcmCandidates, profile SignalProfile, sampleCoun
 		return estimates
 	}
 	if segmentSamples < 2 {
-		segmentSamples = sampleCount
+		segmentSamples = segment.FallbackSamples
 	}
 
 	deltaBytes := estimateDeltaPayload(profile, sampleCount, segmentSamples, sampleBytes)
@@ -177,12 +178,24 @@ func estimateDeltaSignalPayload(profile SignalProfile, sampleCount, segmentSampl
 	effectiveBits := int(profile.segmentDeltaMeanBits)
 	effectiveBits += maxInt(0, int(profile.segmentDeltaP90Bits)-effectiveBits) / 4
 	effectiveBits = minInt(effectiveBits, sampleBytes*8+1)
-	segments := (sampleCount + segmentSamples - 1) / segmentSamples
-	signalBytes := sampleBytes + 1 + packedBytes(sampleCount-1, effectiveBits)
-	if segments > 1 {
-		signalBytes = 8 + segments*(4+sampleBytes+1) + packedBytes(maxInt(0, sampleCount-segments), effectiveBits)
+	if segmentSamples < 2 {
+		segmentSamples = segment.FallbackSamples
 	}
-	return signalBytes
+	// INT24 Delta stores the seed as an int32. Every segment starts
+	// on a byte boundary, including a short final segment.
+	header := 3
+	if sampleBytes == 3 {
+		header = 5
+	}
+	if sampleCount <= segmentSamples {
+		return header + packedBytes(sampleCount-1, effectiveBits)
+	}
+	full, tail := sampleCount/segmentSamples, sampleCount%segmentSamples
+	size := 8 + full*(4+header+packedBytes(segmentSamples-1, effectiveBits))
+	if tail != 0 {
+		size += 4 + header + packedBytes(tail-1, effectiveBits)
+	}
+	return size
 }
 
 func estimatePredictivePayload(profile SignalProfile, sampleCount, sampleBytes int) int {

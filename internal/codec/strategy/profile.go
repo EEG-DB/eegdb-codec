@@ -1,6 +1,7 @@
 package strategy
 
 import (
+	"github.com/eegdb/eegdb-codec/internal/codec/segment"
 	"math/bits"
 
 	"github.com/eegdb/eegdb-codec/internal/codec/multichannel"
@@ -66,7 +67,7 @@ func profileIndexedValuesWithBudget(sampleCount, segmentSamples, maxTransitions,
 		return SignalProfile{}
 	}
 	if segmentSamples < 2 {
-		segmentSamples = sampleCount
+		segmentSamples = segment.FallbackSamples
 	}
 	if ricePredictors < 1 {
 		ricePredictors = 1
