@@ -64,3 +64,28 @@ func TestSimple8bRoundTripsZeroRunsAroundSelectorBoundary(t *testing.T) {
 		}
 	}
 }
+
+func TestBoundedLookahead(t *testing.T) {
+	for _, n := range []int{59, 60, 61, 119, 120, 121, 239, 240, 241, 16384} {
+		for _, v := range []uint64{0, 1, 2} {
+			values := make([]uint64, n+1)
+			for i := range n {
+				values[i] = v
+			}
+			values[n] = 1 << 48
+			words, err := simple8bEncode(values)
+			if err != nil || len(words) > n/30+65 {
+				t.Fatalf("n=%d value=%d words=%d error=%v", n, v, len(words), err)
+			}
+			got, err := simple8bDecode(words, len(values))
+			if err != nil {
+				t.Fatal(err)
+			}
+			for i := range values {
+				if got[i] != values[i] {
+					t.Fatalf("mismatch at %d of %d", i, n)
+				}
+			}
+		}
+	}
+}

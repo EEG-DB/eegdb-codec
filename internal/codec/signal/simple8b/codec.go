@@ -122,36 +122,24 @@ func simple8bEncode(values []uint64) ([]uint64, error) {
 	out := make([]uint64, 0, (len(values)+59)/60)
 	i := 0
 	for i < len(values) {
-		if values[i] == 0 {
-			n := countRun(values, i, 0)
-			for n >= 240 {
+		rest := values[i:]
+		if rest[0] == 0 {
+			n := countRun(rest[:min(240, len(rest))], 0, 0)
+			if n == 240 || n == len(rest) {
 				out = append(out, 0)
-				n -= 240
-				i += 240
-			}
-			if n > 0 {
-				// Selector 0 represents 240 zeroes, while selector 1 represents
-				// 120 ones. A short zero run followed by non-zero values must be
-				// packed with those following values instead of pretending that
-				// the rest of the input is zero.
-				word, consumed, err := packWord(values[i:], maxBitsForRest(values[i:]))
-				if err != nil {
-					return nil, err
-				}
-				out = append(out, word)
-				i += consumed
-			}
-			continue
-		}
-		if values[i] == 1 {
-			n := countRun(values, i, 1)
-			if n >= 120 {
-				out = append(out, (1<<60)|1)
-				i += 120
+				i += n
 				continue
 			}
 		}
-		word, consumed, err := packWord(values[i:], maxBitsForRest(values[i:]))
+		if rest[0] == 1 && len(rest) >= 120 && countRun(rest[:120], 0, 1) == 120 {
+			out = append(out, (1<<60)|1)
+			i += 120
+			continue
+		}
+		// A normal word holds at most sixty values. A short zero run
+		// before a nonzero must use a real word, never the 240-zero tag.
+		width := max(uint8(1), maxBitsForRest(rest[:min(len(rest), 60)]))
+		word, consumed, err := packWord(rest, width)
 		if err != nil {
 			return nil, err
 		}
