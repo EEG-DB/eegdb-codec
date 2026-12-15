@@ -4,6 +4,7 @@ import (
 	"encoding/binary"
 	"fmt"
 
+	"github.com/eegdb/eegdb-codec/internal/codec/block"
 	"github.com/eegdb/eegdb-codec/internal/codec/segment"
 )
 
@@ -27,10 +28,14 @@ func encodeSegmented[T ~int16 | ~int32](samples []T, segmentSize, headerSize, ma
 	if segmentSize <= 1 {
 		segmentSize = segment.FallbackSamples
 	}
+	limit := block.DeltaLimit(len(samples), headerSize == 3)
 	if len(samples) <= segmentSize {
 		width := deltaWidth(samples)
 		if maxBytes > 0 && deltaBlobSize(len(samples), headerSize, width) >= maxBytes {
 			return nil, nil
+		}
+		if deltaBlobSize(len(samples), headerSize, width) > limit {
+			return nil, fmt.Errorf("delta payload exceeds %d bytes", limit)
 		}
 		return appendDelta(nil, samples, headerSize, width), nil
 	}
@@ -47,6 +52,9 @@ func encodeSegmented[T ~int16 | ~int32](samples []T, segmentSize, headerSize, ma
 		width := deltaWidth(samples[start:end])
 		widths = append(widths, uint8(width))
 		size += 4 + deltaBlobSize(end-start, headerSize, width)
+		if size > limit {
+			return nil, fmt.Errorf("segmented delta payload exceeds %d bytes", limit)
+		}
 		if maxBytes > 0 && size >= maxBytes {
 			return nil, nil
 		}

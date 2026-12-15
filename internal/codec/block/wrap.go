@@ -11,9 +11,10 @@ import (
 )
 
 var (
-	zstdEnc  *zstd.Encoder
-	zstdDec  *zstd.Decoder
-	zstdOnce sync.Once
+	zstdEnc      *zstd.Encoder
+	zstdDec      *zstd.Decoder
+	zstdBlockDec *zstd.Decoder
+	zstdOnce     sync.Once
 )
 
 const (
@@ -58,6 +59,10 @@ func initZstd() {
 		}
 		zstdDec, err = zstd.NewReader(nil, zstd.WithDecoderMaxMemory(MaxInnerSize))
 		if err != nil {
+			panic(err)
+		}
+		zstdBlockDec, err = zstd.NewReader(nil, zstd.WithDecoderMaxMemory(MaxInnerSize), zstd.WithDecodeAllCapLimit(true))
+		if err != nil {
 			panic(fmt.Sprintf("zstd decoder: %v", err))
 		}
 	})
@@ -66,6 +71,9 @@ func initZstd() {
 // Wrap 对信号层 payload 施加二级块压缩。
 // 返回的 algo 可能仍是原 signalAlgo（压缩无收益），或变为 LZ4/Zstd。
 func Wrap(inner []byte, signalAlgo wire.Algo, blockCodec BlockCodec) ([]byte, wire.Algo, error) {
+	if len(inner) > MaxInnerSize {
+		return nil, 0, fmt.Errorf("inner payload exceeds %d bytes", MaxInnerSize)
+	}
 	switch blockCodec {
 	case BlockCodecLZ4:
 		return wrapLZ4(inner, signalAlgo)
@@ -208,7 +216,7 @@ func zstdUnwrap(payload []byte, maxInnerLen int) ([]byte, wire.Algo, error) {
 		return nil, wire.AlgoNone, err
 	}
 	zstdData := payload[HeaderSize:]
-	dst, err := zstdDec.DecodeAll(zstdData, make([]byte, 0, innerLen))
+	dst, err := zstdBlockDec.DecodeAll(zstdData, make([]byte, 0, innerLen))
 	if err != nil {
 		return nil, wire.AlgoNone, fmt.Errorf("zstd uncompress: %w", err)
 	}

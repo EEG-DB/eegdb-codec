@@ -46,14 +46,14 @@ func init() {
 	registerInt16(wire.AlgoLPCRice, lpcrice.DecodeInt16Range)
 	registerInt16(wire.AlgoSharedHuffman, sharedhuffman.DecodeInt16Range)
 	registerInt16(wire.AlgoLZ4, func(payload []byte, numSamples, start, end int) ([]int16, error) {
-		inner, innerAlgo, err := block.Unwrap(payload, wire.AlgoLZ4, block.DecodeLimit(numSamples, 4))
+		inner, innerAlgo, err := block.Unwrap(payload, wire.AlgoLZ4, block.DeltaLimit(numSamples, true))
 		if err != nil {
 			return nil, err
 		}
 		return DecodeInt16Range(innerAlgo, inner, numSamples, start, end)
 	})
 	registerInt16(wire.AlgoZstd, func(payload []byte, numSamples, start, end int) ([]int16, error) {
-		inner, innerAlgo, err := block.Unwrap(payload, wire.AlgoZstd, block.DecodeLimit(numSamples, 4))
+		inner, innerAlgo, err := block.Unwrap(payload, wire.AlgoZstd, block.DeltaLimit(numSamples, true))
 		if err != nil {
 			return nil, err
 		}
@@ -71,14 +71,14 @@ func init() {
 	registerInt32(wire.AlgoLPCRice, lpcrice.DecodeInt32Range)
 	registerInt32(wire.AlgoSharedHuffman, sharedhuffman.DecodeInt24Range)
 	registerInt32(wire.AlgoLZ4, func(payload []byte, numSamples, start, end int) ([]int32, error) {
-		inner, innerAlgo, err := block.Unwrap(payload, wire.AlgoLZ4, block.DecodeLimit(numSamples, 8))
+		inner, innerAlgo, err := block.Unwrap(payload, wire.AlgoLZ4, block.DeltaLimit(numSamples, false))
 		if err != nil {
 			return nil, err
 		}
 		return DecodeInt32Range(innerAlgo, inner, numSamples, start, end)
 	})
 	registerInt32(wire.AlgoZstd, func(payload []byte, numSamples, start, end int) ([]int32, error) {
-		inner, innerAlgo, err := block.Unwrap(payload, wire.AlgoZstd, block.DecodeLimit(numSamples, 8))
+		inner, innerAlgo, err := block.Unwrap(payload, wire.AlgoZstd, block.DeltaLimit(numSamples, false))
 		if err != nil {
 			return nil, err
 		}

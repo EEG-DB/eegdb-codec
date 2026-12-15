@@ -14,3 +14,14 @@ func DecodeLimit(numItems, bytesPerItem int) int {
 	}
 	return numItems*bytesPerItem + framingAllowance
 }
+
+// DeltaLimit includes the segment count and a possible singleton tail.
+// With two samples per segment a 17-bit INT16 difference costs
+// 4 + 3 + 3 bytes per pair. A 33-bit INT32 difference costs 4 + 5 + 5.
+// Larger segments amortize the headers over more samples.
+func DeltaLimit(n int, int16Samples bool) int {
+	if int16Samples {
+		return DecodeLimit(n, 5)
+	}
+	return DecodeLimit(n, 8)
+}
