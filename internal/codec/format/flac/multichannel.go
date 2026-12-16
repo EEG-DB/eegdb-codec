@@ -312,16 +312,13 @@ func decodeMCFBChannel(mcfb []byte, channelIndex int, sampleStart, sampleEnd int
 	if channelIndex < 0 || channelIndex >= len(hdr.ChannelIDs) {
 		return nil, fmt.Errorf("mcfb: channel index %d out of range", channelIndex)
 	}
-	if sampleStart < 0 {
-		sampleStart = 0
-	}
-	if sampleEnd <= 0 || sampleEnd > n {
-		sampleEnd = n
-	}
-	if sampleStart > sampleEnd {
+	if sampleStart < 0 || sampleStart > sampleEnd || sampleEnd > n {
 		return nil, fmt.Errorf("mcfb: invalid range [%d:%d)", sampleStart, sampleEnd)
 	}
 
+	if sampleStart == sampleEnd {
+		return []int32{}, nil
+	}
 	stream, err := flac.New(bytes.NewReader(hdr.FLACData))
 	if err != nil {
 		return nil, fmt.Errorf("mcfb flac open: %w", err)

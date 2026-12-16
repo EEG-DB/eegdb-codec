@@ -119,13 +119,10 @@ func decodeRange(wire []byte, numSamples, start, end int, bits uint8) ([]int32, 
 	if hdrSamples != numSamples {
 		return nil, fmt.Errorf("flac header sample mismatch: %d vs %d", hdrSamples, numSamples)
 	}
-	if start < 0 {
-		start = 0
+	if start < 0 || start > end || end > numSamples {
+		return nil, fmt.Errorf("invalid range [%d,%d) for %d samples", start, end, numSamples)
 	}
-	if end <= 0 || end > numSamples {
-		end = numSamples
-	}
-	if start >= end {
+	if start == end {
 		return []int32{}, nil
 	}
 	stream, err := flac.New(bytes.NewReader(wire[pcmHeaderSize:]))

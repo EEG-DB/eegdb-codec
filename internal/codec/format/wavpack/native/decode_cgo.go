@@ -31,13 +31,10 @@ func DecodeMonoPCMRange(data []byte, version int16, numSamples, bits, start, end
 	if numSamples <= 0 {
 		return nil, fmt.Errorf("wavpack: invalid sample count %d", numSamples)
 	}
-	if start < 0 {
-		start = 0
+	if start < 0 || start > end || end > numSamples {
+		return nil, fmt.Errorf("invalid range [%d,%d) for %d samples", start, end, numSamples)
 	}
-	if end <= 0 || end > numSamples {
-		end = numSamples
-	}
-	if start >= end {
+	if start == end {
 		return []int32{}, nil
 	}
 

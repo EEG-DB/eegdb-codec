@@ -60,7 +60,7 @@ func DecodeInt16Range(algo wire.Algo, payload []byte, numSamples, start, end int
 	if !ok {
 		return nil, fmt.Errorf("unsupported int16 compression algo: %d", algo)
 	}
-	return fn(payload, numSamples, start, end)
+	return decodeRange(fn, payload, numSamples, start, end)
 }
 
 func DecodeInt32Range(algo wire.Algo, payload []byte, numSamples, start, end int) ([]int32, error) {
@@ -68,7 +68,7 @@ func DecodeInt32Range(algo wire.Algo, payload []byte, numSamples, start, end int
 	if !ok {
 		return nil, fmt.Errorf("unsupported int32 compression algo: %d", algo)
 	}
-	return fn(payload, numSamples, start, end)
+	return decodeRange(fn, payload, numSamples, start, end)
 }
 
 func DecodeFloat32(algo wire.Algo, payload []byte, numSamples int) ([]float32, error) {
@@ -80,7 +80,7 @@ func DecodeFloat32Range(algo wire.Algo, payload []byte, numSamples, start, end i
 	if !ok {
 		return nil, fmt.Errorf("unsupported float32 compression algo: %d", algo)
 	}
-	return fn(payload, numSamples, start, end)
+	return decodeRange(fn, payload, numSamples, start, end)
 }
 
 func DecodeFloat64(algo wire.Algo, payload []byte, numSamples int) ([]float64, error) {
@@ -92,7 +92,7 @@ func DecodeFloat64Range(algo wire.Algo, payload []byte, numSamples, start, end i
 	if !ok {
 		return nil, fmt.Errorf("unsupported float64 compression algo: %d", algo)
 	}
-	return fn(payload, numSamples, start, end)
+	return decodeRange(fn, payload, numSamples, start, end)
 }
 
 func DecodeInt64(algo wire.Algo, payload []byte, numSamples int) ([]int64, error) {
@@ -104,7 +104,7 @@ func DecodeInt64Range(algo wire.Algo, payload []byte, numSamples, start, end int
 	if !ok {
 		return nil, fmt.Errorf("unsupported int64 compression algo: %d", algo)
 	}
-	return fn(payload, numSamples, start, end)
+	return decodeRange(fn, payload, numSamples, start, end)
 }
 
 func DecodeEvents(algo wire.Algo, payload []byte, numEvents int) ([]wire.Event, error) {
@@ -113,4 +113,15 @@ func DecodeEvents(algo wire.Algo, payload []byte, numEvents int) ([]wire.Event, 
 		return nil, fmt.Errorf("unsupported event compression algo: %d", algo)
 	}
 	return fn(payload, numEvents)
+}
+
+// Ranges are half-open. Zero is never a sentinel for "all samples".
+func decodeRange[T any](fn func([]byte, int, int, int) ([]T, error), payload []byte, n, start, end int) ([]T, error) {
+	if start < 0 || start > end || end > n {
+		return nil, fmt.Errorf("invalid sample range [%d,%d) for %d samples", start, end, n)
+	}
+	if start == end {
+		return []T{}, nil
+	}
+	return fn(payload, n, start, end)
 }

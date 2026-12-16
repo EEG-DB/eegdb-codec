@@ -208,14 +208,11 @@ func decodeMCRiceChannels[T int16 | int32](bundle []byte, indices []int, sampleS
 			return nil, fmt.Errorf("mcrb: channel index %d out of range", index)
 		}
 	}
-	if sampleStart < 0 {
-		sampleStart = 0
-	}
-	if sampleEnd <= 0 || sampleEnd > n {
-		sampleEnd = n
-	}
-	if sampleStart > sampleEnd {
+	if sampleStart < 0 || sampleStart > sampleEnd || sampleEnd > n {
 		return nil, fmt.Errorf("mcrb: invalid range [%d:%d)", sampleStart, sampleEnd)
+	}
+	if sampleStart == sampleEnd {
+		return make([][]T, len(indices)), nil
 	}
 	ref, err := rice.DecodePredictiveRiceInt32Range(hdr.Payloads[0], n, sampleStart, sampleEnd)
 	if err != nil {
