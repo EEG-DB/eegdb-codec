@@ -15,7 +15,7 @@ const (
 	grrbVersion         = 1
 	grrbEntrySize       = 16
 	grrbHeaderFixedSize = 16
-	grrbNoParent        = int16(-1)
+	grrbNoParent        = uint16(math.MaxUint16)
 	graphCoeffShift     = 12
 	GraphCoeffOne       = int32(1 << graphCoeffShift)
 	graphCoeffLimit     = int32(8 << graphCoeffShift)
@@ -30,7 +30,7 @@ const (
 
 type graphRiceEntry struct {
 	ChannelID uint16
-	Parent    int16
+	Parent    uint16
 	Offset    uint32
 	Size      uint32
 	CoeffQ12  int32
@@ -40,7 +40,7 @@ type graphRiceEntry struct {
 type GraphRiceHeader struct {
 	BitsPerSample   uint8
 	ChannelIDs      []uint16
-	Parents         []int16
+	Parents         []uint16
 	CoefficientsQ12 []int32
 	SampleRate      uint32
 	NumSamples      uint32
@@ -141,7 +141,7 @@ func encodeGraphRiceFrame(channels [][]int32, channelIDs []uint16, bits uint8, s
 	}
 
 	payloads := make([][]byte, nCh)
-	parents := make([]int16, nCh)
+	parents := make([]uint16, nCh)
 	coefficients := make([]int32, nCh)
 	for ch := range parents {
 		parents[ch] = grrbNoParent
@@ -170,7 +170,7 @@ func encodeGraphRiceFrame(channels [][]int32, channelIDs []uint16, bits uint8, s
 			if improved {
 				winner, residual = residual, winner
 				bestSamples = winner
-				bestParent = int16(parent)
+				bestParent = uint16(parent)
 				bestCoeff = coeff
 			}
 			return nil
@@ -235,7 +235,7 @@ func encodeGraphRiceFrame(channels [][]int32, channelIDs []uint16, bits uint8, s
 	for i, id := range channelIDs {
 		entryOff := grrbHeaderFixedSize + i*grrbEntrySize
 		binary.LittleEndian.PutUint16(out[entryOff:entryOff+2], id)
-		binary.LittleEndian.PutUint16(out[entryOff+2:entryOff+4], uint16(parents[i]))
+		binary.LittleEndian.PutUint16(out[entryOff+2:entryOff+4], parents[i])
 		binary.LittleEndian.PutUint32(out[entryOff+4:entryOff+8], uint32(pos))
 		binary.LittleEndian.PutUint32(out[entryOff+8:entryOff+12], uint32(len(payloads[i])))
 		binary.LittleEndian.PutUint32(out[entryOff+12:entryOff+16], uint32(coefficients[i]))
@@ -393,11 +393,11 @@ func parseGraphRiceFrame(data []byte, buf GraphRiceHeader) (GraphRiceHeader, err
 	for i := 0; i < nCh; i++ {
 		entryOff := grrbHeaderFixedSize + i*grrbEntrySize
 		ids[i] = binary.LittleEndian.Uint16(data[entryOff : entryOff+2])
-		parents[i] = int16(binary.LittleEndian.Uint16(data[entryOff+2 : entryOff+4]))
+		parents[i] = binary.LittleEndian.Uint16(data[entryOff+2 : entryOff+4])
 		coefficients[i] = int32(binary.LittleEndian.Uint32(data[entryOff+12 : entryOff+16]))
 		payloadOff := int(binary.LittleEndian.Uint32(data[entryOff+4 : entryOff+8]))
 		payloadSize := int(binary.LittleEndian.Uint32(data[entryOff+8 : entryOff+12]))
-		if parents[i] != grrbNoParent && (parents[i] < 0 || int(parents[i]) >= i) {
+		if parents[i] != grrbNoParent && int(parents[i]) >= i {
 			return GraphRiceHeader{}, fmt.Errorf("grrb: invalid parent %d for channel %d", parents[i], i)
 		}
 		if payloadOff < hdrSize || payloadSize <= 0 || payloadSize > len(data)-4-payloadOff {
@@ -464,7 +464,7 @@ func decodeGraphFrame[T int16 | int32](scratch *graphScratch, frame []byte, coun
 		if idx < 0 || idx >= len(channels) {
 			return fmt.Errorf("grrb: channel index %d out of range", idx)
 		}
-		for i := idx; i >= 0 && !channels[i].needed; i = int(h.Parents[i]) {
+		for i := idx; i != int(grrbNoParent) && !channels[i].needed; i = int(h.Parents[i]) {
 			channels[i].needed = true
 		}
 	}

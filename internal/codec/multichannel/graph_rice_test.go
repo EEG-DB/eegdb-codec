@@ -124,14 +124,14 @@ func TestGraphRiceInt24LargeMontageBounded(t *testing.T) {
 
 	hdr, err := parseGraphRiceFrame(firstGraphRiceFrame(t, blob), GraphRiceHeader{})
 	require.NoError(t, err)
-	assert.Equal(t, int16(-1), hdr.Parents[0])
+	assert.Equal(t, grrbNoParent, hdr.Parents[0])
 	// Adjacent-correlated channels should pick a recent parent within the window.
 	for c := 1; c < nCh; c++ {
 		p := hdr.Parents[c]
 		if p == grrbNoParent {
 			continue
 		}
-		assert.True(t, p == 0 || (p >= int16(c-graphRiceParentWindow) && p < int16(c)),
+		assert.True(t, p == 0 || (int(p) >= c-graphRiceParentWindow && int(p) < c),
 			"channel %d parent %d outside window", c, p)
 	}
 
@@ -315,4 +315,26 @@ func TestArchiveGraphDistantInvertedParent(t *testing.T) {
 	require.NoError(t, err)
 	require.Equal(t, x[18][1013:], got[0])
 	require.Equal(t, x[2][1013:], got[1])
+}
+
+func TestGraphRiceUnsignedParent(t *testing.T) {
+	const last = 32769
+	ids := make([]uint16, last+1)
+	values := make([][]int16, last+1)
+	for i := range values {
+		ids[i] = uint16(i)
+		values[i] = make([]int16, 32)
+	}
+	for i := range values[last] {
+		values[last][i] = int16(i * i * 473)
+		values[last-1][i] = values[last][i]
+	}
+	data, err := EncodeGraphRiceInt16(values, ids, 256)
+	require.NoError(t, err)
+	header, err := parseGraphRiceFrame(firstGraphRiceFrame(t, data), GraphRiceHeader{})
+	require.NoError(t, err)
+	require.EqualValues(t, last-1, header.Parents[last])
+	got, err := DecodeGraphRiceInt16Channel(data, last, 0, 32)
+	require.NoError(t, err)
+	require.Equal(t, values[last], got)
 }
