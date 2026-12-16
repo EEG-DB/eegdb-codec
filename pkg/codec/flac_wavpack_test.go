@@ -5,6 +5,7 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	"math"
+	"math/rand"
 	"testing"
 )
 
@@ -137,4 +138,25 @@ func TestWavPackInt24SignedTransientRoundTrip(t *testing.T) {
 		require.NoError(t, err)
 		require.Equal(t, samples[start:start+512], got)
 	}
+}
+
+func TestWavPackCorruptBlock(t *testing.T) {
+	samples := make([]int16, 256)
+	rng := rand.New(rand.NewSource(1))
+	for i := range samples {
+		samples[i] = int16(rng.Intn(500))
+	}
+	payload, algo, err := EncodeInt16SamplesPreferred(samples, wire.AlgoWavPack, 256, 1)
+	require.NoError(t, err)
+	require.Equal(t, wire.AlgoWavPack, algo)
+	payload[len(payload)/2] ^= 1
+	got, err := DecodeInt16Samples(payload, algo, len(samples))
+	require.Error(t, err)
+	require.Nil(t, got)
+	got, err = DecodeInt16SamplesRange(payload, algo, len(samples), 0, 1)
+	require.Error(t, err)
+	require.Nil(t, got)
+	_, code, err := DecodeRaw(wire.DataTypeADC_RAW_INT16, algo, len(samples), payload)
+	require.Error(t, err)
+	require.NotZero(t, code)
 }

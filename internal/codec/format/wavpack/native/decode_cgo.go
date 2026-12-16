@@ -10,7 +10,10 @@ package native
 import "C"
 
 import (
+	"encoding/binary"
 	"fmt"
+	"math"
+	"runtime"
 	"unsafe"
 )
 
@@ -38,6 +41,15 @@ func DecodeMonoPCMRange(data []byte, version int16, numSamples, bits, start, end
 		return []int32{}, nil
 	}
 
+	// The native decoder reports checksum failures at the end of each block.
+	// Finish the block containing end-1 even for a short range request.
+	verifyEnd, err := blockEnd(data, end, numSamples)
+	if err != nil {
+		return nil, err
+	}
+	var pin runtime.Pinner
+	pin.Pin(&data[0])
+	defer pin.Unpin()
 	errBuf := (*C.char)(C.calloc(80, 1))
 	defer C.free(unsafe.Pointer(errBuf))
 
@@ -67,9 +79,9 @@ func DecodeMonoPCMRange(data []byte, version int16, numSamples, bits, start, end
 	out := make([]int32, 0, want)
 	pos := 0
 	buf := make([]C.int32_t, 4096)
-	for pos < end {
+	for pos < verifyEnd {
 		req := C.uint32_t(len(buf))
-		remain := end - pos
+		remain := verifyEnd - pos
 		if int(req) > remain {
 			req = C.uint32_t(remain)
 		}
@@ -78,14 +90,38 @@ func DecodeMonoPCMRange(data []byte, version int16, numSamples, bits, start, end
 			return nil, fmt.Errorf("wavpack: unpack stalled at sample %d", pos)
 		}
 		for i := C.uint32_t(0); i < n; i++ {
-			if pos >= start {
+			if pos >= start && pos < end {
 				out = append(out, int32(buf[i]))
 			}
 			pos++
 		}
 	}
+	if failures := C.WavpackGetNumErrors(wpc); failures != 0 {
+		return nil, fmt.Errorf("wavpack: %d block decode or checksum errors", failures)
+	}
 	if len(out) != want {
 		return nil, fmt.Errorf("wavpack range decode got %d samples, want %d", len(out), want)
 	}
 	return out, nil
+}
+
+// EEGDB encodes mono audio with a 32-byte WavPack header per block.
+func blockEnd(data []byte, end, total int) (int, error) {
+	if len(data) > math.MaxInt32 {
+		return 0, fmt.Errorf("wavpack: payload too large")
+	}
+	pos := 0
+	for pos < end {
+		if len(data) < 32 || string(data[:4]) != "wvpk" {
+			return 0, fmt.Errorf("wavpack: invalid block header at sample %d", pos)
+		}
+		size := int64(binary.LittleEndian.Uint32(data[4:])) + 8
+		count := int64(binary.LittleEndian.Uint32(data[20:]))
+		if size < 32 || size > int64(len(data)) || count > int64(total-pos) {
+			return 0, fmt.Errorf("wavpack: invalid block size or sample count at sample %d", pos)
+		}
+		pos += int(count)
+		data = data[size:]
+	}
+	return pos, nil
 }
