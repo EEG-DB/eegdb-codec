@@ -106,3 +106,26 @@ func TestCompressedContentCannotExceedFrameBudget(t *testing.T) {
 	_, err := Decode24(payload, 256, 0, 1)
 	require.Error(t, err)
 }
+
+func TestDictionaryRandomAccessAndSkippedIndexValidation(t *testing.T) {
+	const n = 256
+	for size := 2; size <= 16; size++ {
+		values := make([]int16, n)
+		for i := range values {
+			values[i] = int16(i % size)
+		}
+		data, ok := Discrete(values)
+		require.True(t, ok)
+		require.Equal(t, byte(1), data[1])
+		for _, pos := range []int{0, 1, 2, 3, 7, 13, 255} {
+			got, err := Decode16(data, n, pos, pos+1)
+			require.NoError(t, err)
+			require.Equal(t, values[pos:pos+1], got)
+		}
+		if size&(size-1) != 0 {
+			data[len(data)-1] = 255
+			_, err := Decode16(data, n, 0, 1)
+			require.ErrorContains(t, err, "invalid columnar dictionary index")
+		}
+	}
+}

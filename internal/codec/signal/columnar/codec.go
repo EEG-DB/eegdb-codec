@@ -304,17 +304,33 @@ func Decode(data []byte, n, start, end, sampleBits int) ([]int32, error) {
 		if len(data)-offset != (n*width+7)/8 {
 			return nil, fmt.Errorf("columnar dictionary length mismatch")
 		}
-		for i := 0; i < n; i++ {
-			index := 0
-			for b := 0; b < width; b++ {
-				p := i*width + b
-				index |= int((data[offset+p/8]>>uint(p%8))&1) << uint(b)
+		// When every code is valid, the length and dictionary checks prove
+		// that skipped indices are valid too. Keep strict validation for
+		// dictionaries with unused codes, including outside the requested span.
+		if size == 1 {
+			for i := range out {
+				out[i] = dict[0]
 			}
-			if index >= size {
-				return nil, fmt.Errorf("invalid columnar dictionary index")
+		} else {
+			lo, hi := start, end
+			if size != 1<<width {
+				lo, hi = 0, n
 			}
-			if i >= start && i < end {
-				out[i-start] = dict[index]
+			mask := byte((1 << width) - 1)
+			for i := lo; i < hi; i++ {
+				pos := i * width
+				shift := pos % 8
+				index := data[offset+pos/8] >> shift
+				if shift+width > 8 {
+					index |= data[offset+pos/8+1] << (8 - shift)
+				}
+				index &= mask
+				if int(index) >= size {
+					return nil, fmt.Errorf("invalid columnar dictionary index")
+				}
+				if i >= start && i < end {
+					out[i-start] = dict[index]
+				}
 			}
 		}
 		offset = len(data)
