@@ -5,6 +5,8 @@ import (
 	"fmt"
 	"math/bits"
 	"sync"
+
+	"github.com/eegdb/eegdb-codec/internal/codec/simd"
 )
 
 const predictiveRiceMagic = "ERCE"
@@ -379,6 +381,11 @@ func analyzeRicePartitionLimited(samples []int32, maxK uint8, residuals []uint64
 			best = ricePartitionPlan{predictor: predictor, k: k, bits: cost}
 		}
 	}
+	// The dense lower bound does not apply to zero runs. In particular an
+	// exact predictor can still win when the remaining budget is zero.
+	if len(samples) >= 32 && best.bits != 0 {
+		best = considerSparse(samples, best, maxBits)
+	}
 	return best, best.bits <= maxBits
 }
 
@@ -399,6 +406,11 @@ func fillRiceResiduals(samples []int32, predictor uint8, residuals []uint64, lim
 	var delta, second int64
 	switch predictor {
 	case ricePredictPrevious:
+		// The vector pass computes the entire partition. The sum-based bound
+		// and final bit count in partitionCostFromSum still enforce the budget.
+		if total, ok := simd.PredictPrevious(samples, residuals); ok {
+			return total, true
+		}
 		for i := 1; i < len(samples); i++ {
 			value := int64(samples[i])
 			residual := zigZagEncode64(value - previous)
@@ -411,6 +423,9 @@ func fillRiceResiduals(samples []int32, predictor uint8, residuals []uint64, lim
 			previous = value
 		}
 	case ricePredictLinear:
+		if total, ok := simd.PredictHigher(samples, residuals, false); ok {
+			return total, true
+		}
 		for i := 1; i < len(samples); i++ {
 			value := int64(samples[i])
 			nextDelta := value - previous
@@ -424,6 +439,9 @@ func fillRiceResiduals(samples []int32, predictor uint8, residuals []uint64, lim
 			previous, delta = value, nextDelta
 		}
 	case ricePredictQuadratic:
+		if total, ok := simd.PredictHigher(samples, residuals, true); ok {
+			return total, true
+		}
 		for i := 1; i < len(samples); i++ {
 			value := int64(samples[i])
 			nextDelta := value - previous
@@ -466,7 +484,11 @@ func encodeAdaptivePredictiveRice(samples []int32, maxK uint8, partSize int) []b
 }
 
 func encodeRicePlan(samples []int32, plan riceEncodingPlan) []byte {
-	out := make([]byte, riceHeaderSize, plan.size)
+	return writeRicePlan(make([]byte, riceHeaderSize, plan.size), samples, plan)
+}
+
+// out reserves plan.size zeroed bytes with the header already in its length.
+func writeRicePlan(out []byte, samples []int32, plan riceEncodingPlan) []byte {
 	copy(out[:4], predictiveRiceMagic)
 	out[4] = predictiveRiceVersion
 	binary.LittleEndian.PutUint16(out[5:7], uint16(plan.partSize))
@@ -480,7 +502,13 @@ func encodeRicePlan(samples []int32, plan riceEncodingPlan) []byte {
 		out = binary.AppendUvarint(out, uint64(byteCount))
 		// The exact size is known. Unary zeros are already present in out.
 		dst := out[len(out) : len(out)+byteCount]
-		writePartition(dst, part, partition.predictor, partition.k)
+		if partition.k == sparseK {
+			if len(dst) > 0 {
+				sparseCodes(dst, part, partition.predictor, uint64(len(dst)))
+			}
+		} else {
+			writePartition(dst, part, partition.predictor, partition.k)
+		}
 		out = out[:len(out)+byteCount]
 	}
 	return out
@@ -543,6 +571,12 @@ func riceEncodedBitCost(values []uint64, k uint8) uint64 {
 	return bits
 }
 
+// DecodeRangeInto decodes an embedded signed PCM stream into the caller's
+// frame buffer. The output aliases dst when it has sufficient capacity.
+func DecodeRangeInto[T int16 | int32](dst []T, payload []byte, numSamples, start, end int) ([]T, error) {
+	return decodePredictiveRice(dst, payload, numSamples, start, end)
+}
+
 // DecodeInt32RangeInto overwrites dst, allocating only if it is too small.
 // The returned slice may alias dst. On error its contents are unspecified.
 func DecodeInt32RangeInto(dst []int32, payload []byte, numSamples, start, end int) ([]int32, error) {
@@ -591,7 +625,7 @@ func decodePredictiveRice[T int16 | int32](dst []T, payload []byte, numSamples, 
 			return nil, fmt.Errorf("invalid Rice payload length")
 		}
 		off += used
-		if k > 31 || encodedBytes > uint64(len(payload)-off) {
+		if (k > 31 && k != sparseK) || encodedBytes > uint64(len(payload)-off) {
 			return nil, fmt.Errorf("invalid adaptive predictive rice partition %d", p)
 		}
 		byteLen := int(encodedBytes)
@@ -599,10 +633,21 @@ func decodePredictiveRice[T int16 | int32](dst []T, payload []byte, numSamples, 
 		if partEnd > numSamples {
 			return nil, fmt.Errorf("adaptive predictive rice has too many samples")
 		}
-		if partEnd > start && sample < end {
+		if k == sparseK {
+			if partEnd > start && sample < end {
+				var err error
+				out, err = decodeSparse(out, payload[off:off+byteLen], first, predictor, count, max(0, start-sample), min(count, end-sample))
+				if err != nil {
+					return nil, err
+				}
+			}
+		} else if partEnd > start && sample < end {
 			// Keep prediction history at full precision even for INT16 output.
 			// Consume the entire partition to detect truncation after the range.
-			prev, older, oldest := first, first, first
+			if int32(T(first)) != first {
+				return nil, fmt.Errorf("Rice seed outside sample range")
+			}
+			prev, older, oldest := int64(first), int64(first), int64(first)
 			if sample >= start {
 				out = append(out, T(first))
 			}
@@ -625,11 +670,17 @@ func decodePredictiveRice[T int16 | int32](dst []T, payload []byte, numSamples, 
 						prediction = 3*(prev-older) + oldest
 					}
 				}
-				value := prediction + int32(zigZagDecode64(mapped))
+				value := prediction + zigZagDecode64(mapped)
+				if int64(T(value)) != value {
+					return nil, fmt.Errorf("Rice prediction outside sample range")
+				}
 				oldest, older, prev = older, prev, value
 				if sample+i >= start && sample+i < end {
 					out = append(out, T(value))
 				}
+			}
+			if len(br.data) != 0 || br.n >= 8 || br.word != 0 {
+				return nil, fmt.Errorf("invalid Rice padding")
 			}
 		}
 		off += byteLen
@@ -790,6 +841,16 @@ func (c *Competition) Consider(samples []int32) (bool, error) {
 
 // Encode receives the same samples as the last successful Consider.
 func (c *Competition) Encode(samples []int32) []byte { return encodeRicePlan(samples, c.best) }
+
+// AppendTo emits the winner directly into the enclosing frame. The caller
+// supplies the same samples as the last successful Consider.
+func (c *Competition) AppendTo(dst []byte, samples []int32) []byte {
+	start := len(dst)
+	// The bit writer relies on zero unary runs even in reused backing arrays.
+	dst = append(dst, make([]byte, c.best.size)...)
+	writeRicePlan(dst[start:start+riceHeaderSize:len(dst)], samples, c.best)
+	return dst
+}
 
 func chooseRiceKBinary(values []uint64, maxK uint8) uint8 {
 	low, high := uint8(0), maxK

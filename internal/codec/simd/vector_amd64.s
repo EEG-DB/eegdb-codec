@@ -1,0 +1,166 @@
+//go:build amd64 && !purego
+
+#include "textflag.h"
+
+// The Go wrappers handle the tails. n is always a positive vector multiple.
+TEXT ·stats16AVX2(SB), NOSPLIT, $0-24
+ MOVQ src+0(FP), SI
+ MOVQ n+8(FP), CX
+ MOVQ out+16(FP), DI
+ VPXOR Y5, Y5, Y5
+ VPXOR Y6, Y6, Y6
+s16:
+ VPMOVSXWD (SI), Y0
+ VPMOVSXWD 2(SI), Y1
+ VPSUBD Y0, Y1, Y2
+ VPOR Y2, Y6, Y6
+ VPSRAD $31, Y2, Y3
+ VPADDD Y2, Y2, Y2
+ VPXOR Y3, Y2, Y2
+ VPOR Y2, Y5, Y5
+ ADDQ $16, SI
+ SUBQ $8, CX
+ JNZ s16
+ VMOVDQU Y5, (DI)
+ VMOVDQU Y6, 32(DI)
+ VZEROUPPER
+ RET
+
+TEXT ·stats32AVX2(SB), NOSPLIT, $0-24
+ MOVQ src+0(FP), SI
+ MOVQ n+8(FP), CX
+ MOVQ out+16(FP), DI
+ VPXOR Y4, Y4, Y4
+ VPXOR Y5, Y5, Y5
+ VPXOR Y6, Y6, Y6
+s32:
+ VPMOVSXDQ (SI), Y0
+ VPMOVSXDQ 4(SI), Y1
+ VPSUBQ Y0, Y1, Y2
+ VPOR Y2, Y6, Y6
+ VPCMPGTQ Y2, Y4, Y3
+ VPADDQ Y2, Y2, Y2
+ VPXOR Y3, Y2, Y2
+ VPOR Y2, Y5, Y5
+ ADDQ $16, SI
+ SUBQ $4, CX
+ JNZ s32
+ VMOVDQU Y5, (DI)
+ VMOVDQU Y6, 32(DI)
+ VZEROUPPER
+ RET
+
+TEXT ·pack8AVX2(SB), NOSPLIT, $0-24
+ MOVQ dst+0(FP), DI
+ MOVQ src+8(FP), SI
+ MOVQ n+16(FP), CX
+p8:
+ VMOVDQU 2(SI), Y1
+ VPSUBW (SI), Y1, Y1
+ VEXTRACTI128 $1, Y1, X2
+ VPACKSSWB X2, X1, X1
+ VMOVDQU X1, (DI)
+ ADDQ $32, SI
+ ADDQ $16, DI
+ SUBQ $16, CX
+ JNZ p8
+ VZEROUPPER
+ RET
+
+TEXT ·pack16AVX2(SB), NOSPLIT, $0-24
+ MOVQ dst+0(FP), DI
+ MOVQ src+8(FP), SI
+ MOVQ n+16(FP), CX
+p16:
+ VMOVDQU 2(SI), Y1
+ VPSUBW (SI), Y1, Y1
+ VMOVDQU Y1, (DI)
+ ADDQ $32, SI
+ ADDQ $32, DI
+ SUBQ $16, CX
+ JNZ p16
+ VZEROUPPER
+ RET
+
+TEXT ·previousAVX2(SB), NOSPLIT, $0-32
+ MOVQ src+0(FP), SI
+ MOVQ dst+8(FP), DI
+ MOVQ n+16(FP), CX
+ MOVQ sums+24(FP), DX
+ VPXOR Y4, Y4, Y4
+ VPXOR Y5, Y5, Y5
+previous:
+ VPMOVSXDQ (SI), Y0
+ VPMOVSXDQ 4(SI), Y1
+ VPSUBQ Y0, Y1, Y2
+ VPCMPGTQ Y2, Y4, Y3
+ VPADDQ Y2, Y2, Y2
+ VPXOR Y3, Y2, Y2
+ VPADDQ Y2, Y5, Y5
+ VMOVDQU Y2, (DI)
+ ADDQ $16, SI
+ ADDQ $32, DI
+ SUBQ $4, CX
+ JNZ previous
+ VMOVDQU Y5, (DX)
+ VZEROUPPER
+ RET
+
+// The second and third finite differences use signed 64-bit lanes. The
+// Go wrapper emits the warm-up samples and any final one to three lanes.
+TEXT ·linearAVX2(SB), NOSPLIT, $0-32
+ MOVQ src+0(FP), SI
+ MOVQ dst+8(FP), DI
+ MOVQ n+16(FP), CX
+ MOVQ sums+24(FP), DX
+ VPXOR Y4, Y4, Y4
+ VPXOR Y5, Y5, Y5
+linear:
+ VPMOVSXDQ (SI), Y0
+ VPMOVSXDQ 4(SI), Y1
+ VPMOVSXDQ 8(SI), Y2
+ VPADDQ Y0, Y2, Y2
+ VPADDQ Y1, Y1, Y1
+ VPSUBQ Y1, Y2, Y2
+ VPCMPGTQ Y2, Y4, Y3
+ VPADDQ Y2, Y2, Y2
+ VPXOR Y3, Y2, Y2
+ VPADDQ Y2, Y5, Y5
+ VMOVDQU Y2, (DI)
+ ADDQ $16, SI
+ ADDQ $32, DI
+ SUBQ $4, CX
+ JNZ linear
+ VMOVDQU Y5, (DX)
+ VZEROUPPER
+ RET
+
+TEXT ·quadraticAVX2(SB), NOSPLIT, $0-32
+ MOVQ src+0(FP), SI
+ MOVQ dst+8(FP), DI
+ MOVQ n+16(FP), CX
+ MOVQ sums+24(FP), DX
+ VPXOR Y4, Y4, Y4
+ VPXOR Y5, Y5, Y5
+quadratic:
+ VPMOVSXDQ (SI), Y0
+ VPMOVSXDQ 4(SI), Y1
+ VPMOVSXDQ 8(SI), Y2
+ VPMOVSXDQ 12(SI), Y3
+ VPSUBQ Y0, Y3, Y3
+ VPSUBQ Y2, Y1, Y1
+ VPADDQ Y1, Y1, Y2
+ VPADDQ Y1, Y3, Y3
+ VPADDQ Y3, Y2, Y2
+ VPCMPGTQ Y2, Y4, Y3
+ VPADDQ Y2, Y2, Y2
+ VPXOR Y3, Y2, Y2
+ VPADDQ Y2, Y5, Y5
+ VMOVDQU Y2, (DI)
+ ADDQ $16, SI
+ ADDQ $32, DI
+ SUBQ $4, CX
+ JNZ quadratic
+ VMOVDQU Y5, (DX)
+ VZEROUPPER
+ RET

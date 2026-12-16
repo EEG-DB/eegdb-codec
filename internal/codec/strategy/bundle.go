@@ -31,7 +31,7 @@ func EncodeAdaptiveBundleInt16(channels [][]int16, ids []uint16, sampleRate floa
 	return encodeAdaptiveBundleInt16WithPolicy(channels, ids, sampleRate, policy, preferred, reuse, maxEncodedBytes, selectionMode(policy))
 }
 
-func int16GraphSearch(mode SelectionMode) multichannel.GraphSearch {
+func graphSearchForMode(mode SelectionMode) multichannel.GraphSearch {
 	if mode == SelectionSmallest {
 		return multichannel.ArchiveGraph
 	}
@@ -39,7 +39,7 @@ func int16GraphSearch(mode SelectionMode) multichannel.GraphSearch {
 }
 
 func encodeAdaptiveBundleInt16WithPolicy(channels [][]int16, ids []uint16, sampleRate float64, policy block.BlockCodec, preferred wire.Algo, reuse bool, maxEncodedBytes int, mode SelectionMode) (BundleEncoding, error) {
-	profile := profileBundleWithSearch(channels, int16GraphSearch(mode))
+	profile := profileBundleWithSearch(channels, graphSearchForMode(mode))
 	return encodeAdaptiveBundleInt16WithProfile(channels, ids, sampleRate, policy, preferred, maxEncodedBytes, mode, profile)
 }
 
@@ -47,11 +47,14 @@ func encodeAdaptiveBundleInt16WithProfile(channels [][]int16, ids []uint16, samp
 	if len(channels) == 0 {
 		return BundleEncoding{}, nil
 	}
-	estimates := estimateBundleCandidatesWithSearch(profile, len(ids), len(channels[0]), maxEncodedBytes, sampleRate, policy == block.BlockCodecSmallest || policy == block.BlockCodecFLAC, int16GraphSearch(mode))
+	// FLAC writes independent subframes for these channel layouts and
+	// decodes the entire group for a range read. Keep it explicit. Adaptive
+	// groups use predictors that exploit the measured channel correlation.
+	estimates := estimateBundleCandidatesWithSearch(profile, len(ids), len(channels[0]), maxEncodedBytes, sampleRate, policy == block.BlockCodecFLAC, graphSearchForMode(mode))
 	estimates = filterEstimatesForMode(estimates, mode)
 	return chooseBundle(policy, preferred, len(ids), maxEncodedBytes, mode, estimates,
 		func(algo wire.Algo) ([]byte, error) {
-			return encodeBundleInt16(channels, ids, sampleRate, algo, int16GraphSearch(mode))
+			return encodeBundleInt16(channels, ids, sampleRate, algo, graphSearchForMode(mode))
 		})
 }
 
@@ -61,7 +64,7 @@ func EncodeAdaptiveBundleInt24(channels [][]int32, ids []uint16, sampleRate floa
 }
 
 func encodeAdaptiveBundleInt24WithPolicy(channels [][]int32, ids []uint16, sampleRate float64, policy block.BlockCodec, preferred wire.Algo, reuse bool, maxEncodedBytes int, mode SelectionMode) (BundleEncoding, error) {
-	profile := profileBundle(channels)
+	profile := profileBundleWithSearch(channels, graphSearchForMode(mode))
 	return encodeAdaptiveBundleInt24WithProfile(channels, ids, sampleRate, policy, preferred, maxEncodedBytes, mode, profile)
 }
 
@@ -69,10 +72,12 @@ func encodeAdaptiveBundleInt24WithProfile(channels [][]int32, ids []uint16, samp
 	if len(channels) == 0 {
 		return BundleEncoding{}, nil
 	}
-	estimates := estimateBundleCandidates(profile, len(ids), len(channels[0]), maxEncodedBytes, sampleRate, policy == block.BlockCodecSmallest || policy == block.BlockCodecFLAC)
+	estimates := estimateBundleCandidatesWithSearch(profile, len(ids), len(channels[0]), maxEncodedBytes, sampleRate, policy == block.BlockCodecFLAC, graphSearchForMode(mode))
 	estimates = filterEstimatesForMode(estimates, mode)
 	return chooseBundle(policy, preferred, len(ids), maxEncodedBytes, mode, estimates,
-		func(algo wire.Algo) ([]byte, error) { return encodeBundleInt24(channels, ids, sampleRate, algo) })
+		func(algo wire.Algo) ([]byte, error) {
+			return encodeBundleInt24(channels, ids, sampleRate, algo, graphSearchForMode(mode))
+		})
 }
 
 func encodeBundleInt16(channels [][]int16, ids []uint16, sampleRate float64, algo wire.Algo, search multichannel.GraphSearch) ([]byte, error) {
@@ -88,14 +93,14 @@ func encodeBundleInt16(channels [][]int16, ids []uint16, sampleRate float64, alg
 	}
 }
 
-func encodeBundleInt24(channels [][]int32, ids []uint16, sampleRate float64, algo wire.Algo) ([]byte, error) {
+func encodeBundleInt24(channels [][]int32, ids []uint16, sampleRate float64, algo wire.Algo, search multichannel.GraphSearch) ([]byte, error) {
 	switch algo {
 	case wire.AlgoMultiChannelFLAC:
 		return flac.EncodeMCFBInt24(channels, ids, sampleRate)
 	case wire.AlgoMultiChannelRice:
 		return multichannel.EncodeMCRiceInt24(channels, ids, sampleRate)
 	case wire.AlgoGraphRice:
-		return multichannel.EncodeGraphRiceInt24(channels, ids, sampleRate)
+		return multichannel.EncodeGraphRiceInt24WithSearch(channels, ids, sampleRate, search)
 	default:
 		return nil, nil
 	}

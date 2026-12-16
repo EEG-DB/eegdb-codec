@@ -6,6 +6,7 @@ package adaptivepcm
 import (
 	"encoding/binary"
 	"fmt"
+	"math"
 	"math/bits"
 
 	"github.com/eegdb/eegdb-codec/internal/codec/signal/deltabp"
@@ -60,36 +61,47 @@ func encodeFrames[T ~int16 | ~int32](samples []T, frameSize int, magic string, s
 	for start := 0; start < len(samples); start += frameSize {
 		end := min(start+frameSize, len(samples))
 		part := samples[start:end]
-		deltaBytes := deltaFrameSize(part, sampleBytes)
-		patch := analyzePatched(part, maxWidth)
-		limit := deltaBytes
-		if patch.size < deltaBytes {
-			limit = patch.size + 1 // Rice wins a tie with patched, Delta wins a tie with Rice.
-		}
-		payload, err := encodeRice(part, limit)
+		best, err := basicFrame(part, sampleBytes, maxWidth, encodeRice, encodeDelta, math.MaxInt)
 		if err != nil {
 			return nil, err
 		}
-		kind := frameRice
-		if payload == nil {
-			if patch.size < deltaBytes {
-				kind = framePatched
-				payload = encodePatched(part, patch)
-			} else {
-				kind = frameDelta
-				payload, err = encodeDelta(part)
-				if err != nil {
-					return nil, err
-				}
-			}
-		}
-		out = appendFrame(out, frameCandidate{kind: kind, payload: payload}, len(part))
+		out = appendFrame(out, best, len(part))
 	}
 	return out, nil
 }
 
+// basicFrame uses one signed-width histogram for both Delta and patched
+// Delta. Rice wins a tie with patched, Delta wins a tie with Rice.
+func basicFrame[T ~int16 | ~int32](part []T, sampleBytes, maxWidth int, encodeRice func([]T, int) ([]byte, error), encodeDelta func([]T) ([]byte, error), limit int) (frameCandidate, error) {
+	patch := analyzePatched(part, maxWidth)
+	deltaBytes := patch.deltaSize(len(part), sampleBytes)
+	riceLimit := min(limit, deltaBytes)
+	if patch.size < deltaBytes {
+		riceLimit = min(limit, patch.size+1)
+	}
+	// Sparse ERCE partitions can skip entire runs of zero residuals.
+	if riceLimit > 12 {
+		payload, err := encodeRice(part, riceLimit)
+		if err != nil || payload != nil {
+			return frameCandidate{kind: frameRice, payload: payload}, err
+		}
+	}
+	if min(deltaBytes, patch.size) >= limit {
+		return frameCandidate{}, nil
+	}
+	if patch.size < deltaBytes {
+		return frameCandidate{kind: framePatched, payload: encodePatched(part, patch)}, nil
+	}
+	payload, err := encodeDelta(part)
+	return frameCandidate{kind: frameDelta, payload: payload}, err
+}
+
 func newContainer(magic string, samples, frames int) []byte {
-	out := make([]byte, headerSize)
+	return initContainer(nil, magic, samples, frames)
+}
+
+func initContainer(dst []byte, magic string, samples, frames int) []byte {
+	out := append(dst[:0], make([]byte, headerSize)...)
 	copy(out[:4], magic)
 	binary.LittleEndian.PutUint32(out[4:8], uint32(samples))
 	binary.LittleEndian.PutUint32(out[8:12], uint32(frames))
@@ -97,45 +109,38 @@ func newContainer(magic string, samples, frames int) []byte {
 }
 
 func appendFrame(out []byte, candidate frameCandidate, count int) []byte {
-	header := make([]byte, frameHeaderSize)
-	header[0] = candidate.kind
-	binary.LittleEndian.PutUint32(header[4:8], uint32(count))
-	binary.LittleEndian.PutUint32(header[8:12], uint32(len(candidate.payload)))
-	out = append(out, header...)
+	out = appendFrameHeader(out, candidate.kind, count, len(candidate.payload))
 	return append(out, candidate.payload...)
+}
+
+func appendFrameHeader(out []byte, kind uint8, count, size int) []byte {
+	var header [frameHeaderSize]byte
+	header[0] = kind
+	binary.LittleEndian.PutUint32(header[4:8], uint32(count))
+	binary.LittleEndian.PutUint32(header[8:12], uint32(size))
+	return append(out, header[:]...)
 }
 
 // DecodeInt16Range decodes only frames intersecting [start,end).
 func DecodeInt16Range(payload []byte, numSamples, start, end int) ([]int16, error) {
-	parts, err := decodeFrames(payload, magic16, numSamples, start, end, true)
-	if err != nil {
-		return nil, err
-	}
-	out := make([]int16, len(parts))
-	for i, value := range parts {
-		if value < -32768 || value > 32767 {
-			return nil, fmt.Errorf("adaptive pcm: int16 overflow")
-		}
-		out[i] = int16(value)
-	}
-	return out, nil
+	return decodeFrames[int16](payload, magic16, numSamples, start, end)
 }
 
 // DecodeInt32Range decodes only frames intersecting [start,end).
 func DecodeInt32Range(payload []byte, numSamples, start, end int) ([]int32, error) {
-	return decodeFrames(payload, magic24, numSamples, start, end, false)
+	return decodeFrames[int32](payload, magic24, numSamples, start, end)
 }
 
-func decodeFrames(payload []byte, magic string, numSamples, start, end int, is16 bool) ([]int32, error) {
+func decodeFrames[T int16 | int32](payload []byte, magic string, numSamples, start, end int) ([]T, error) {
 	if len(payload) < headerSize || string(payload[:4]) != magic {
 		return nil, fmt.Errorf("adaptive pcm: invalid payload")
 	}
 	storedSamples := int(binary.LittleEndian.Uint32(payload[4:8]))
 	frames := int(binary.LittleEndian.Uint32(payload[8:12]))
-	if storedSamples != numSamples || start < 0 || end > numSamples || start > end || frames <= 0 {
+	if storedSamples != numSamples || start < 0 || end > numSamples || start > end || frames <= 0 || frames > (len(payload)-headerSize)/frameHeaderSize || numSamples > frames*maxFrameSamples {
 		return nil, fmt.Errorf("adaptive pcm: invalid range or sample count")
 	}
-	out := make([]int32, 0, end-start)
+	out := make([]T, end-start)
 	offset, position := headerSize, 0
 	for frame := 0; frame < frames; frame++ {
 		if offset+frameHeaderSize > len(payload) {
@@ -145,78 +150,52 @@ func decodeFrames(payload []byte, magic string, numSamples, start, end int, is16
 		count := int(binary.LittleEndian.Uint32(payload[offset+4 : offset+8]))
 		size := int(binary.LittleEndian.Uint32(payload[offset+8 : offset+12]))
 		offset += frameHeaderSize
-		if count <= 0 || size <= 0 || offset+size > len(payload) {
+		if count <= 0 || count > maxFrameSamples || count > numSamples-position || size <= 0 || size > len(payload)-offset {
 			return nil, fmt.Errorf("adaptive pcm: invalid frame")
 		}
 		frameEnd := position + count
-		if frameEnd > start && position < end {
+		if start < end && frameEnd > start && position < end {
 			lo, hi := max(start-position, 0), min(end-position, count)
-			values, err := decodeFrame(payload[offset:offset+size], kind, count, is16)
-			if err != nil {
+			dst := out[position+lo-start : position+hi-start]
+			if err := decodeFrameInto(dst, payload[offset:offset+size], kind, count, lo); err != nil {
 				return nil, err
 			}
-			out = append(out, values[lo:hi]...)
 		}
 		offset += size
 		position = frameEnd
 	}
-	if position != numSamples || len(out) != end-start || offset != len(payload) {
+	if position != numSamples || offset != len(payload) {
 		return nil, fmt.Errorf("adaptive pcm: frame/sample count mismatch")
 	}
 	return out, nil
 }
 
-func decodeFrame(payload []byte, kind uint8, count int, is16 bool) ([]int32, error) {
+func decodeFrameInto[T int16 | int32](dst []T, payload []byte, kind uint8, count, lo int) error {
 	switch kind {
-	case frameWavelet, frameAdaptive:
-		if !is16 {
-			return nil, fmt.Errorf("adaptive pcm: INT16 only")
-		}
-		return decodeArchive(payload, kind, count)
 	case frameDelta:
-		if !is16 {
-			return deltabp.DeltaBitPackDecompressInt32(payload, count)
-		}
-		values, err := deltabp.DeltaBitPackDecompress(payload, count)
-		if err != nil {
-			return nil, err
-		}
-		return int16ToInt32(values), nil
+		return deltabp.DecodeFrameInto(dst, payload, count, lo)
 	case frameRice:
-		if !is16 {
-			return rice.DecodePredictiveRiceInt32Range(payload, count, 0, count)
-		}
-		values, err := rice.DecodePredictiveRiceInt16Range(payload, count, 0, count)
-		if err != nil {
-			return nil, err
-		}
-		return int16ToInt32(values), nil
+		_, err := rice.DecodeRangeInto(dst, payload, count, lo, lo+len(dst))
+		return err
 	case framePatched:
-		return decodePatched(payload, count)
+		return decodePatchedInto(dst, payload, count, lo)
+	case frameWavelet, frameAdaptive:
+		out, ok := any(dst).([]int16)
+		if !ok {
+			return fmt.Errorf("adaptive pcm: INT16 only")
+		}
+		return decodeArchiveInto(out, payload, kind, count, lo)
 	default:
-		return nil, fmt.Errorf("adaptive pcm: unknown frame codec %d", kind)
+		return fmt.Errorf("adaptive pcm: unknown frame codec %d", kind)
 	}
 }
 
-func deltaFrameSize[T ~int16 | ~int32](samples []T, sampleBytes int) int {
-	var maximum uint64
-	for index := 1; index < len(samples); index++ {
-		delta := int64(samples[index]) - int64(samples[index-1])
-		if delta < 0 {
-			delta = -delta
-		}
-		if uint64(delta) > maximum {
-			maximum = uint64(delta)
-		}
-	}
-	width := bits.Len64(maximum)
-	if width > 0 {
-		width++
-	}
-	return sampleBytes + 1 + (max(0, len(samples)-1)*width+7)/8
+func (p patchedPlan) deltaSize(count, sampleBytes int) int {
+	return sampleBytes + 1 + ((count-1)*p.deltaWidth+7)/8
 }
 
 type patchedPlan struct {
+	deltaWidth int
 	width      int
 	exceptions int
 	size       int
@@ -225,34 +204,31 @@ type patchedPlan struct {
 func analyzePatched[T ~int16 | ~int32](samples []T, maxWidth int) patchedPlan {
 	deltas := len(samples) - 1
 	var widthCounts [27]int
+	deltaWidth := 0
 	for index := 1; index < len(samples); index++ {
 		delta := int64(samples[index]) - int64(samples[index-1])
-		if delta < -1<<31 || delta > 1<<31-1 {
-			return patchedPlan{size: int(^uint(0) >> 1)}
-		}
-		widthCounts[min(signedWidth(delta), maxWidth+1)]++
+		width := signedWidth(delta)
+		deltaWidth = max(deltaWidth, width)
+		widthCounts[min(width, maxWidth+1)]++
 	}
-	best := patchedPlan{size: int(^uint(0) >> 1)}
+	best := patchedPlan{size: math.MaxInt, deltaWidth: deltaWidth}
+	if deltaWidth > 32 {
+		return best // Exception table entries are int32.
+	}
 	exceptions := deltas
 	for width := 0; width <= maxWidth; width++ {
 		exceptions -= widthCounts[width]
 		cost := 8 + (deltas*width+7)/8 + exceptions*6
 		// Prefer the original full-width representation on a tie.
 		if cost < best.size || (width == maxWidth && exceptions == 0 && cost == best.size) {
-			best = patchedPlan{width: width, exceptions: exceptions, size: cost}
+			best.width, best.exceptions, best.size = width, exceptions, cost
 		}
 	}
 	return best
 }
 
 func signedWidth(value int64) int {
-	if value == 0 {
-		return 0
-	}
-	if value > 0 {
-		return bits.Len64(uint64(value)) + 1
-	}
-	return bits.Len64(uint64(^value)) + 1
+	return bits.Len64(uint64(value<<1 ^ value>>63))
 }
 
 // Patched bit-pack uses a small common width and stores sparse large deltas in
@@ -278,44 +254,54 @@ func encodePatched[T ~int16 | ~int32](samples []T, plan patchedPlan) []byte {
 	return out
 }
 
-func decodePatched(payload []byte, count int) ([]int32, error) {
+func decodePatchedInto[T int16 | int32](out []T, payload []byte, count, lo int) error {
 	if len(payload) < 8 || count <= 0 {
-		return nil, fmt.Errorf("patched bitpack: invalid payload")
+		return fmt.Errorf("patched bitpack: invalid payload")
 	}
 	width := int(payload[4])
 	if width > 31 {
-		return nil, fmt.Errorf("patched bitpack: invalid width")
+		return fmt.Errorf("patched bitpack: invalid width")
 	}
 	exceptionCount := int(binary.LittleEndian.Uint16(payload[6:8]))
 	packedLen := ((count-1)*width + 7) / 8
 	if 8+packedLen+exceptionCount*6 != len(payload) {
-		return nil, fmt.Errorf("patched bitpack: invalid size")
+		return fmt.Errorf("patched bitpack: invalid size")
 	}
-	exceptions := make(map[int]int64, exceptionCount)
-	offset := 8 + packedLen
-	for i := 0; i < exceptionCount; i++ {
-		position := int(binary.LittleEndian.Uint16(payload[offset : offset+2]))
-		if position >= count-1 {
-			return nil, fmt.Errorf("patched bitpack: invalid exception")
-		}
-		exceptions[position] = int64(int32(binary.LittleEndian.Uint32(payload[offset+2 : offset+6])))
-		offset += 6
-	}
-	out := make([]int32, count)
-	out[0] = int32(binary.LittleEndian.Uint32(payload[:4]))
+	// The encoder writes exceptions in ascending order. Consume them in
+	// place instead of allocating a hash table and probing it at every sample.
 	packed := payload[8 : 8+packedLen]
-	for i := 0; i < count-1; i++ {
-		delta, ok := exceptions[i]
-		if !ok {
-			delta = signExtend(readBits(packed, i*width, width), width)
-		}
-		next := int64(out[i]) + delta
-		if next < -2147483648 || next > 2147483647 {
-			return nil, fmt.Errorf("patched bitpack: overflow")
-		}
-		out[i+1] = int32(next)
+	exceptions := payload[8+packedLen:]
+	nextException := count
+	if len(exceptions) > 0 {
+		nextException = int(binary.LittleEndian.Uint16(exceptions))
 	}
-	return out, nil
+	value := int64(int32(binary.LittleEndian.Uint32(payload)))
+	hi := lo + len(out)
+	for i := 0; i < count; i++ {
+		if int64(T(value)) != value {
+			return fmt.Errorf("patched bitpack: overflow")
+		}
+		if i >= lo && i < hi {
+			out[i-lo] = T(value)
+		}
+		if i == count-1 {
+			break
+		}
+		if i == nextException {
+			value += int64(int32(binary.LittleEndian.Uint32(exceptions[2:])))
+			exceptions = exceptions[6:]
+			nextException = count
+			if len(exceptions) > 0 {
+				nextException = int(binary.LittleEndian.Uint16(exceptions))
+			}
+		} else {
+			value += signExtend(readBits(packed, i*width, width), width)
+		}
+	}
+	if len(exceptions) > 0 {
+		return fmt.Errorf("patched bitpack: invalid exception")
+	}
+	return nil
 }
 
 func fitsSigned(value int64, width int) bool {
@@ -327,23 +313,27 @@ func fitsSigned(value int64, width int) bool {
 }
 
 func writeBits(dst []byte, offset, width int, value uint64) {
-	for bit := 0; bit < width; bit++ {
-		if value&(uint64(1)<<bit) != 0 {
-			position := offset + bit
-			dst[position/8] |= 1 << uint(position%8)
-		}
+	word := (value & ((uint64(1) << width) - 1)) << (offset & 7)
+	for i := offset >> 3; word != 0; i++ {
+		dst[i] |= byte(word)
+		word >>= 8
 	}
 }
 
 func readBits(src []byte, offset, width int) uint64 {
-	var value uint64
-	for bit := 0; bit < width; bit++ {
-		position := offset + bit
-		if src[position/8]&(1<<uint(position%8)) != 0 {
-			value |= uint64(1) << bit
+	if width == 0 {
+		return 0
+	}
+	tail := src[offset>>3:]
+	var word uint64
+	if len(tail) >= 8 {
+		word = binary.LittleEndian.Uint64(tail)
+	} else {
+		for i, b := range tail {
+			word |= uint64(b) << (8 * i)
 		}
 	}
-	return value
+	return (word >> (offset & 7)) & ((uint64(1) << width) - 1)
 }
 
 func signExtend(value uint64, width int) int64 {
@@ -355,11 +345,4 @@ func signExtend(value uint64, width int) int64 {
 		value |= ^((uint64(1) << width) - 1)
 	}
 	return int64(value)
-}
-func int16ToInt32(values []int16) []int32 {
-	out := make([]int32, len(values))
-	for i, value := range values {
-		out[i] = int32(value)
-	}
-	return out
 }

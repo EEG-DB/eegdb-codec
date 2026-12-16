@@ -3,10 +3,12 @@ package strategy
 import (
 	"encoding/binary"
 	"errors"
+	"math/rand"
 	"testing"
 
 	"github.com/eegdb/eegdb-codec/internal/codec/block"
 	"github.com/eegdb/eegdb-codec/internal/codec/format/flac"
+	"github.com/eegdb/eegdb-codec/internal/codec/multichannel"
 	"github.com/eegdb/eegdb-codec/pkg/wire"
 	"github.com/stretchr/testify/require"
 )
@@ -100,7 +102,7 @@ func TestBundleEstimateTracksCorrelatedEncodingLayouts(t *testing.T) {
 		if estimate.algo == wire.AlgoNone {
 			continue
 		}
-		payload, err := encodeBundleInt16(channels, ids, 512, estimate.algo, int16GraphSearch(SelectionBalanced))
+		payload, err := encodeBundleInt16(channels, ids, 512, estimate.algo, graphSearchForMode(SelectionBalanced))
 		require.NoError(t, err)
 		actual := len(payload) + len(channels)*flac.BundleChannelDescSize
 		if actual < bestActual {
@@ -151,7 +153,7 @@ func TestBundleCostsTrackNegativeGain(t *testing.T) {
 	mc, graph := AuditBundleCosts(channels, profiles, 512)
 	require.Less(t, graph, mc)
 	for algo, estimate := range map[wire.Algo]int{wire.AlgoGraphRice: graph, wire.AlgoMultiChannelRice: mc} {
-		payload, err := encodeBundleInt16(channels, ids, 512, algo, int16GraphSearch(SelectionBalanced))
+		payload, err := encodeBundleInt16(channels, ids, 512, algo, graphSearchForMode(SelectionBalanced))
 		require.NoError(t, err)
 		actual := len(payload) + len(ids)*flac.BundleChannelDescSize
 		require.InEpsilon(t, actual, estimate, 0.05, algo)
@@ -177,8 +179,34 @@ func TestSmallestGraphExplorationAndReuse(t *testing.T) {
 	require.NoError(t, err)
 	require.True(t, decided)
 	require.Equal(t, first, cached)
-	require.Equal(t, 256, int16GraphSearch(SelectionBalanced).FrameSamples(160))
-	require.Equal(t, 2048, int16GraphSearch(SelectionSmallest).FrameSamples(4096))
+	require.Equal(t, 256, graphSearchForMode(SelectionBalanced).FrameSamples(160))
+	require.Equal(t, 2048, graphSearchForMode(SelectionSmallest).FrameSamples(4096))
+}
+
+func TestArchiveInt24JointGraphAndReuse(t *testing.T) {
+	const n = 1480
+	ids := []uint16{1, 2, 3}
+	x := [][]int32{make([]int32, n), make([]int32, n), make([]int32, n)}
+	rng := rand.New(rand.NewSource(170))
+	for i := range n {
+		x[0][i], x[1][i] = rng.Int31n(6000001)-3000000, rng.Int31n(6000001)-3000000
+		x[2][i] = x[0][i] - x[1][i] + 1000000
+	}
+	const budget = 3 * 3 * n
+	s := NewAdaptiveSelector(1, block.BlockCodecSmallest)
+	first, err := s.ExploreBundleInt32(ids, x, 256, budget)
+	require.NoError(t, err)
+	require.Equal(t, wire.AlgoGraphRice, first.Algo)
+	expected, err := multichannel.EncodeGraphRiceInt24WithSearch(x, ids, 256, multichannel.ArchiveGraph)
+	require.NoError(t, err)
+	require.Equal(t, expected, first.Payload)
+	got, err := multichannel.DecodeGraphRiceInt24Channel(first.Payload, 2, 1001, 1402)
+	require.NoError(t, err)
+	require.Equal(t, x[2][1001:1402], got)
+	cached, decided, err := s.TryCachedBundleInt32(ids, x, 256, budget)
+	require.NoError(t, err)
+	require.True(t, decided)
+	require.Equal(t, first, cached)
 }
 
 func TestArchiveSavingsDoNotPruneGraphTrialOrExceedBudget(t *testing.T) {
@@ -198,4 +226,21 @@ func TestArchiveSavingsDoNotPruneGraphTrialOrExceedBudget(t *testing.T) {
 	require.Equal(t, budget+len(channels)*1200, prior.lastReferenceBytes)
 	require.NotEqual(t, wire.AlgoNone, prior.algo)
 	require.Greater(t, prior.lastEncodedBytes, budget)
+}
+
+func TestMultiChannelFLACRequiresExplicitPolicy(t *testing.T) {
+	// Only the independent-subframe FLAC estimate fits this budget.
+	profile := SignalProfile{bundleIndependentRiceBitsPermille: 1200, bundleReferenceRiceBitsPermille: 24000, bundleGraphRiceBitsPermille: 24000}
+	channels := [][]int16{make([]int16, 4096), make([]int16, 4096)}
+	ids := []uint16{0, 1}
+	for _, policy := range []block.BlockCodec{block.BlockCodecBalanced, block.BlockCodecSmallest, block.BlockCodecFLAC} {
+		result, err := encodeAdaptiveBundleInt16WithProfile(channels, ids, 256, policy, wire.AlgoNone, 8000, selectionMode(policy), profile)
+		require.NoError(t, err)
+		if policy == block.BlockCodecFLAC {
+			require.True(t, result.Used)
+			require.Equal(t, wire.AlgoMultiChannelFLAC, result.Algo)
+		} else {
+			require.False(t, result.Used)
+		}
+	}
 }

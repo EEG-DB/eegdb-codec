@@ -11,6 +11,7 @@ import (
 	"github.com/eegdb/eegdb-codec/internal/codec/signal/framebp"
 	"github.com/eegdb/eegdb-codec/internal/codec/signal/gorilla"
 	"github.com/eegdb/eegdb-codec/internal/codec/signal/lpcrice"
+	"github.com/eegdb/eegdb-codec/internal/codec/signal/rans"
 	"github.com/eegdb/eegdb-codec/internal/codec/signal/raw"
 	"github.com/eegdb/eegdb-codec/internal/codec/signal/rice"
 	"github.com/eegdb/eegdb-codec/internal/codec/signal/sharedhuffman"
@@ -38,6 +39,7 @@ func init() {
 	registerCapability(wire.DataTypeFLOAT64, wire.AlgoNone, wire.AlgoUVQuantize)
 	registerCapability(wire.DataTypeINT64, wire.AlgoNone)
 
+	registerInt16(wire.AlgoRANS, rans.DecodeRange[int16])
 	registerInt16(wire.AlgoColumnar, columnar.Decode16)
 	registerInt16(wire.AlgoDeltaBitPack, deltabp.DecodeSegmentedInt16Range)
 	registerInt16(wire.AlgoNone, raw.DecodeInt16Range)
@@ -62,6 +64,7 @@ func init() {
 	registerInt16(wire.AlgoFLAC, flac.DecodeInt16Range)
 	registerInt16(wire.AlgoWavPack, wavpack.DecodeInt16Range)
 
+	registerInt32(wire.AlgoRANS, rans.DecodeRange[int32])
 	registerInt32(wire.AlgoColumnar, columnar.Decode24)
 	registerInt32(wire.AlgoDeltaBitPack, deltabp.DecodeSegmentedInt32Range)
 	registerInt32(wire.AlgoNone, raw.DecodeInt24Range)

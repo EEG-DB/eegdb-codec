@@ -370,12 +370,33 @@ codec BlockCodec    = protobuf BlockCodec - 1
 
 <a id="ap16-archive"></a>
 
+## 候选预算 / Candidate costs
+
+`balanced` 与 `smallest` 在首次选型时复用 Delta 分段位宽，按补码所需最小位数打包，并细化 Rice 与 LPC 估算。多通道自适应编码比较 MC Rice、Graph Rice 和独立通道。显式 `flac` 模式保留多通道 FLAC。直接位打包字典最多容纳 16 个值。长游程和下述有序字典另有独立的编码规则。
+
+Both `balanced` and `smallest` reuse measured Delta segment widths and refine Rice and LPC estimates during selection. Adaptive bundles compete using MC Rice, Graph Rice and independent channels. Explicit `flac` mode supports multi-channel FLAC. The 16-value limit applies only to the direct bit-packed dictionary.
+
 ## INT16 归档候选 / INT16 archive candidates
 
-`smallest` 先按原策略产生独立通道候选，缓存命中时同样比较。至少 256 点时再试 AP16 归档编码。把采样均匀分为最多 2048 点的独立帧，逐帧取两种新方案中较小者，仅当整个 AP16（含目录、帧头、填充）严格小于原候选才采用。联合编码保留原始试算预算，返回前按实际独立编码总大小复核。区间解码仅重建相交帧。
+`smallest` 先按原策略产生独立通道候选，缓存命中时同样比较。至少 256 点时再试 AP16 归档编码。把采样均匀分为最多 2048 点的独立帧，波形统计发生变化时允许五种帧类型混合使用，小波试算明显落后时最多跳过三帧后复查，仅当整个 AP16（含目录、帧头、填充）严格小于原候选才采用。联合编码保留原始试算预算，返回前按实际独立编码总大小复核。区间解码仅重建相交帧。
 
-The INT16 `smallest` selector first computes its original scalar candidate, including on cache hits. From 256 samples onward it also compares an AP16 container with independent frames of up to 2048 samples. It selects the smaller new encoding per frame and requires a strict reduction including all headers and padding. Bundle selection retains its original trial budget but checks the final size against the actual scalar budget.
+The INT16 `smallest` selector first computes its original scalar candidate, including on cache hits. From 256 samples onward it also compares an AP16 container with independent frames of up to 2048 samples. Changes in the waveform can trigger competition among all five frame types. When wavelet coding loses by over 5%, the encoder skips up to three wavelet trials before checking again. The complete payload must shrink including all headers and padding. Bundle selection retains its original trial budget but checks the final size against the actual scalar budget.
 
 - AP16 type 4 uses two levels of reversible integer CDF 5/3 lifting with symmetric boundaries. It differences the coarsest low band, then writes three one-byte Rice parameters followed by a continuous Rice stream in low, coarse detail, fine detail order.
 - AP16 type 5 uses four-tap normalized LMS on first differences with Q14 weights updated from reconstructed samples. A single byte initializes the Rice shift. The folded residual mean then updates after every sample. The encoder and decoder share integer state transitions in `internal/codec/signal/adaptivepcm/archive.go`.
 - Both reset at frame boundaries. The outer algorithm remains `AlgoAdaptivePCM`. Reading these frames requires a decoder with AP16 type 4 and type 5 support. INT24 and AP16 types 1–3 retain their original interpretation.
+
+## 残差编码与双参考预测 / Residual coding and two-reference prediction
+
+这些扩展保持整数采样无损。读取新载荷需要同步升级解码端。已有导入档位和 API 保持原样。
+
+- `balanced` 和 `smallest` 可用 Columnar 模式 4。把跨度不超过 65535 的稀疏 ADC 电平排序，最多 4096 个电平。字典保存首值、最小间距、每个间距的 2 位增量及例外值。按时间顺序的序号用预测 Rice 编码，解码先检查序号边界再查字典。
+- ERCE v3 的 `k=63` 表示稀疏分区。按无符号变长整数交替存零残差个数和非零残差的 ZigZag 值。尾部允许仅有零个数，全部为零时分区数据为空。分区首样本保持原样。
+- `smallest` 可试用 `AlgoRANS`（0x20）。RA1 头记录位宽、一阶或二阶预测、旁路低位数、样本数和按块估算的 16 符号频率表。每 2048 点重置状态。单块上限 2²⁰ 点，超过时跳过候选。预测及模型只从该块产生，编码预算包含目录和全部帧。
+- Graph Rice 的归档搜索会从已选参考中试算一个双参考候选。GRRB v2 的 16 字节通道项把第二参考序号加一放在长度字段高 16 位，低 16 位为长度。双参考的两个 Q12 系数各用有符号 16 位表示，乘积相加后统一舍入。两条路径只能指向前面的通道。每路含自身最多依赖 16 路，索引 0 至 63 的共同依赖只算一次，超出部分保守累加。区间读取按需重建，帧间相互独立。
+- Delta BitPack 只移除差分共有的低位零，保留原始首值。位宽字节的最高位标识额外的移位字节。计入该字节仍能缩小才启用。
+- amd64 运行时检查 AVX2。加速 INT16/INT32 差分统计、INT16 的 8/16 位差分打包及 Rice 的一至三阶差分残差。其余平台、短输入和 `-tags purego` 走普通 Go 实现。
+
+The ranked dictionary (Columnar mode 4) stores up to 4096 ordered levels in a span of 65535 and codes their ordinals with predictive Rice. ERCE v3 reserves parameter 63 for zero runs followed by nonzero folded residuals. Shifted Delta BitPack sets the high width bit, adds a shift byte and preserves the original seed. AVX2 changes only the execution path.
+
+The `smallest` selector can also try predictive rANS (0x20) with one static model per chunk and 2048-sample restart intervals. GRRB v2 supports a second parent with a second signed Q12 coefficient. Referenced channels always precede their children and the dependency count per output is bounded at 16 including the output itself. Readers need support for the new payloads.

@@ -70,3 +70,17 @@ func TestMCRiceRangeSharesReference(t *testing.T) {
 	_, err = DecodeMCRiceInt16Channels(b, []int{0, 3}, 1, 3)
 	require.Error(t, err)
 }
+
+func TestMCRiceWidenedDifferencesPreserveExtremes(t *testing.T) {
+	original := [][]int16{{-32768, 32767, -32768, 32767}, {32767, -32768, 32767, -32768}, {1, 0, 1, 0}}
+	x := make([][]int16, len(original))
+	for i := range original {
+		x[i] = append([]int16(nil), original[i]...)
+	}
+	data, err := EncodeMCRiceInt16(x, []uint16{3, 2, 1}, 512)
+	require.NoError(t, err)
+	require.Equal(t, original, x)
+	got, err := DecodeMCRiceInt16Channels(data, []int{0, 1, 2}, 0, len(x[0]))
+	require.NoError(t, err)
+	require.Equal(t, original, got)
+}

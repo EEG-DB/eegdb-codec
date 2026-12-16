@@ -22,6 +22,8 @@ func TestCABISupported(t *testing.T) {
 		{"int24 frame bitpack", wire.DataTypeADC_RAW_INT24, wire.AlgoFrameBitPack, true},
 		{"int16 adaptive pcm", wire.DataTypeADC_RAW_INT16, wire.AlgoAdaptivePCM, true},
 		{"int16 LPC Rice", wire.DataTypeADC_RAW_INT16, wire.AlgoLPCRice, true},
+		{"int16 rANS", wire.DataTypeADC_RAW_INT16, wire.AlgoRANS, true},
+		{"int24 rANS", wire.DataTypeADC_RAW_INT24, wire.AlgoRANS, true},
 		{"int16 columnar", wire.DataTypeADC_RAW_INT16, wire.AlgoColumnar, true},
 		{"int24 columnar", wire.DataTypeADC_RAW_INT24, wire.AlgoColumnar, true},
 		{"int16 shared Huffman", wire.DataTypeADC_RAW_INT16, wire.AlgoSharedHuffman, true},
@@ -38,7 +40,7 @@ func TestCABISupported(t *testing.T) {
 		})
 	}
 	for _, dataType := range []wire.DataType{wire.DataTypeADC_RAW_INT16, wire.DataTypeADC_RAW_INT24, wire.DataTypeFLOAT32, wire.DataTypeFLOAT64, wire.DataTypeINT64, wire.DataTypeEVENT} {
-		for algorithm := wire.AlgoNone; algorithm <= wire.AlgoColumnar; algorithm++ {
+		for algorithm := wire.AlgoNone; algorithm <= wire.AlgoRANS; algorithm++ {
 			assert.Equal(t, Supports(dataType, algorithm), CABISupported(dataType, algorithm), "data type %s algorithm %s", dataType, algorithm)
 		}
 	}
@@ -100,5 +102,33 @@ func TestColumnarCABIDecodePreservesSignedSamples(t *testing.T) {
 	require.Len(t, raw24, len(values24)*4)
 	for i, want := range values24 {
 		require.Equal(t, want, int32(binary.LittleEndian.Uint32(raw24[i*4:])))
+	}
+}
+
+func TestDecodeRawRANS(t *testing.T) {
+	a, b := make([]int16, 4103), make([]int32, 4103)
+	for i := range a {
+		a[i] = int16(i%113 - 56)
+		b[i] = -7700000 + int32(101*a[i])
+	}
+	data16, algo, err := EncodeInt16SamplesPreferred(a, wire.AlgoRANS, 256, 1)
+	require.NoError(t, err)
+	require.Equal(t, wire.AlgoRANS, algo)
+	data24, algo, err := EncodeInt32SamplesPreferred(b, wire.AlgoRANS, 256, 1)
+	require.NoError(t, err)
+	require.Equal(t, wire.AlgoRANS, algo)
+	require.NotEmpty(t, data16)
+	require.NotEmpty(t, data24)
+	raw16, status, err := DecodeRaw(wire.DataTypeADC_RAW_INT16, wire.AlgoRANS, len(a), data16)
+	require.NoError(t, err)
+	require.Equal(t, CABI_OK, status)
+	require.Len(t, raw16, len(a)*2)
+	raw24, status, err := DecodeRaw(wire.DataTypeADC_RAW_INT24, wire.AlgoRANS, len(b), data24)
+	require.NoError(t, err)
+	require.Equal(t, CABI_OK, status)
+	require.Len(t, raw24, len(b)*4)
+	for i := range a {
+		require.Equal(t, a[i], int16(binary.LittleEndian.Uint16(raw16[2*i:])))
+		require.Equal(t, b[i], int32(binary.LittleEndian.Uint32(raw24[4*i:])))
 	}
 }

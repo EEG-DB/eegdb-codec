@@ -126,12 +126,13 @@ func profileIndexedValuesWithBudget(sampleCount, segmentSamples, maxTransitions,
 				segmentStart, segmentID = i, segmentID+1
 				segmentWidth, segmentVisited = 0, false
 			}
+			folded := zigZag64(delta)
 			if i != segmentStart {
-				segmentWidth = max(segmentWidth, signedBitWidth(width))
+				segmentWidth = max(segmentWidth, uint8(bits.Len64(folded)))
 				segmentVisited = true
 			}
 
-			riceResidualSums[0] += zigZag64(delta)
+			riceResidualSums[0] += folded
 			secondDelta := delta
 			if i > first {
 				secondDelta -= previousDelta
@@ -199,13 +200,6 @@ func profileIndexedValuesWithBudget(sampleCount, segmentSamples, maxTransitions,
 		secondRatioPermille:  uint16(min64(65535, 1000*secondAbs/max64(firstAbs, 1))),
 		riceBitsPermille:     riceBitsPermille,
 	}
-}
-
-func signedBitWidth(unsigned uint8) uint8 {
-	if unsigned == 0 {
-		return 0
-	}
-	return unsigned + 1
 }
 
 func zigZag64(value int64) uint64 {
@@ -333,15 +327,21 @@ func profileBundleFromProfilesWithSearch[T ~int16 | ~int32](channels [][]T, prof
 	referenceBits := uint64(profiles[0].riceBitsPermille)
 	graphBits := referenceBits
 	for channel := 1; channel < len(channels); channel++ {
-		unit, fitted := channelRiceCosts(channels[channel], channels[0])
+		unit, fitted := channelRiceCostsWithSearch(channels[channel], channels[0], search)
 		referenceBits += uint64(unit)
 		bestBits := min(profiles[channel].riceBitsPermille, fitted)
-		for _, parent := range multichannel.GraphParents(channels, channel, search) {
+		parents := multichannel.GraphParents(channels, channel, search)
+		for _, parent := range parents {
 			if parent < 0 {
 				continue
 			}
-			_, candidate := channelRiceCosts(channels[channel], channels[parent])
+			_, candidate := channelRiceCostsWithSearch(channels[channel], channels[parent], search)
 			bestBits = min(bestBits, candidate)
+		}
+		if search == multichannel.ArchiveGraph {
+			if pair, ok := multichannel.ProbeGraphPair(channels, channel, parents); ok {
+				bestBits = min(bestBits, pairRiceCost(channels, channel, pair))
+			}
 		}
 		graphBits += uint64(bestBits)
 	}
@@ -353,10 +353,32 @@ func profileBundleFromProfilesWithSearch[T ~int16 | ~int32](channels [][]T, prof
 	return profile
 }
 
+// Use the same disjoint runs and gap resets as the single-parent estimate.
+func pairRiceCost[T ~int16 | ~int32](channels [][]T, channel int, pair multichannel.GraphPair) uint32 {
+	const width = 64
+	n := len(channels[channel])
+	runs := min(6, 1+(n-1)/width)
+	size := min(n/runs, width)
+	var residual, zero [width]int32
+	var sums [4]uint64
+	for run := range runs {
+		start := run * (n - size) / max(1, runs-1)
+		for i, v := range channels[channel][start : start+size] {
+			residual[i] = int32(v) - pair.Predict(int32(channels[pair.A][start+i]), int32(channels[pair.B][start+i]))
+		}
+		accumulateRice(&sums, residual[:size], zero[:size], multichannel.GraphCoeffOne)
+	}
+	return bestRiceBitsPermille(sums[:], uint64(runs*(size-1)))
+}
+
 // channelRiceCosts samples up to six contiguous runs across the window.
 // MC Rice always subtracts its parent directly. Graph Rice may fit a Q12
 // coefficient instead. Reset predictor history at every gap.
 func channelRiceCosts[T ~int16 | ~int32](values, parent []T) (unit, graph uint32) {
+	return channelRiceCostsWithSearch(values, parent, multichannel.StandardGraph)
+}
+
+func channelRiceCostsWithSearch[T ~int16 | ~int32](values, parent []T, search multichannel.GraphSearch) (unit, graph uint32) {
 	n := len(values)
 	if n < 2 || n != len(parent) {
 		return 0, 0
@@ -364,22 +386,40 @@ func channelRiceCosts[T ~int16 | ~int32](values, parent []T) (unit, graph uint32
 	const width = 64
 	runs := min(6, 1+(n-1)/width)
 	size := min(n/runs, width)
-	var direct, scaled [4]uint64
+	var direct, scaled, differential [4]uint64
+	hasAlternate := false
 	for run := 0; run < runs; run++ {
 		start := run * (n - size) / max(1, runs-1)
 		x, y := parent[start:start+size], values[start:start+size]
-		var xy, xx float64
-		for i, v := range x {
-			xx += float64(v) * float64(v)
-			xy += float64(v) * float64(y[i])
-		}
-		coeff := multichannel.GraphCoefficient(xy, xx)
+		coeff, alternate := multichannel.GraphFits(y, x, search)
+		before := direct
 		accumulateRice(&direct, y, x, multichannel.GraphCoeffOne)
-		accumulateRice(&scaled, y, x, coeff)
+		if coeff == multichannel.GraphCoeffOne {
+			for i := range scaled {
+				scaled[i] += direct[i] - before[i]
+			}
+		} else {
+			accumulateRice(&scaled, y, x, coeff)
+		}
+		if alternate != 0 {
+			if !hasAlternate {
+				differential = before
+				hasAlternate = true
+			}
+			accumulateRice(&differential, y, x, alternate)
+		} else if hasAlternate {
+			for i := range differential {
+				differential[i] += direct[i] - before[i]
+			}
+		}
 	}
 	count := uint64(runs * (size - 1))
 	unit = bestRiceBitsPermille(direct[:], count)
-	return unit, min(unit, bestRiceBitsPermille(scaled[:], count))
+	graph = min(unit, bestRiceBitsPermille(scaled[:], count))
+	if hasAlternate {
+		graph = min(graph, bestRiceBitsPermille(differential[:], count))
+	}
+	return unit, graph
 }
 
 func accumulateRice[T ~int16 | ~int32](sums *[4]uint64, values, parent []T, coeff int32) {

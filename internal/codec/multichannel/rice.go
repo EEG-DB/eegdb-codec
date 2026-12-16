@@ -38,14 +38,7 @@ func mcrbHeaderSize(numChannels int) int {
 // EncodeMCRiceInt16 编码对齐的多通道 int16。
 // 通道 0 直接存；后续通道存相对通道 0 的可逆残差，再各自 Predictive Rice。
 func EncodeMCRiceInt16(channels [][]int16, channelIDs []uint16, sampleRate float64) ([]byte, error) {
-	if len(channels) != len(channelIDs) {
-		return nil, fmt.Errorf("mcrb: channel data/id count mismatch")
-	}
-	int32Ch := make([][]int32, len(channels))
-	for i, ch := range channels {
-		int32Ch[i] = samplesToInt32(ch)
-	}
-	return encodeMCRice(int32Ch, channelIDs, 16, sampleRate)
+	return encodeMCRice(channels, channelIDs, 16, sampleRate)
 }
 
 // EncodeMCRiceInt24 encodes aligned multi-channel int24 data.
@@ -53,7 +46,7 @@ func EncodeMCRiceInt24(channels [][]int32, channelIDs []uint16, sampleRate float
 	return encodeMCRice(channels, channelIDs, 24, sampleRate)
 }
 
-func encodeMCRice(channels [][]int32, channelIDs []uint16, bits uint8, sampleRate float64) ([]byte, error) {
+func encodeMCRice[T int16 | int32](channels [][]T, channelIDs []uint16, bits uint8, sampleRate float64) ([]byte, error) {
 	if len(channels) != len(channelIDs) {
 		return nil, fmt.Errorf("mcrb: channel data/id count mismatch")
 	}
@@ -73,15 +66,19 @@ func encodeMCRice(channels [][]int32, channelIDs []uint16, bits uint8, sampleRat
 
 	payloads := make([][]byte, nCh)
 	ref := channels[0]
+	// The Rice encoder consumes each row synchronously. Reuse the widened
+	// reference buffer for every residual, keeping the original input intact.
+	residual := make([]int32, n)
+	first := pcmRow(ref, residual)
 	var err error
-	payloads[0], err = rice.EncodePredictiveRiceInt32(ref)
+	payloads[0], err = rice.EncodePredictiveRiceInt32(first)
 	if err != nil {
 		return nil, err
 	}
 	for ch := 1; ch < nCh; ch++ {
-		residual := make([]int32, n)
+		src := channels[ch]
 		for i := 0; i < n; i++ {
-			residual[i] = channels[ch][i] - ref[i]
+			residual[i] = int32(src[i]) - int32(ref[i])
 		}
 		payloads[ch], err = rice.EncodePredictiveRiceInt32(residual)
 		if err != nil {

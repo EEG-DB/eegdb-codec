@@ -90,26 +90,37 @@ func TestPooledCompressionMatchesReferenceAndOwnsOutput(t *testing.T) {
 		header[0] = byte(wire.AlgoDeltaBitPack)
 		binary.LittleEndian.PutUint32(header[1:], uint32(len(inner)))
 		wantZstd := append(append([]byte(nil), header...), CompressZstdRaw(inner)...)
-		gotZstd := compressZstd(inner, wire.AlgoDeltaBitPack)
-		require.Equal(t, wantZstd, gotZstd)
 		buf := make([]byte, lz4.CompressBlockBound(len(inner)))
 		n, err := lz4.CompressBlock(inner, buf, nil)
 		require.NoError(t, err)
-		gotLZ4, ok, err := compressLZ4(inner, wire.AlgoDeltaBitPack)
-		require.NoError(t, err)
-		require.Equal(t, n > 0, ok)
-		if ok {
-			require.Equal(t, append(append([]byte(nil), header...), buf[:n]...), gotLZ4)
+		wantLZ4 := append(append([]byte(nil), header...), buf[:n]...)
+		for _, mode := range []BlockCodec{BlockCodecLZ4, BlockCodecZstd, BlockCodecSmallest} {
+			want, algo := inner, wire.AlgoDeltaBitPack
+			if mode != BlockCodecZstd && n > 0 && len(wantLZ4) < len(want) {
+				want, algo = wantLZ4, wire.AlgoLZ4
+			}
+			if mode != BlockCodecLZ4 && len(wantZstd) < len(want) {
+				want, algo = wantZstd, wire.AlgoZstd
+			}
+			got, actual, err := Wrap(inner, wire.AlgoDeltaBitPack, mode)
+			require.NoError(t, err)
+			// Above the probe threshold the estimated winner may differ.
+			if mode == BlockCodecSmallest && len(inner) > adaptiveExactLimit {
+				switch actual {
+				case wire.AlgoLZ4:
+					want, algo = wantLZ4, wire.AlgoLZ4
+				case wire.AlgoZstd:
+					want, algo = wantZstd, wire.AlgoZstd
+				}
+			}
+			require.Equal(t, algo, actual)
+			_, _, err = Wrap(noise, wire.AlgoGorillaXOR, mode)
+			require.NoError(t, err)
+			require.Equal(t, want, got)
+			if actual != wire.AlgoDeltaBitPack {
+				require.LessOrEqual(t, cap(got), 2*len(got))
+			}
 		}
-		// Overwrite reused scratch with unrelated data, then check prior outputs.
-		_ = compressZstd(noise, wire.AlgoGorillaXOR)
-		_, _, err = compressLZ4(noise, wire.AlgoGorillaXOR)
-		require.NoError(t, err)
-		require.Equal(t, wantZstd, gotZstd)
-		if ok {
-			require.Equal(t, append(append([]byte(nil), header...), buf[:n]...), gotLZ4)
-		}
-		require.LessOrEqual(t, cap(gotZstd), 2*len(gotZstd))
 	}
 }
 

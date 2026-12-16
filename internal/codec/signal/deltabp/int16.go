@@ -4,6 +4,8 @@ import (
 	"encoding/binary"
 	"fmt"
 	"math/bits"
+
+	"github.com/eegdb/eegdb-codec/internal/codec/simd"
 )
 
 // DeltaBitPackCompress 对 int16 做差分后按统一 bit-width 打包。
@@ -16,20 +18,29 @@ func DeltaBitPackCompress(samples []int16) ([]byte, error) {
 }
 
 func deltaWidth[T ~int16 | ~int32](samples []T) uint {
-	// The OR has the same highest set bit as the largest magnitude.
-	var combined uint64
+	combined, _ := deltaStats(samples)
+	return uint(bits.Len64(combined))
+}
+
+func deltaStats[T ~int16 | ~int32](samples []T) (combined, raw uint64) {
+	switch x := any(samples).(type) {
+	case []int16:
+		if z, r, ok := simd.Stats16(x); ok {
+			return z, r
+		}
+	case []int32:
+		if z, r, ok := simd.Stats32(x); ok {
+			return z, r
+		}
+	}
+	// ZigZag's bit length is exactly the minimum two's-complement width.
+	// Use it only for planning. appendDelta still writes signed low bits.
 	for i := 1; i < len(samples); i++ {
 		delta := int64(samples[i]) - int64(samples[i-1])
-		if delta < 0 {
-			delta = -delta
-		}
-		combined |= uint64(delta)
+		combined |= uint64(delta<<1 ^ delta>>63)
+		raw |= uint64(delta)
 	}
-	width := uint(bits.Len64(combined))
-	if width != 0 {
-		width++ // Sign bit.
-	}
-	return width
+	return combined, raw
 }
 
 func deltaBlobSize(sampleCount, headerSize int, width uint) int {
@@ -38,8 +49,38 @@ func deltaBlobSize(sampleCount, headerSize int, width uint) int {
 
 // appendDelta packs the little-endian delta stream into its final buffer.
 func appendDelta[T ~int16 | ~int32](out []byte, samples []T, headerSize int, width uint) []byte {
+	return appendDeltaSegment(out, samples, headerSize, deltaLayout{width: byte(width)})
+}
+
+// The seed is stored unchanged, so a common nonzero offset in the low
+// bits is lossless too. Only the differenced stream is shifted.
+type deltaLayout struct{ width, shift byte }
+
+const shiftedDelta = 0x80
+
+func segmentLayout[T ~int16 | ~int32](samples []T) deltaLayout {
+	combined, raw := deltaStats(samples)
+	width := bits.Len64(combined)
+	if raw != 0 && raw&1 == 0 {
+		shift := bits.TrailingZeros64(raw)
+		if deltaBlobSize(len(samples), 1, uint(width-shift)) < deltaBlobSize(len(samples), 0, uint(width)) {
+			return deltaLayout{byte(width - shift), byte(shift)}
+		}
+	}
+	return deltaLayout{width: byte(width)}
+}
+
+func (layout deltaLayout) size(n, header int) int {
+	if layout.shift != 0 {
+		header++
+	}
+	return deltaBlobSize(n, header, uint(layout.width))
+}
+
+func appendDeltaSegment[T ~int16 | ~int32](out []byte, samples []T, headerSize int, layout deltaLayout) []byte {
+	width := uint(layout.width)
 	offset := len(out)
-	out = append(out, make([]byte, deltaBlobSize(len(samples), headerSize, width))...)
+	out = append(out, make([]byte, layout.size(len(samples), headerSize))...)
 	header := out[offset : offset+headerSize]
 	if headerSize == 3 {
 		binary.LittleEndian.PutUint16(header, uint16(samples[0]))
@@ -47,17 +88,25 @@ func appendDelta[T ~int16 | ~int32](out []byte, samples []T, headerSize int, wid
 		binary.LittleEndian.PutUint32(header, uint32(samples[0]))
 	}
 	header[headerSize-1] = byte(width)
+	if layout.shift != 0 {
+		header[headerSize-1] |= shiftedDelta
+		out[offset+headerSize] = layout.shift
+		headerSize++
+	}
 	if width == 0 {
 		return out
 	}
 
 	packed := out[offset+headerSize:]
+	if v, ok := any(samples).([]int16); ok && layout.shift == 0 && simd.Pack16(packed, v, width) {
+		return out
+	}
 	mask := (uint64(1) << width) - 1
 	var word uint64
 	var used uint
 	writeOffset := 0
 	for i := 1; i < len(samples); i++ {
-		delta := uint64(int64(samples[i])-int64(samples[i-1])) & mask
+		delta := (uint64(int64(samples[i])-int64(samples[i-1])) >> layout.shift) & mask
 		word |= delta << used
 		used += width
 		if used >= 64 {
@@ -83,75 +132,12 @@ func DeltaBitPackDecompress(data []byte, numSamples int) ([]int16, error) {
 		return nil, fmt.Errorf("invalid numSamples: %d", numSamples)
 	}
 
-	firstValue := int16(binary.LittleEndian.Uint16(data[0:2]))
-	bitWidth := data[2]
-
+	width := data[2]
+	if width > 17 || (numSamples == 1 && width != 0) || (uint64(numSamples-1)*uint64(width)+7)/8 > uint64(len(data)-3) {
+		return nil, fmt.Errorf("invalid packed delta width or length")
+	}
 	result := make([]int16, numSamples)
-	result[0] = firstValue
-
-	if numSamples == 1 {
-		return result, nil
-	}
-
-	numDeltas := numSamples - 1
-	packedData := data[3:]
-
-	if bitWidth == 0 {
-		// All deltas are 0
-		for i := 1; i < numSamples; i++ {
-			result[i] = result[i-1]
-		}
-		return result, nil
-	}
-
-	// Read deltas
-	var bitOffset uint64
-	for i := 0; i < numDeltas; i++ {
-		byteOffset := bitOffset / 8
-		bitInByte := bitOffset % 8
-
-		var encoded uint32
-		var bitsRead uint8
-
-		for bitsRead < bitWidth {
-			if int(byteOffset) >= len(packedData) {
-				return nil, fmt.Errorf("packed data exhausted at delta %d", i)
-			}
-
-			availBits := 8 - uint8(bitInByte)
-			readBits := bitWidth - bitsRead
-			if readBits > availBits {
-				readBits = availBits
-			}
-
-			mask := uint32(1<<readBits - 1)
-			valuePart := uint32(packedData[byteOffset]>>uint8(bitInByte)) & mask
-			encoded |= valuePart << bitsRead
-
-			bitsRead += readBits
-			byteOffset++
-			bitInByte = 0
-		}
-
-		// Decode signed value
-		var delta int32
-		if bitWidth == 32 {
-			delta = int32(encoded)
-		} else {
-			// Sign extend
-			signBit := uint32(1) << (bitWidth - 1)
-			if encoded&signBit != 0 {
-				// Negative: extend sign bits
-				delta = int32(encoded | (^uint32(0) << bitWidth))
-			} else {
-				delta = int32(encoded)
-			}
-		}
-
-		result[i+1] = int16(int32(result[i]) + delta)
-		bitOffset += uint64(bitWidth)
-	}
-
+	unpackWindow(result, data[3:], int16(binary.LittleEndian.Uint16(data)), width, 0, 0)
 	return result, nil
 }
 
@@ -182,16 +168,7 @@ func MaxDelta(samples []int16) int32 {
 
 // BestBitWidth calculates optimal bit width for given deltas
 func BestBitWidth(samples []int16) uint8 {
-	max := MaxDelta(samples)
-	if max == 0 {
-		return 0
-	}
-	unsignedBits := uint8(bits.Len32(uint32(max)))
-	bw := unsignedBits + 1 // +1 for sign
-	if bw > 32 {
-		bw = 32
-	}
-	return bw
+	return uint8(deltaWidth(samples))
 }
 
 // WorstCaseSize returns the maximum compressed size for given samples

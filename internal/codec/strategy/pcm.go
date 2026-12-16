@@ -13,6 +13,7 @@ import (
 	"github.com/eegdb/eegdb-codec/internal/codec/signal/deltabp"
 	"github.com/eegdb/eegdb-codec/internal/codec/signal/framebp"
 	"github.com/eegdb/eegdb-codec/internal/codec/signal/lpcrice"
+	"github.com/eegdb/eegdb-codec/internal/codec/signal/rans"
 	"github.com/eegdb/eegdb-codec/internal/codec/signal/raw"
 	"github.com/eegdb/eegdb-codec/internal/codec/signal/rice"
 	"github.com/eegdb/eegdb-codec/internal/codec/signal/sharedhuffman"
@@ -70,6 +71,9 @@ func encodeInt32AdaptiveDetailed(samples []int32, sampleRate, segmentDurationSec
 
 type estimatedPCMPlan struct {
 	payloadEstimate
+	// The signal lacks evidence of repeated or smoothly evolving deltas.
+	// Keep Delta in normal size order instead of forcing a wrapper trial.
+	weakWrap   bool
 	encode     func() ([]byte, wire.Algo, error)
 	prepareLPC func() (*lpcrice.Prepared, error)
 }
@@ -92,7 +96,8 @@ func encodeInt16AdaptiveEstimated(samples []int16, sampleRate, segmentDurationSe
 
 func int16Plans(samples []int16, sampleRate, segmentDurationSec float64, profile SignalProfile, policy SelectionMode, scales estimateScales) []estimatedPCMPlan {
 	segmentSize := segment.SamplesForRate(sampleRate, segmentDurationSec)
-	estimates := pcmEstimates(new(pcmCandidates), samples, segmentSize, 2, profile, policy, scales)
+	var prepared deltabp.Plan[int16]
+	estimates := pcmEstimates(new(pcmCandidates), samples, segmentSize, 2, profile, policy, scales, &prepared)
 	plans := make([]estimatedPCMPlan, 0, len(estimates))
 	for _, estimate := range estimates {
 		plan := estimatedPCMPlan{payloadEstimate: estimate}
@@ -100,14 +105,8 @@ func int16Plans(samples []int16, sampleRate, segmentDurationSec float64, profile
 		case wire.AlgoNone:
 			plan.encode = func() ([]byte, wire.Algo, error) { return raw.EncodeInt16(samples), wire.AlgoNone, nil }
 		case wire.AlgoDeltaBitPack:
-
-			plan.encode = func() ([]byte, wire.Algo, error) {
-				delta, err := deltabp.EncodeSegmentedInt16(samples, segmentSize)
-				if err != nil {
-					return nil, 0, err
-				}
-				return wrapAdaptiveDelta(delta, policy, profile)
-			}
+			plan.weakWrap = policy == SelectionSmallest && !compressibleDelta(profile)
+			plan.encode = deltaEncoder(prepared, samples, segmentSize, policy, profile, deltabp.EncodeSegmentedInt16)
 		case wire.AlgoPredictiveRice:
 			plan.encode = func() ([]byte, wire.Algo, error) {
 				payload, err := rice.EncodePredictiveRiceInt16(samples)
@@ -155,7 +154,8 @@ func encodeInt32AdaptiveEstimated(samples []int32, sampleRate, segmentDurationSe
 
 func int32Plans(samples []int32, sampleRate, segmentDurationSec float64, profile SignalProfile, policy SelectionMode, scales estimateScales) []estimatedPCMPlan {
 	segmentSize := segment.SamplesForRate(sampleRate, segmentDurationSec)
-	estimates := pcmEstimates(new(pcmCandidates), samples, segmentSize, 3, profile, policy, scales)
+	var prepared deltabp.Plan[int32]
+	estimates := pcmEstimates(new(pcmCandidates), samples, segmentSize, 3, profile, policy, scales, &prepared)
 	plans := make([]estimatedPCMPlan, 0, len(estimates))
 	for _, estimate := range estimates {
 		plan := estimatedPCMPlan{payloadEstimate: estimate}
@@ -166,14 +166,8 @@ func int32Plans(samples []int32, sampleRate, segmentDurationSec float64, profile
 				return payload, wire.AlgoNone, err
 			}
 		case wire.AlgoDeltaBitPack:
-
-			plan.encode = func() ([]byte, wire.Algo, error) {
-				delta, err := deltabp.EncodeSegmentedInt32(samples, segmentSize)
-				if err != nil {
-					return nil, 0, err
-				}
-				return wrapAdaptiveDelta(delta, policy, profile)
-			}
+			plan.weakWrap = policy == SelectionSmallest && !compressibleDelta(profile)
+			plan.encode = deltaEncoder(prepared, samples, segmentSize, policy, profile, deltabp.EncodeSegmentedInt32)
 		case wire.AlgoPredictiveRice:
 			plan.encode = func() ([]byte, wire.Algo, error) {
 				payload, err := rice.EncodePredictiveRiceInt32(samples)
@@ -215,11 +209,31 @@ func int32Plans(samples []int32, sampleRate, segmentDurationSec float64, profile
 	return plans
 }
 
+func deltaEncoder[T int16 | int32](plan deltabp.Plan[T], samples []T, segmentSize int, mode SelectionMode, profile SignalProfile, encode func([]T, int) ([]byte, error)) func() ([]byte, wire.Algo, error) {
+	return func() ([]byte, wire.Algo, error) {
+		var payload []byte
+		var err error
+		if plan.Size() > 0 {
+			payload, err = plan.Encode()
+		} else {
+			payload, err = encode(samples, segmentSize)
+		}
+		if err != nil {
+			return nil, 0, err
+		}
+		return wrapAdaptiveDelta(payload, mode, profile)
+	}
+}
+
+func compressibleDelta(profile SignalProfile) bool {
+	return profile.deltaBits != 0 &&
+		(profile.deltaRepeatPermille >= 250 || profile.secondRatioPermille <= 750)
+}
+
 // A Zstd trial needs a compressible residual and enough packed bytes to pay
 // its startup cost. This lets low-rate streams qualify at short time windows.
 func balancedDeltaMayBenefit(profile SignalProfile, deltaBytes int) bool {
-	return profile.deltaBits != 0 &&
-		(profile.deltaRepeatPermille >= 250 || profile.secondRatioPermille <= 750) &&
+	return compressibleDelta(profile) &&
 		worthwhileUpgrade(deltaBytes, block.HeaderSize+1, candidateCost(wire.AlgoDeltaBitPack), candidateCost(wire.AlgoZstd))
 }
 
@@ -257,14 +271,30 @@ func encodeEstimatedPCMPlans(plans []estimatedPCMPlan, policy SelectionMode, pre
 	if len(plans) == 0 {
 		return adaptivePCMResult{}, fmt.Errorf("no compression candidate available")
 	}
-	estimates := make([]payloadEstimate, len(plans))
-	byAlgorithm := make(map[wire.Algo]estimatedPCMPlan, len(plans))
+	var local pcmCandidates
+	estimates := local[:0]
+	// wire.Algo is a byte. This table stores an index, not a copy of each
+	// plan and its closures. Raw and Delta are also accessed out of order.
+	var indexByAlgo [256]uint8
+	var rawPlan, deltaPlan *estimatedPCMPlan
 	for i, plan := range plans {
-		estimates[i] = plan.payloadEstimate
-		byAlgorithm[plan.algo] = plan
+		estimates = append(estimates, plan.payloadEstimate)
+		indexByAlgo[plan.algo] = uint8(i)
+		switch plan.algo {
+		case wire.AlgoNone:
+			rawPlan = &plans[i]
+		case wire.AlgoDeltaBitPack:
+			deltaPlan = &plans[i]
+		}
 	}
-	ranked := rankPayloadEstimates(estimates, policy, preferred)
-	validateDelta := policy != SelectionFast && !byAlgorithm[wire.AlgoDeltaBitPack].exact
+	ranked := estimates
+	rankEstimatesInPlace(ranked, policy, preferred)
+	// Divert a wrapper trial only to the lightweight fixed Rice predictor.
+	// Unconditionally promoting a container encoder is expensive on noise.
+	preferRice := len(ranked) > 1 && ranked[1].algo == wire.AlgoPredictiveRice &&
+		preferred != wire.AlgoLZ4 && preferred != wire.AlgoZstd
+	validateDelta := deltaPlan != nil && policy != SelectionFast && !deltaPlan.exact &&
+		!(deltaPlan.weakWrap && preferRice)
 	if validateDelta && len(ranked) > 1 && ranked[0].algo == wire.AlgoLPCRice {
 		// Delta+adaptive may become dramatically smaller after its fixed-width
 		// stream is compressed. Keep Delta in the challenger slot when LPC leads.
@@ -276,10 +306,14 @@ func encodeEstimatedPCMPlans(plans []estimatedPCMPlan, policy SelectionMode, pre
 		}
 	}
 	var firstErr error
-	var encoded []encodedPCMPlan
+	encoded := make([]encodedPCMPlan, 0, 2)
+	rawBytes := 0
+	if rawPlan != nil {
+		rawBytes = rawPlan.bytes
+	}
 	primaryRank := -1
 	for index, estimate := range ranked {
-		plan := byAlgorithm[estimate.algo]
+		plan := plans[indexByAlgo[estimate.algo]]
 		var candidate pcmCandidate
 		var err error
 		if plan.prepareLPC != nil {
@@ -323,7 +357,11 @@ func encodeEstimatedPCMPlans(plans []estimatedPCMPlan, policy SelectionMode, pre
 					break
 				}
 			}
-			if !forceDeltaValidation && !shouldValidatePCMChallenger(ranked, index, candidate.size(), byAlgorithm[wire.AlgoNone].bytes) {
+			// A material underestimate can reorder the candidates even if
+			// the error is under the general 25% validation threshold.
+			overtaken := index+1 < len(ranked) && ranked[index+1].bytes < candidate.size() &&
+				candidateCost(ranked[index+1].algo) <= candidateCost(wire.AlgoLPCRice)
+			if !forceDeltaValidation && !overtaken && !shouldValidatePCMChallenger(ranked, index, candidate.size(), rawBytes) {
 				break
 			}
 			continue
@@ -340,8 +378,7 @@ func encodeEstimatedPCMPlans(plans []estimatedPCMPlan, policy SelectionMode, pre
 			runnerUpBytes = ranked[primaryRank+1].bytes
 		}
 		if winner.planned != wire.AlgoNone {
-			rawPlan, ok := byAlgorithm[wire.AlgoNone]
-			if ok && winner.candidate.size() >= rawPlan.bytes {
+			if rawPlan != nil && winner.candidate.size() >= rawPlan.bytes {
 				rawPayload, rawAlgo, rawErr := rawPlan.encode()
 				if rawErr == nil {
 					return adaptivePCMResult{payload: rawPayload, algo: rawAlgo, plannedAlgo: wire.AlgoNone, winnerBytes: len(rawPayload), winnerEstimate: rawPlan.bytes, decisionEstimate: rawPlan.bytes, runnerUpBytes: winner.candidate.size()}, nil
@@ -400,7 +437,19 @@ func chooseEncodedPCMPlan(plans []encodedPCMPlan, policy SelectionMode) int {
 	return cheap
 }
 
+// A cached discrete choice can stop fitting even without detectable drift.
+// Ask the selector to replan instead of caching a raw fallback for many chunks.
+func cachedDiscrete[T int16 | int32](samples []T) ([]byte, wire.Algo, EncodingPlan, error) {
+	if payload, ok := columnar.Discrete(samples); ok {
+		return payload, wire.AlgoColumnar, EncodingPlan{}, nil
+	}
+	return nil, 0, EncodingPlan{}, fmt.Errorf("discrete coding no longer competitive")
+}
+
 func encodeInt16PreferredWithPlan(samples []int16, preferred wire.Algo, sampleRate, segmentDurationSec float64, plan EncodingPlan) ([]byte, wire.Algo, EncodingPlan, error) {
+	if preferred == wire.AlgoColumnar {
+		return cachedDiscrete(samples)
+	}
 	if preferred == wire.AlgoLPCRice && plan.lpc != nil {
 		prepared, err := lpcrice.PrepareInt16WithPlan(samples, plan.lpc)
 		if err == nil {
@@ -412,6 +461,9 @@ func encodeInt16PreferredWithPlan(samples []int16, preferred wire.Algo, sampleRa
 }
 
 func encodeInt32PreferredWithPlan(samples []int32, preferred wire.Algo, sampleRate, segmentDurationSec float64, plan EncodingPlan) ([]byte, wire.Algo, EncodingPlan, error) {
+	if preferred == wire.AlgoColumnar {
+		return cachedDiscrete(samples)
+	}
 	if preferred == wire.AlgoLPCRice && plan.lpc != nil {
 		prepared, err := lpcrice.PrepareInt32WithPlan(samples, plan.lpc)
 		if err == nil {
@@ -427,10 +479,15 @@ func encodeInt32PreferredWithPlan(samples []int32, preferred wire.Algo, sampleRa
 // invalidate a cached winner safely.
 func EncodeInt16Preferred(samples []int16, preferred wire.Algo, sampleRate, segmentDurationSec float64) ([]byte, wire.Algo, error) {
 	switch preferred {
+	case wire.AlgoRANS:
+		if data := rans.EncodeIfSmaller(samples, 0); data != nil {
+			return data, wire.AlgoRANS, nil
+		}
+		return nil, 0, fmt.Errorf("rANS cannot improve the raw PCM size")
 	case wire.AlgoColumnar:
 		// Streaming selection only admits discrete coding. Broader shuffle
 		// trials require the explicit ColumnarOptions archive API.
-		if payload, ok := columnar.Discrete(samples); ok {
+		if payload := columnar.BestDiscrete(samples, 16); payload != nil {
 			return payload, wire.AlgoColumnar, nil
 		}
 		return raw.EncodeInt16(samples), wire.AlgoNone, nil
@@ -476,8 +533,13 @@ func EncodeInt16Preferred(samples []int16, preferred wire.Algo, sampleRate, segm
 // EncodeInt32Preferred is the INT24-host equivalent of EncodeInt16Preferred.
 func EncodeInt32Preferred(samples []int32, preferred wire.Algo, sampleRate, segmentDurationSec float64) ([]byte, wire.Algo, error) {
 	switch preferred {
+	case wire.AlgoRANS:
+		if data := rans.EncodeIfSmaller(samples, 0); data != nil {
+			return data, wire.AlgoRANS, nil
+		}
+		return nil, 0, fmt.Errorf("rANS cannot improve the raw PCM size")
 	case wire.AlgoColumnar:
-		if payload, ok := columnar.Discrete(samples); ok {
+		if payload := columnar.BestDiscrete(samples, 24); payload != nil {
 			return payload, wire.AlgoColumnar, nil
 		}
 		payload, err := raw.EncodeInt24(samples)
@@ -618,7 +680,11 @@ func EncodeInt32(samples []int32, blockCodec block.BlockCodec, sampleRate, segme
 		mode := selectionMode(blockCodec)
 		profile := profileValuesForMode(samples, segment.SamplesForRate(sampleRate, segmentDurationSec), 3, mode)
 		result, err := encodeInt32AdaptiveEstimated(samples, sampleRate, segmentDurationSec, profile, mode, wire.AlgoNone, estimateScales{})
-		return result.payload, result.algo, err
+		if err != nil {
+			return nil, 0, err
+		}
+		payload, algo := refineResidual(samples, mode, result.payload, result.algo)
+		return payload, algo, nil
 	}
 	var candidates []pcmCandidate
 
@@ -654,17 +720,34 @@ func EncodeInt32(samples []int32, blockCodec block.BlockCodec, sampleRate, segme
 func archiveInt16(samples []int16, mode SelectionMode, payload []byte, algo wire.Algo) ([]byte, wire.Algo) {
 	if mode == SelectionSmallest {
 		if smaller := adaptivepcm.ArchiveInt16IfSmaller(samples, len(payload)); smaller != nil {
-			return smaller, wire.AlgoAdaptivePCM
+			payload, algo = smaller, wire.AlgoAdaptivePCM
+		}
+	}
+	return refineResidual(samples, mode, payload, algo)
+}
+
+// Compete with the actual scalar winner, including on a selector cache hit.
+// Keep its original predictor in the cache for the next independent block.
+func refineResidual[T int16 | int32](samples []T, mode SelectionMode, payload []byte, algo wire.Algo) ([]byte, wire.Algo) {
+	if mode == SelectionFast || len(samples) < 256 || len(payload) <= 20 {
+		return payload, algo
+	}
+	if ranked := columnar.RankedIfSmaller(samples, len(payload)); ranked != nil {
+		payload, algo = ranked, wire.AlgoColumnar
+	}
+	if mode == SelectionSmallest {
+		if smaller := rans.EncodeIfSmaller(samples, len(payload)); smaller != nil {
+			return smaller, wire.AlgoRANS
 		}
 	}
 	return payload, algo
 }
 
 // Probe run/dictionary coding on fresh selections. The cached path already
-// supports Columnar and invalidates it when the dictionary overflows.
+// supports Columnar and invalidates it if both representations lose.
 func considerDiscrete[T ~int16 | ~int32](samples []T, incumbent adaptivePCMResult) adaptivePCMResult {
-	payload, ok := columnar.Discrete(samples)
-	if !ok || len(payload) >= len(incumbent.payload) {
+	payload, ok := columnar.DiscreteIfSmaller(samples, len(incumbent.payload))
+	if !ok {
 		return incumbent
 	}
 	return adaptivePCMResult{payload: payload, algo: wire.AlgoColumnar, plannedAlgo: wire.AlgoColumnar,

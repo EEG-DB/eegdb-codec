@@ -38,6 +38,27 @@ func TestPredictiveRiceRejectsV1(t *testing.T) {
 	require.ErrorContains(t, err, "unsupported predictive rice version")
 }
 
+func TestCompetitionAppendsToReusedFrame(t *testing.T) {
+	samples := make([]int32, 2077)
+	for i := range samples {
+		samples[i] = int32((i*8171)%30031) - 15000
+	}
+	var c Competition
+	ok, err := c.Consider(samples)
+	require.NoError(t, err)
+	require.True(t, ok)
+	want := c.Encode(samples)
+	buf := make([]byte, len(want)+9)
+	for i := range buf {
+		buf[i] = 0xff
+	}
+	got := c.AppendTo(buf[:8], samples)
+	require.Equal(t, []byte{255, 255, 255, 255, 255, 255, 255, 255}, got[:8])
+	require.Equal(t, want, got[8:])
+	require.Equal(t, byte(255), buf[len(buf)-1])
+	require.Equal(t, want, c.AppendTo(nil, samples))
+}
+
 func TestPredictiveRiceInt16RoundTrip(t *testing.T) {
 	samples := make([]int16, 1024)
 	for i := range samples {
@@ -228,12 +249,42 @@ func referenceEncodeAdaptivePredictiveRice(samples []int32, maxK uint8, partSize
 			referenceWriteRiceCode(&bw, v, k)
 		}
 		bits := bw.bytes()
+		if p, payload, ok := referenceSparse(part, len(bits)); ok {
+			predictor, k, bits = p, sparseK, payload
+		}
 		out = append(out, predictor|k<<2)
 		out = binary.AppendUvarint(out, zigZagEncode64(int64(part[0])))
 		out = binary.AppendUvarint(out, uint64(len(bits)))
 		out = append(out, bits...)
 	}
 	return out
+}
+
+func referenceSparse(samples []int32, limit int) (uint8, []byte, bool) {
+	var best []byte
+	var chosen uint8
+	found := false
+	for _, p := range []uint8{ricePredictPrevious, ricePredictLinear, ricePredictQuadratic, ricePredictZero} {
+		if len(samples) < 32 || !sparseCandidate(samples, p) {
+			continue
+		}
+		var codes []byte
+		last := -1
+		for i, v := range referenceRiceResidualsForPredictor(samples, p) {
+			if v != 0 {
+				codes = binary.AppendUvarint(codes, uint64(i-last-1))
+				codes = binary.AppendUvarint(codes, v)
+				last = i
+			}
+		}
+		if last >= 0 && last < len(samples)-2 {
+			codes = binary.AppendUvarint(codes, uint64(len(samples)-2-last))
+		}
+		if len(codes) < limit {
+			chosen, best, limit, found = p, codes, len(codes), true
+		}
+	}
+	return chosen, best, found
 }
 
 func referenceChooseRicePredictor(samples []int32, maxK uint8) (uint8, []uint64, uint8) {
@@ -438,10 +489,14 @@ func TestRiceSizeAnalysisMatchesReferencePredictors(t *testing.T) {
 		}
 		for _, maxK := range []uint8{16, 31} {
 			wantPredictor, residuals, wantK := referenceChooseRicePredictor(samples, maxK)
+			wantCost := riceEncodedBitCost(residuals, wantK)
+			if p, payload, ok := referenceSparse(samples, int((wantCost+7)/8)); ok {
+				wantPredictor, wantK, wantCost = p, sparseK, uint64(len(payload)*8)
+			}
 			predictor, k, cost := chooseRicePredictorSize(samples, maxK)
 			require.Equal(t, wantPredictor, predictor)
 			require.Equal(t, wantK, k)
-			require.Equal(t, riceEncodedBitCost(residuals, wantK), cost)
+			require.Equal(t, wantCost, cost)
 		}
 	}
 }

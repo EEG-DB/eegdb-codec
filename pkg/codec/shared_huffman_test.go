@@ -12,7 +12,10 @@ func TestSharedHuffmanPublicRoundTripAndCABI(t *testing.T) {
 	r := rand.New(rand.NewSource(9))
 	values := make([]int16, 16000)
 	for i := range values {
-		values[i] = int16(r.Intn(32)*397 - 6000)
+		// Keep the increment alphabet small while the levels span many ranks.
+		if i > 0 {
+			values[i] = values[i-1] + int16((r.Intn(32)*2-31)*17)
+		}
 	}
 	options := SharedHuffmanOptions{FrameSamples: 160, SampleRate: 160, SegmentDurationSec: 1, BlockCodec: BlockCodecSmallest}
 	payload, algo, err := EncodeInt16SharedHuffman(values, options)
@@ -70,4 +73,20 @@ func TestSharedHuffmanPublicFallbackAndINT24(t *testing.T) {
 	options.BlockCodec = BlockCodec(-1)
 	_, _, err = EncodeInt24SharedHuffman(values, options)
 	require.Error(t, err)
+}
+
+func TestSharedHuffmanKeepsSmallerRankedData(t *testing.T) {
+	r := rand.New(rand.NewSource(9))
+	x := make([]int16, 16000)
+	for i := range x {
+		x[i] = int16((r.Intn(32) - 16) * 397)
+	}
+	options := SharedHuffmanOptions{FrameSamples: 160, SampleRate: 160, SegmentDurationSec: 1, BlockCodec: BlockCodecSmallest}
+	payload, algo, err := EncodeInt16SharedHuffman(x, options)
+	require.NoError(t, err)
+	require.Equal(t, wire.AlgoColumnar, algo)
+	require.Equal(t, []byte{1, 4}, payload[:2])
+	got, err := DecodeInt16SamplesRange(payload, algo, len(x), 113, 8199)
+	require.NoError(t, err)
+	require.Equal(t, x[113:8199], got)
 }

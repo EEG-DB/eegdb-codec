@@ -30,28 +30,28 @@ func encodeSegmented[T ~int16 | ~int32](samples []T, segmentSize, headerSize, ma
 	}
 	limit := block.DeltaLimit(len(samples), headerSize == 3)
 	if len(samples) <= segmentSize {
-		width := deltaWidth(samples)
-		if maxBytes > 0 && deltaBlobSize(len(samples), headerSize, width) >= maxBytes {
+		layout := segmentLayout(samples)
+		if maxBytes > 0 && layout.size(len(samples), headerSize) >= maxBytes {
 			return nil, nil
 		}
-		if deltaBlobSize(len(samples), headerSize, width) > limit {
+		if layout.size(len(samples), headerSize) > limit {
 			return nil, fmt.Errorf("delta payload exceeds %d bytes", limit)
 		}
-		return appendDelta(nil, samples, headerSize, width), nil
+		return appendDeltaSegment(nil, samples, headerSize, layout), nil
 	}
 
 	segments := (len(samples)-1)/segmentSize + 1
-	var localWidths [32]uint8
+	var localWidths [32]deltaLayout
 	widths := localWidths[:0]
 	if segments > len(localWidths) {
-		widths = make([]uint8, 0, segments)
+		widths = make([]deltaLayout, 0, segments)
 	}
 	size := 8
 	for start := 0; start < len(samples); {
 		end := min(start+segmentSize, len(samples))
-		width := deltaWidth(samples[start:end])
-		widths = append(widths, uint8(width))
-		size += 4 + deltaBlobSize(end-start, headerSize, width)
+		layout := segmentLayout(samples[start:end])
+		widths = append(widths, layout)
+		size += 4 + layout.size(end-start, headerSize)
 		if size > limit {
 			return nil, fmt.Errorf("segmented delta payload exceeds %d bytes", limit)
 		}
@@ -61,17 +61,21 @@ func encodeSegmented[T ~int16 | ~int32](samples []T, segmentSize, headerSize, ma
 		start = end
 	}
 
+	return packSegments(samples, segmentSize, headerSize, size, widths), nil
+}
+
+func packSegments[T ~int16 | ~int32](samples []T, segmentSize, headerSize, size int, widths []deltaLayout) []byte {
 	out := make([]byte, 0, size)
 	out = append(out, segment.Magic...)
-	out = binary.LittleEndian.AppendUint32(out, uint32(segments))
+	out = binary.LittleEndian.AppendUint32(out, uint32(len(widths)))
 	start := 0
 	for _, width := range widths {
 		end := min(start+segmentSize, len(samples))
 		out = binary.LittleEndian.AppendUint32(out, uint32(end-start))
-		out = appendDelta(out, samples[start:end], headerSize, uint(width))
+		out = appendDeltaSegment(out, samples[start:end], headerSize, width)
 		start = end
 	}
-	return out, nil
+	return out
 }
 
 func DecodeSegmentedInt16(data []byte, numSamples int) ([]int16, error) {
@@ -131,10 +135,23 @@ func decodeRange[T int16 | int32](data []byte, total, start, end, header int, ma
 			return nil, fmt.Errorf("invalid segment %d length", i)
 		}
 		width := data[header-1]
+		payloadStart := header
+		var scale byte
+		if width&shiftedDelta != 0 {
+			width &^= shiftedDelta
+			if len(data) <= header {
+				return nil, fmt.Errorf("truncated delta shift")
+			}
+			scale = data[header]
+			if width == 0 || scale == 0 || scale >= maxWidth-1 || int(width)+int(scale) > int(maxWidth) {
+				return nil, fmt.Errorf("invalid delta shift %d for width %d", scale, width)
+			}
+			payloadStart++
+		}
 		if width > maxWidth || n == 1 && width != 0 {
 			return nil, fmt.Errorf("invalid segment %d bit width %d", i, width)
 		}
-		size := uint64(header) + (uint64(n-1)*uint64(width)+7)/8
+		size := uint64(payloadStart) + (uint64(n-1)*uint64(width)+7)/8
 		if size > uint64(len(data)) {
 			return nil, fmt.Errorf("segment %d blob truncated", i)
 		}
@@ -148,7 +165,7 @@ func decodeRange[T int16 | int32](data []byte, total, start, end, header int, ma
 			if header == 5 {
 				seed = T(binary.LittleEndian.Uint32(data))
 			}
-			unpackWindow(dst, data[header:size], seed, width, lo)
+			unpackWindow(dst, data[payloadStart:size], seed, width, lo, scale)
 		}
 		data = data[size:]
 		pos += n
@@ -159,9 +176,40 @@ func decodeRange[T int16 | int32](data []byte, total, start, end, header int, ma
 	return out, nil
 }
 
-// SegmentedSize counts the unwrapped payload, including segment padding.
-// The first sample occupies two bytes for INT16 and four for INT24.
+// Plan retains exact segment widths for one candidate, never across chunks.
+// Source samples must stay unchanged until Encode returns.
+type Plan[T int16 | int32] struct {
+	samples                   []T
+	segmentSize, header, size int
+	widths                    []deltaLayout
+}
+
+func (p Plan[T]) Size() int { return p.size }
+
+func (p Plan[T]) Encode() ([]byte, error) {
+	if p.size == 0 {
+		return nil, fmt.Errorf("empty delta plan")
+	}
+	if limit := block.DeltaLimit(len(p.samples), p.header == 3); p.size > limit {
+		return nil, fmt.Errorf("delta payload exceeds %d bytes", limit)
+	}
+	if len(p.widths) == 1 {
+		return appendDeltaSegment(nil, p.samples, p.header, p.widths[0]), nil
+	}
+	return packSegments(p.samples, p.segmentSize, p.header, p.size, p.widths), nil
+}
+
+// SegmentedSize counts the unwrapped payload without retaining a plan.
 func SegmentedSize[T int16 | int32](x []T, segmentSize int) int {
+	return Analyze(x, segmentSize, nil)
+}
+
+// Analyze optionally retains the segment widths so the planner can encode
+// its selected candidate without repeating the width scan.
+func Analyze[T int16 | int32](x []T, segmentSize int, plan *Plan[T]) int {
+	if plan != nil {
+		*plan = Plan[T]{}
+	}
 	if len(x) == 0 {
 		return 0
 	}
@@ -172,21 +220,55 @@ func SegmentedSize[T int16 | int32](x []T, segmentSize int) int {
 	if _, ok := any(x).([]int32); ok {
 		header = 5
 	}
-	if len(x) <= segmentSize {
-		return deltaBlobSize(len(x), header, deltaWidth(x))
+	count := 1 + (len(x)-1)/segmentSize
+	if plan != nil {
+		*plan = Plan[T]{samples: x, segmentSize: segmentSize, header: header, widths: make([]deltaLayout, count)}
 	}
-	total := 8
-	for len(x) > 0 {
+	total := 0
+	if count > 1 {
+		total = 8 + 4*count
+	}
+	for i := 0; len(x) > 0; i++ {
 		n := min(segmentSize, len(x))
-		total += 4 + deltaBlobSize(n, header, deltaWidth(x[:n]))
+		layout := segmentLayout(x[:n])
+		total += layout.size(n, header)
+		if plan != nil {
+			plan.widths[i] = layout
+		}
 		x = x[n:]
+	}
+	if plan != nil {
+		plan.size = total
 	}
 	return total
 }
 
+// DecodeFrameInto reconstructs a range from a single unsegmented AP frame.
+func DecodeFrameInto[T int16 | int32](dst []T, data []byte, count, start int) error {
+	header, maxWidth := 3, byte(17)
+	if _, ok := any(dst).([]int32); ok {
+		header, maxWidth = 5, 33
+	}
+	if len(data) < header || count <= 0 || start < 0 || start > count-len(dst) {
+		return fmt.Errorf("invalid delta frame")
+	}
+	width := data[header-1]
+	if width > maxWidth || count == 1 && width != 0 || len(data) != deltaBlobSize(count, header, uint(width)) {
+		return fmt.Errorf("invalid delta frame width or size")
+	}
+	seed := T(binary.LittleEndian.Uint16(data))
+	if header == 5 {
+		seed = T(binary.LittleEndian.Uint32(data))
+	}
+	if len(dst) != 0 {
+		unpackWindow(dst, data[header:], seed, width, start, 0)
+	}
+	return nil
+}
+
 // The caller validates the entire packed length. Reconstruct the prefix
 // in a register, then stop as soon as the requested window is complete.
-func unpackWindow[T int16 | int32](dst []T, packed []byte, value T, width byte, start int) {
+func unpackWindow[T int16 | int32](dst []T, packed []byte, value T, width byte, start int, scale byte) {
 	if width == 0 {
 		for i := range dst {
 			dst[i] = value
@@ -196,18 +278,33 @@ func unpackWindow[T int16 | int32](dst []T, packed []byte, value T, width byte, 
 	if start == 0 {
 		dst[0] = value
 	}
-	var word uint64
-	var available byte
-	shift := 64 - width
-	for i := 1; i < start+len(dst); i++ {
-		for available < width {
-			word |= uint64(packed[0]) << available
-			packed = packed[1:]
-			available += 8
+	// Load an unaligned word for each delta. Even 33-bit
+	// deltas also fit a 64-bit word with any initial bit offset.
+	pos := uint64(0)
+	shift := uint(64 - width)
+	// Sign-extend and restore shared low bits in the same arithmetic shift.
+	right := shift - uint(scale)
+	i := 1
+	stop := start + len(dst)
+	for i < stop && pos/8+8 <= uint64(len(packed)) {
+		word := binary.LittleEndian.Uint64(packed[pos/8:]) >> (pos & 7)
+		value += T(int64(word<<shift) >> right)
+		if i >= start {
+			dst[i-start] = value
 		}
-		value += T(int64(word<<shift) >> shift)
+		i++
+		pos += uint64(width)
+	}
+	if i == stop {
+		return
+	}
+	// At most seven bytes remain. Pad locally and never read past a frame.
+	var tail [8]byte
+	copy(tail[:], packed[pos/8:])
+	word := binary.LittleEndian.Uint64(tail[:]) >> (pos & 7)
+	for ; i < stop; i++ {
+		value += T(int64(word<<shift) >> right)
 		word >>= width
-		available -= width
 		if i >= start {
 			dst[i-start] = value
 		}

@@ -3,7 +3,6 @@ package deltabp
 import (
 	"encoding/binary"
 	"fmt"
-	"math/bits"
 )
 
 // DeltaBitPackCompressInt32 compresses int32 samples using delta + bit-packing.
@@ -24,66 +23,12 @@ func DeltaBitPackDecompressInt32(data []byte, numSamples int) ([]int32, error) {
 		return nil, fmt.Errorf("invalid numSamples: %d", numSamples)
 	}
 
-	firstValue := int32(binary.LittleEndian.Uint32(data[0:4]))
-	bitWidth := data[4]
-
+	width := data[4]
+	if width > 33 || (numSamples == 1 && width != 0) || (uint64(numSamples-1)*uint64(width)+7)/8 > uint64(len(data)-5) {
+		return nil, fmt.Errorf("invalid packed delta width or length")
+	}
 	result := make([]int32, numSamples)
-	result[0] = firstValue
-	if numSamples == 1 {
-		return result, nil
-	}
-
-	numDeltas := numSamples - 1
-	packedData := data[5:]
-
-	if bitWidth == 0 {
-		for i := 1; i < numSamples; i++ {
-			result[i] = result[i-1]
-		}
-		return result, nil
-	}
-
-	var bitOffset uint64
-	for i := 0; i < numDeltas; i++ {
-		byteOffset := bitOffset / 8
-		bitInByte := bitOffset % 8
-
-		var encoded uint64
-		var bitsRead uint8
-
-		for bitsRead < bitWidth {
-			if int(byteOffset) >= len(packedData) {
-				return nil, fmt.Errorf("packed data exhausted at delta %d", i)
-			}
-			availBits := 8 - uint8(bitInByte)
-			readBits := bitWidth - bitsRead
-			if readBits > availBits {
-				readBits = availBits
-			}
-			mask := uint64(1<<readBits - 1)
-			valuePart := uint64(packedData[byteOffset]>>uint8(bitInByte)) & mask
-			encoded |= valuePart << bitsRead
-			bitsRead += readBits
-			byteOffset++
-			bitInByte = 0
-		}
-
-		var delta int64
-		if bitWidth == 64 {
-			delta = int64(encoded)
-		} else {
-			signBit := uint64(1) << (bitWidth - 1)
-			if encoded&signBit != 0 {
-				delta = int64(encoded | (^uint64(0) << bitWidth))
-			} else {
-				delta = int64(encoded)
-			}
-		}
-
-		result[i+1] = result[i] + int32(delta)
-		bitOffset += uint64(bitWidth)
-	}
-
+	unpackWindow(result, data[5:], int32(binary.LittleEndian.Uint32(data)), width, 0, 0)
 	return result, nil
 }
 
@@ -107,16 +52,7 @@ func MaxDeltaInt32(samples []int32) int64 {
 
 // BestBitWidthInt32 calculates optimal bit width for int32 deltas.
 func BestBitWidthInt32(samples []int32) uint8 {
-	max := MaxDeltaInt32(samples)
-	if max == 0 {
-		return 0
-	}
-	unsignedBits := uint8(bits.Len64(uint64(max)))
-	bw := unsignedBits + 1
-	if bw > 64 {
-		bw = 64
-	}
-	return bw
+	return uint8(deltaWidth(samples))
 }
 
 // IsWorthCompressingInt32 checks if int32 delta-bitpack would save space vs raw storage.

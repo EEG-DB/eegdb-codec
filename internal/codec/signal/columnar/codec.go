@@ -1,6 +1,7 @@
 // Package columnar implements lossless low-cardinality and shuffled PCM coding.
 // Payload v1 has a version and mode byte. Modes 0/1 are runs/dictionary;
 // modes 2/3 are independently decodable byte/bit-shuffled Zstd frames.
+// Mode 4 stores an ordered alphabet with predictive Rice-coded ranks.
 package columnar
 
 import (
@@ -19,50 +20,67 @@ const maxFrameSamples = 2048
 func mapped(v int32) uint64   { return uint64(uint32(v<<1) ^ uint32(v>>31)) }
 func unmapped(v uint64) int32 { return int32(uint32(v>>1) ^ uint32(-int32(v&1))) }
 
-// Discrete aborts once cardinality exceeds 16. Waveforms pay only a short probe.
-// Its exact run and dictionary sizes are compared before either is emitted.
+// Discrete compares run and dictionary sizes before either is emitted.
 func Discrete[T ~int16 | ~int32](samples []T) ([]byte, bool) {
+	return DiscreteIfSmaller(samples, len(samples)*3)
+}
+
+// DiscreteIfSmaller requires a strict improvement over both raw and limit.
+// A dictionary has 16 entries, but a run stream can hold many distinct values.
+func DiscreteIfSmaller[T ~int16 | ~int32](samples []T, limit int) ([]byte, bool) {
 	if len(samples) < 1 || len(samples) > MaxSamples {
+		return nil, false
+	}
+	limit = min(limit, len(samples)*min(3, int(unsafe.Sizeof(samples[0]))))
+	if limit <= 4 {
 		return nil, false
 	}
 	var dictionary [16]int32
 	cardinality, runBytes := 0, 2
 	previous := int32(samples[0])
 	length := 0
-	for _, v := range samples {
+	for i, v := range samples {
 		value := int32(v)
+		if length > 0 && value == previous {
+			length++
+			continue
+		}
 		if value < -(1<<23) || value >= 1<<23 {
 			return nil, false
 		}
-		slot := 0
-		for slot < cardinality && dictionary[slot] != value {
-			slot++
-		}
-		if slot == cardinality {
-			if cardinality == len(dictionary) {
-				return nil, false
-			}
-			dictionary[cardinality] = value
-			cardinality++
-		}
-		if value != previous {
+		if length > 0 {
 			runBytes += uvarintSize(mapped(previous)) + uvarintSize(uint64(length))
-			previous = value
-			length = 0
 		}
-		length++
+		previous, length = value, 1
+		if cardinality <= len(dictionary) {
+			slot := 0
+			for slot < cardinality && dictionary[slot] != value {
+				slot++
+			}
+			if slot == cardinality {
+				if cardinality < len(dictionary) {
+					dictionary[cardinality] = value
+				} else if i < 32 && !likelyRuns(samples[i:]) {
+					// Dense waveforms should pay only a short probe.
+					return nil, false
+				}
+				cardinality++
+			}
+		}
+		if cardinality > len(dictionary) && runBytes+2 >= limit {
+			return nil, false
+		}
 	}
 	runBytes += uvarintSize(mapped(previous)) + uvarintSize(uint64(length))
 	width := bits.Len(uint(cardinality - 1))
-	dictionaryBytes := 3 + (len(samples)*width+7)/8
-	for _, v := range dictionary[:cardinality] {
-		dictionaryBytes += uvarintSize(mapped(v))
+	dictionaryBytes := limit
+	if cardinality <= len(dictionary) {
+		dictionaryBytes = 3 + (len(samples)*width+7)/8
+		for _, v := range dictionary[:cardinality] {
+			dictionaryBytes += uvarintSize(mapped(v))
+		}
 	}
-	sampleBytes := 2
-	if unsafe.Sizeof(samples[0]) == 4 {
-		sampleBytes = 3
-	}
-	if min(runBytes, dictionaryBytes) >= len(samples)*sampleBytes {
+	if min(runBytes, dictionaryBytes) >= limit {
 		return nil, false
 	}
 	if runBytes <= dictionaryBytes {
@@ -84,7 +102,8 @@ func Discrete[T ~int16 | ~int32](samples []T) ([]byte, bool) {
 		appendRun()
 		return out, true
 	}
-	out := []byte{1, 1, byte(cardinality)}
+	out := make([]byte, 3, dictionaryBytes)
+	out[0], out[1], out[2] = 1, 1, byte(cardinality)
 	for _, v := range dictionary[:cardinality] {
 		out = binary.AppendUvarint(out, mapped(v))
 	}
@@ -95,14 +114,44 @@ func Discrete[T ~int16 | ~int32](samples []T) ([]byte, bool) {
 		for dictionary[index] != int32(v) {
 			index++
 		}
-		for bit := 0; bit < width; bit++ {
-			position := i*width + bit
-			out[offset+position/8] |= byte((index>>bit)&1) << uint(position%8)
+		if width > 0 {
+			position := i * width
+			out[offset+position/8] |= byte(index << (position % 8))
+			if position%8+width > 8 {
+				out[offset+position/8+1] |= byte(index >> (8 - position%8))
+			}
 		}
 	}
 	return out, true
 }
+
+func likelyRuns[T ~int16 | ~int32](x []T) bool {
+	n := min(16, len(x)-1)
+	equal := 0
+	for i := 0; i < n; i++ {
+		j := i * (len(x) - 2) / max(1, n-1)
+		if x[j] == x[j+1] {
+			equal++
+		}
+	}
+	return equal > 0 && equal*2 >= n
+}
+
 func uvarintSize(v uint64) int { return max(1, (bits.Len64(v)+6)/7) }
+
+// BestDiscrete compares runs, the direct dictionary and ordered levels.
+// A nil result means none of them beat the raw PCM size.
+func BestDiscrete[T ~int16 | ~int32](samples []T, sampleBits int) []byte {
+	budget := len(samples) * (sampleBits / 8)
+	best, _ := DiscreteIfSmaller(samples, budget)
+	if best != nil {
+		budget = len(best)
+	}
+	if candidate := RankedIfSmaller(samples, budget); candidate != nil {
+		best = candidate
+	}
+	return best
+}
 
 // Encode compares discrete coding and independent shuffled frames. Plane coding
 // is optional because its scalar bit transpose costs more CPU than byte shuffle.
@@ -115,7 +164,7 @@ func Encode[T ~int16 | ~int32](samples []T, sampleBits, frameSamples int, planes
 			return nil, fmt.Errorf("columnar sample out of range")
 		}
 	}
-	best, _ := Discrete(samples)
+	best := BestDiscrete(samples, sampleBits)
 	if best != nil && len(best) <= 8 {
 		return best, nil
 	}
@@ -185,10 +234,13 @@ func Decode24(data []byte, n, start, end int) ([]int32, error) {
 	return Decode(data, n, start, end, 24)
 }
 func Decode(data []byte, n, start, end, sampleBits int) ([]int32, error) {
-	if (sampleBits != 16 && sampleBits != 24) || n < 1 || n > MaxSamples || start < 0 || end < start || end > n || len(data) < 2 || data[0] != 1 || data[1] > 3 {
+	if (sampleBits != 16 && sampleBits != 24) || n < 1 || n > MaxSamples || start < 0 || end < start || end > n || len(data) < 2 || data[0] != 1 || data[1] > rankedMode {
 		return nil, fmt.Errorf("invalid columnar payload")
 	}
 	mode := data[1]
+	if mode == rankedMode {
+		return decodeRanked(data[2:], n, start, end, sampleBits)
+	}
 	offset := 2
 	out := make([]int32, end-start)
 	readVar := func() (uint64, error) {

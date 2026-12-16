@@ -1,13 +1,12 @@
 package strategy
 
 import (
-	"github.com/eegdb/eegdb-codec/internal/codec/segment"
 	"math"
-	"sort"
 
 	"github.com/eegdb/eegdb-codec/internal/codec/block"
 	"github.com/eegdb/eegdb-codec/internal/codec/format/flac"
 	"github.com/eegdb/eegdb-codec/internal/codec/multichannel"
+	"github.com/eegdb/eegdb-codec/internal/codec/segment"
 	"github.com/eegdb/eegdb-codec/pkg/wire"
 )
 
@@ -270,6 +269,11 @@ func appendIfCompetitive(estimates []payloadEstimate, algo wire.Algo, bytes, raw
 
 func rankPayloadEstimates(estimates []payloadEstimate, policy SelectionMode, preferred wire.Algo) []payloadEstimate {
 	ranked := append([]payloadEstimate(nil), estimates...)
+	rankEstimatesInPlace(ranked, policy, preferred)
+	return ranked
+}
+
+func rankEstimatesInPlace(ranked []payloadEstimate, policy SelectionMode, preferred wire.Algo) {
 	rawBytes := math.MaxInt
 	for _, estimate := range ranked {
 		if estimate.algo == wire.AlgoNone {
@@ -277,7 +281,7 @@ func rankPayloadEstimates(estimates []payloadEstimate, policy SelectionMode, pre
 			break
 		}
 	}
-	sort.SliceStable(ranked, func(i, j int) bool {
+	less := func(i, j int) bool {
 		if policy == SelectionFast {
 			leftUseful := ranked[i].algo != wire.AlgoNone && ranked[i].bytes*100 <= rawBytes*98
 			rightUseful := ranked[j].algo != wire.AlgoNone && ranked[j].bytes*100 <= rawBytes*98
@@ -295,7 +299,14 @@ func rankPayloadEstimates(estimates []payloadEstimate, policy SelectionMode, pre
 			return ranked[i].bytes < ranked[j].bytes
 		}
 		return estimateMatchesPreferred(ranked[i].algo, preferred) && !estimateMatchesPreferred(ranked[j].algo, preferred)
-	})
+	}
+	// A handful of candidates: stable insertion avoids reflective sorting
+	// and lets the PCM planner keep the entire ranking on the stack.
+	for i := 1; i < len(ranked); i++ {
+		for j := i; j > 0 && less(j, j-1); j-- {
+			ranked[j], ranked[j-1] = ranked[j-1], ranked[j]
+		}
+	}
 	if policy == SelectionBalanced && len(ranked) > 1 {
 		selected := ranked[0]
 		for _, estimate := range ranked[1:] {
@@ -314,7 +325,6 @@ func rankPayloadEstimates(estimates []payloadEstimate, policy SelectionMode, pre
 			}
 		}
 	}
-	return ranked
 }
 
 func estimateCandidateCost(algo wire.Algo, mode SelectionMode) int {

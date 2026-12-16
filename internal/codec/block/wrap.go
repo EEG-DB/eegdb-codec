@@ -89,28 +89,32 @@ func Wrap(inner []byte, signalAlgo wire.Algo, blockCodec BlockCodec) ([]byte, wi
 }
 
 func wrapAdaptive(inner []byte, signalAlgo wire.Algo) ([]byte, wire.Algo, error) {
-	if len(inner) <= adaptiveExactLimit {
-		bestPayload := inner
-		bestAlgo := signalAlgo
-		if payload, algo, err := wrapLZ4(inner, signalAlgo); err == nil && len(payload) < len(bestPayload) {
-			bestPayload, bestAlgo = payload, algo
+	// Probes only need lengths. Exact trials need an owned copy of the winner.
+	probe := inner
+	if len(inner) > adaptiveExactLimit {
+		probe = adaptiveBlockProbe(inner)
+	}
+	lz, _ := trialLZ4(probe, signalAlgo)
+	z := trialZstd(probe, signalAlgo)
+	useZstd := lz == nil || len(z.data) < len(lz.data)
+	if len(inner) > adaptiveExactLimit {
+		if lz != nil {
+			releaseCompressionScratch(lz)
 		}
-		if payload, algo, err := wrapZstd(inner, signalAlgo); err == nil && len(payload) < len(bestPayload) {
-			bestPayload, bestAlgo = payload, algo
+		releaseCompressionScratch(z)
+		if useZstd {
+			return wrapZstd(inner, signalAlgo)
 		}
-		return bestPayload, bestAlgo, nil
+		return wrapLZ4(inner, signalAlgo)
 	}
-
-	probe := adaptiveBlockProbe(inner)
-	lz4Probe, lz4OK, err := compressLZ4(probe, signalAlgo)
-	if err != nil {
-		lz4OK = false
+	if useZstd {
+		if lz != nil {
+			releaseCompressionScratch(lz)
+		}
+		return finishTrial(inner, signalAlgo, z, wire.AlgoZstd)
 	}
-	zstdProbe := compressZstd(probe, signalAlgo)
-	if !lz4OK || len(zstdProbe) < len(lz4Probe) {
-		return wrapZstd(inner, signalAlgo)
-	}
-	return wrapLZ4(inner, signalAlgo)
+	releaseCompressionScratch(z)
+	return finishTrial(inner, signalAlgo, lz, wire.AlgoLZ4)
 }
 
 func adaptiveBlockProbe(inner []byte) []byte {
@@ -128,52 +132,54 @@ func adaptiveBlockProbe(inner []byte) []byte {
 	return probe
 }
 
+// Copy only a winning payload. The pooled buffers cannot escape to the caller.
+func finishTrial(inner []byte, signalAlgo wire.Algo, trial *compressionScratch, algo wire.Algo) ([]byte, wire.Algo, error) {
+	if trial == nil {
+		return inner, signalAlgo, nil
+	}
+	defer releaseCompressionScratch(trial)
+	if len(trial.data) >= len(inner) {
+		return inner, signalAlgo, nil
+	}
+	return append([]byte(nil), trial.data...), algo, nil
+}
+
 func wrapLZ4(inner []byte, signalAlgo wire.Algo) ([]byte, wire.Algo, error) {
-	out, ok, err := compressLZ4(inner, signalAlgo)
+	scratch, err := trialLZ4(inner, signalAlgo)
 	if err != nil {
 		return nil, 0, err
 	}
-	if ok && len(out) < len(inner) {
-		return out, wire.AlgoLZ4, nil
-	}
-	return inner, signalAlgo, nil
+	return finishTrial(inner, signalAlgo, scratch, wire.AlgoLZ4)
 }
 
-func compressLZ4(inner []byte, signalAlgo wire.Algo) ([]byte, bool, error) {
-	lz4Bound := lz4.CompressBlockBound(len(inner))
-	scratch := acquireCompressionScratch(HeaderSize + lz4Bound)
-	defer releaseCompressionScratch(scratch)
+func trialLZ4(inner []byte, signalAlgo wire.Algo) (*compressionScratch, error) {
+	scratch := acquireCompressionScratch(HeaderSize + lz4.CompressBlockBound(len(inner)))
 	buf := scratch.data
 	buf[0] = byte(signalAlgo)
 	binary.LittleEndian.PutUint32(buf[1:HeaderSize], uint32(len(inner)))
 	n, err := lz4.CompressBlock(inner, buf[HeaderSize:], nil)
-	if err != nil {
-		return nil, false, fmt.Errorf("lz4 compress: %w", err)
+	if err != nil || n == 0 {
+		releaseCompressionScratch(scratch)
+		if err != nil {
+			return nil, fmt.Errorf("lz4 compress: %w", err)
+		}
+		return nil, nil
 	}
-	if n == 0 {
-		return nil, false, nil
-	}
-	out := append([]byte(nil), buf[:HeaderSize+n]...)
-	return out, true, nil
+	scratch.data = buf[:HeaderSize+n]
+	return scratch, nil
 }
 
 func wrapZstd(inner []byte, signalAlgo wire.Algo) ([]byte, wire.Algo, error) {
-	out := compressZstd(inner, signalAlgo)
-	if len(out) < len(inner) {
-		return out, wire.AlgoZstd, nil
-	}
-	return inner, signalAlgo, nil
+	return finishTrial(inner, signalAlgo, trialZstd(inner, signalAlgo), wire.AlgoZstd)
 }
 
-func compressZstd(inner []byte, signalAlgo wire.Algo) []byte {
+func trialZstd(inner []byte, signalAlgo wire.Algo) *compressionScratch {
 	initZstd()
 	scratch := acquireCompressionScratch(HeaderSize + zstdEnc.MaxEncodedSize(len(inner)))
-	defer releaseCompressionScratch(scratch)
 	scratch.data[0] = byte(signalAlgo)
 	binary.LittleEndian.PutUint32(scratch.data[1:HeaderSize], uint32(len(inner)))
 	scratch.data = zstdEnc.EncodeAll(inner, scratch.data[:HeaderSize])
-	out := append([]byte(nil), scratch.data...)
-	return out
+	return scratch
 }
 
 // Unwrap 去掉 LZ4/Zstd 块层，还原信号层 payload。

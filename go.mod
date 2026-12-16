@@ -7,6 +7,7 @@ require (
 	github.com/mewkiz/flac v1.0.13
 	github.com/pierrec/lz4/v4 v4.1.26
 	github.com/stretchr/testify v1.11.1
+	golang.org/x/sys v0.46.0
 )
 
 require (

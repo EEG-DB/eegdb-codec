@@ -32,5 +32,6 @@
 #define EEGDB_ALGO_LPC_RICE ((uint8_t)0x1C)
 #define EEGDB_ALGO_SHARED_HUFFMAN ((uint8_t)0x1D)
 #define EEGDB_ALGO_COLUMNAR ((uint8_t)0x1F)
+#define EEGDB_ALGO_RANS ((uint8_t)0x20)
 
 #endif /* EEGDB_GENERATED_WIRE_H */

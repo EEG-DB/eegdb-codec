@@ -7,7 +7,7 @@ package wire
 // the decoder, so every caller that stores bytes must also store Algo.
 //
 // Ranges:
-// - 0x01..0x05 and 0x17..0x1F: signal/business-layer codecs
+// - 0x01..0x05 and 0x17..0x20: signal/business-layer codecs
 // - 0x10..0x11: secondary block wrappers around an inner signal payload
 // - 0x12..0x14: self-contained audio/container codecs
 // - 0x15..0x16: transform/lossy codecs
@@ -34,8 +34,9 @@ const (
 	AlgoAdaptivePCM      Algo = 0x1B // frame-adaptive delta/Rice/patched-bitpack PCM
 	AlgoLPCRice          Algo = 0x1C // partitioned linear prediction + Rice residuals
 	AlgoSharedHuffman    Algo = 0x1D // self-contained framed PCM with a shared Huffman model
-	AlgoColumnar         Algo = 0x1F // discrete or independently shuffled integer frames
 	AlgoSharedHuffmanRef Algo = 0x1E // framed PCM referencing a container-managed Huffman model
+	AlgoColumnar         Algo = 0x1F // discrete or independently shuffled integer frames
+	AlgoRANS             Algo = 0x20 // predictive PCM with a per-chunk rANS distribution
 )
 
 func (a Algo) String() string {
@@ -80,6 +81,8 @@ func (a Algo) String() string {
 		return "lpc-rice"
 	case AlgoSharedHuffman:
 		return "shared-huffman"
+	case AlgoRANS:
+		return "rans"
 	case AlgoColumnar:
 		return "columnar"
 	case AlgoSharedHuffmanRef:

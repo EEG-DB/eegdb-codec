@@ -184,13 +184,15 @@ func TestGraphRiceRejectsUnframedGRRB(t *testing.T) {
 	require.ErrorContains(t, err, "only GRF2")
 }
 
-// Fingerprints include the compact ERCE v3 payloads inside each graph frame.
+// Fingerprints include the sparse Rice payloads inside each graph frame.
 func TestGraphRiceEncodingGolden(t *testing.T) {
 	for _, config := range []struct {
 		samples, rate int
 		digest        string
 	}{
-		{256, 256, "105df50bc368038dff22ab291aaa19e888b1872826e2abf65a96202d2c4f7911"}, {769, 512, "595bffe3ca0c4c0ad7d734e6312caa288211916b97e6a9b0ef367b0763eb31bd"}, {2049, 2048, "e9f61927ec423791eaead5de69e160989228b5249c8090c7b17e9b56ee76445d"},
+		{256, 256, "37062b5604ff136a4428a74776390cd4b67ed190f0a895ea514f2a90d92ff380"},
+		{769, 512, "5f4007f315544a8fb1cefa5279d85a8d2a660071d39a0c20074f23145ae5f1ee"},
+		{2049, 2048, "2b1cc295b2194d918138c5dc0b4f2dea807d73e5a6e68e2fe8e354b87698fbc0"},
 	} {
 		channels := make([][]int32, 12)
 		ids := make([]uint16, len(channels))
@@ -315,6 +317,33 @@ func TestArchiveGraphDistantInvertedParent(t *testing.T) {
 	require.NoError(t, err)
 	require.Equal(t, x[18][1013:], got[0])
 	require.Equal(t, x[2][1013:], got[1])
+}
+
+func TestArchiveGraphFitsGainAcrossDCOffsets(t *testing.T) {
+	const n = 2421
+	x := [][]int16{make([]int16, n), make([]int16, n)}
+	state := uint32(11)
+	for i := range n {
+		state = state*1664525 + 1013904223
+		v := int16(state>>21) - 1024
+		x[0][i] = 12000 + v
+		x[1][i] = 9000 - 2*v
+	}
+	ids := []uint16{13, 7}
+	// Use identical frame lengths so only the regression choices change.
+	standard, err := EncodeGraphRiceInt16WithSearch(x, ids, 1024, StandardGraph)
+	require.NoError(t, err)
+	archive, err := EncodeGraphRiceInt16WithSearch(x, ids, 1024, ArchiveGraph)
+	require.NoError(t, err)
+	require.Less(t, len(archive), len(standard))
+	h, err := parseGraphRiceFrame(firstGraphRiceFrame(t, archive), GraphRiceHeader{})
+	require.NoError(t, err)
+	require.EqualValues(t, 0, h.Parents[1])
+	require.Equal(t, -2*GraphCoeffOne, h.CoefficientsQ12[1])
+	got, err := DecodeGraphRiceInt16Channels(archive, []int{1, 0}, 1018, n)
+	require.NoError(t, err)
+	require.Equal(t, x[1][1018:], got[0])
+	require.Equal(t, x[0][1018:], got[1])
 }
 
 func TestGraphRiceUnsignedParent(t *testing.T) {

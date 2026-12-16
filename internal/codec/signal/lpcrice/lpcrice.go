@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"math"
 	"slices"
+	"sync"
 
 	"github.com/eegdb/eegdb-codec/internal/codec/signal/rice"
 )
@@ -61,23 +62,15 @@ func Int32Size(samples []int32) (int, error) {
 
 // DecodeInt16Range decodes the half-open sample range [start,end).
 func DecodeInt16Range(payload []byte, numSamples, start, end int) ([]int16, error) {
-	values, err := decodeRange(payload, numSamples, start, end)
-	if err != nil {
-		return nil, err
+	if numSamples == 0 && start == 0 && end == 0 {
+		return []int16{}, nil
 	}
-	out := make([]int16, len(values))
-	for i, value := range values {
-		if value < math.MinInt16 || value > math.MaxInt16 {
-			return nil, fmt.Errorf("LPC-Rice decoded value %d exceeds int16", value)
-		}
-		out[i] = int16(value)
-	}
-	return out, nil
+	return decodeRange[int16](payload, numSamples, start, end)
 }
 
 // DecodeInt32Range decodes the half-open sample range [start,end).
 func DecodeInt32Range(payload []byte, numSamples, start, end int) ([]int32, error) {
-	return decodeRange(payload, numSamples, start, end)
+	return decodeRange[int32](payload, numSamples, start, end)
 }
 
 type partitionEncoding struct {
@@ -98,6 +91,7 @@ type preparedPartition struct {
 // and later encode it without repeating coefficient or residual analysis. The
 // source samples must not be mutated until Encode returns.
 type Prepared struct {
+	cached        []byte
 	samples       []int32
 	maxK          uint8
 	partitionSize int
@@ -132,11 +126,7 @@ func PrepareInt32(samples []int32) (*Prepared, error) {
 
 // PrepareInt16WithPlan reuses LPC models selected for an earlier stable chunk.
 func PrepareInt16WithPlan(samples []int16, plan *Plan) (*Prepared, error) {
-	values := make([]int32, len(samples))
-	for i, value := range samples {
-		values[i] = int32(value)
-	}
-	return prepareWithPlan(values, 16, plan)
+	return prepareWithPlan(samples, 16, plan)
 }
 
 // PrepareInt32WithPlan reuses LPC models selected for an earlier stable chunk.
@@ -297,11 +287,21 @@ func partitionRangesInto[T ~int16 | ~int32](samples []T, ranges [][2]int) [][2]i
 	return ranges
 }
 
-func prepareWithPlan(samples []int32, maxK uint8, plan *Plan) (*Prepared, error) {
+// Cached INT16 is already selected. Pack each winning partition immediately
+// and retain the smaller immutable byte stream instead of widened samples
+// and all 64-bit residuals. Scratch never escapes the call.
+type cachedBuffers struct {
+	model, baseline [lpcRiceLargePartitionSize]uint64
+}
+
+var cachedPool = sync.Pool{New: func() any { return new(cachedBuffers) }}
+
+func prepareWithPlan[T int16 | int32](samples []T, maxK uint8, plan *Plan) (*Prepared, error) {
 	if plan == nil || plan.partitionSize <= 0 || len(plan.coefficients) == 0 || len(plan.counts) != len(plan.coefficients) {
 		return nil, fmt.Errorf("invalid LPC-Rice plan")
 	}
-	ranges := dynamicPartitionRanges(samples)
+	var local [64][2]int
+	ranges := partitionRangesInto(samples, local[:0])
 	if len(ranges) != len(plan.layoutCounts) {
 		return nil, fmt.Errorf("LPC-Rice frame layout drifted")
 	}
@@ -312,7 +312,10 @@ func prepareWithPlan(samples []int32, maxK uint8, plan *Plan) (*Prepared, error)
 	}
 	// Validate drift against the original proposal, then reuse the chosen
 	// merged boundaries without repeating coefficient or merge searches.
-	ranges = make([][2]int, len(plan.counts))
+	if len(plan.counts) > len(ranges) {
+		return nil, fmt.Errorf("invalid LPC-Rice cached partition count")
+	}
+	ranges = ranges[:len(plan.counts)]
 	position := 0
 	for i, count := range plan.counts {
 		if count <= 0 || count > lpcRiceLargePartitionSize || count > len(samples)-position {
@@ -324,12 +327,26 @@ func prepareWithPlan(samples []int32, maxK uint8, plan *Plan) (*Prepared, error)
 	if position != len(samples) {
 		return nil, fmt.Errorf("LPC-Rice frame layout drifted")
 	}
-	prepared, err := newPrepared(samples, maxK, plan.partitionSize, len(ranges))
-	if err != nil {
-		return nil, err
+	values, is32 := any(samples).([]int32)
+	var prepared *Prepared
+	var buffers *cachedBuffers
+	if is32 {
+		var err error
+		prepared, err = newPrepared(values, maxK, plan.partitionSize, len(ranges))
+		if err != nil {
+			return nil, err
+		}
+	} else {
+		if plan.partitionSize > math.MaxUint16 || uint64(len(samples)) > math.MaxUint32 {
+			return nil, fmt.Errorf("invalid LPC-Rice cached layout")
+		}
+		prepared = &Prepared{maxK: maxK, partitionSize: plan.partitionSize, partitions: make([]preparedPartition, 0, len(ranges)), size: lpcHeaderSize}
+		prepared.cached = make([]byte, lpcHeaderSize, lpcHeaderSize+len(samples))
+		buffers = cachedPool.Get().(*cachedBuffers)
+		defer cachedPool.Put(buffers)
 	}
 	prepared.layoutCounts = append([]int(nil), plan.layoutCounts...)
-	var scratch []uint64
+	var scratch, model []uint64
 	var centeredBuffer [lpcRiceLargePartitionSize]int64
 	for partition, bounds := range ranges {
 		start, end := bounds[0], bounds[1]
@@ -340,7 +357,10 @@ func prepareWithPlan(samples []int32, maxK uint8, plan *Plan) (*Prepared, error)
 		}
 		bias := partitionMean(part)
 		centered := centerSamples(part, bias, centeredBuffer[:])
-		candidate := makeCandidateCentered(part, centered, bias, coefficients, maxK, nil)
+		if buffers != nil {
+			model, scratch = buffers.model[:], buffers.baseline[:]
+		}
+		candidate := makeCandidateCentered(part, centered, bias, coefficients, maxK, model)
 		// A unity first-order model is already the baseline.
 		if len(coefficients) != 1 || coefficients[0] != 1<<lpcCoefficientShift {
 			baseline := makeCandidateCentered(part, centered, bias, []int16{1 << lpcCoefficientShift}, maxK, scratch)
@@ -350,7 +370,14 @@ func prepareWithPlan(samples []int32, maxK uint8, plan *Plan) (*Prepared, error)
 				scratch = baseline.residuals
 			}
 		}
+		if buffers != nil {
+			prepared.cached = appendPartition(prepared.cached, part, candidate)
+			candidate.residuals = nil
+		}
 		prepared.addPartition(start, end, candidate)
+	}
+	if prepared.cached != nil {
+		prepared.writeHeader(prepared.cached, len(samples))
 	}
 	return prepared, nil
 }
@@ -399,40 +426,66 @@ func (prepared *Prepared) Encode() []byte {
 	if prepared == nil {
 		return nil
 	}
+	if prepared.cached != nil {
+		return slices.Clone(prepared.cached)
+	}
 	out := make([]byte, lpcHeaderSize, prepared.size)
+	prepared.writeHeader(out, len(prepared.samples))
+	for _, part := range prepared.partitions {
+		out = appendPartition(out, prepared.samples[part.start:part.end], part.encoding)
+	}
+	return out
+}
+
+func (prepared *Prepared) writeHeader(out []byte, n int) {
 	copy(out[:4], lpcRiceMagic)
 	out[4], out[5] = lpcRiceVersion, prepared.maxK
 	binary.LittleEndian.PutUint16(out[6:8], uint16(prepared.partitionSize))
-	binary.LittleEndian.PutUint32(out[8:12], uint32(len(prepared.samples)))
+	binary.LittleEndian.PutUint32(out[8:12], uint32(n))
 	binary.LittleEndian.PutUint32(out[12:16], uint32(len(prepared.partitions)))
+}
 
-	for _, partition := range prepared.partitions {
-		candidate := partition.encoding
-		byteCount := int((candidate.bitCost + 7) / 8)
-		var header [lpcPartitionHeader]byte
-		binary.LittleEndian.PutUint16(header[0:2], uint16(partition.end-partition.start))
-		header[2], header[3] = uint8(candidate.order), candidate.k
-		binary.LittleEndian.PutUint32(header[4:8], uint32(candidate.bias))
-		binary.LittleEndian.PutUint32(header[8:12], uint32(byteCount))
-		out = append(out, header[:]...)
-		for _, coefficient := range candidate.coefficients {
-			var encoded [2]byte
-			binary.LittleEndian.PutUint16(encoded[:], uint16(coefficient))
-			out = append(out, encoded[:]...)
-		}
-		for _, value := range prepared.samples[partition.start : partition.start+candidate.order] {
-			var encoded [4]byte
-			binary.LittleEndian.PutUint32(encoded[:], uint32(value))
-			out = append(out, encoded[:]...)
-		}
-		// Encode directly into the final output instead of copying a partition buffer.
-		writer := bitWriter{buffer: out[len(out) : len(out) : len(out)+byteCount]}
-		for _, residual := range candidate.residuals {
-			writeRice(&writer, residual, candidate.k)
-		}
-		out = out[:len(out)+len(writer.bytes())]
+func appendPartition[T int16 | int32](out []byte, samples []T, candidate partitionEncoding) []byte {
+	size := partitionBytes(candidate)
+	base := len(out)
+	out = append(out, make([]byte, size)...)
+	data := out[base:]
+	binary.LittleEndian.PutUint16(data, uint16(len(samples)))
+	data[2], data[3] = uint8(candidate.order), candidate.k
+	binary.LittleEndian.PutUint32(data[4:], uint32(candidate.bias))
+	binary.LittleEndian.PutUint32(data[8:], uint32((candidate.bitCost+7)/8))
+	data = data[lpcPartitionHeader:]
+	for _, v := range candidate.coefficients {
+		binary.LittleEndian.PutUint16(data, uint16(v))
+		data = data[2:]
 	}
+	for _, v := range samples[:candidate.order] {
+		binary.LittleEndian.PutUint32(data, uint32(v))
+		data = data[4:]
+	}
+	packRice(data, candidate.residuals, candidate.k)
 	return out
+}
+
+// Unary zeros and byte padding are already clear. Write the stop bit and
+// remainder together, preserving the preceding code in the first byte.
+func packRice(dst []byte, values []uint64, k uint8) {
+	mask := uint64(1)<<k - 1
+	var pos uint64
+	for _, v := range values {
+		pos += v >> k
+		code := ((v&mask)<<1 | 1) << (pos & 7)
+		tail := dst[pos>>3:]
+		if len(tail) >= 8 {
+			binary.LittleEndian.PutUint64(tail, code|uint64(tail[0]))
+		} else {
+			for j := 0; code != 0; j++ {
+				tail[j] |= byte(code)
+				code >>= 8
+			}
+		}
+		pos += 1 + uint64(k)
+	}
 }
 
 func choosePartition(samples []int32, maxK uint8) partitionEncoding {
@@ -481,7 +534,7 @@ func makeCandidateInto(samples []int32, bias int32, coefficients []int16, maxK u
 	return makeCandidateCentered(samples, centerSamples(samples, bias, buffer[:]), bias, coefficients, maxK, residuals)
 }
 
-func makeCandidateCentered(samples []int32, centered []int64, bias int32, coefficients []int16, maxK uint8, residuals []uint64) partitionEncoding {
+func makeCandidateCentered[T int16 | int32](samples []T, centered []int64, bias int32, coefficients []int16, maxK uint8, residuals []uint64) partitionEncoding {
 	order := len(coefficients)
 	count := len(samples) - order
 	if cap(residuals) < count {
@@ -504,7 +557,7 @@ func makeCandidateCentered(samples []int32, centered []int64, bias int32, coeffi
 	}
 }
 
-func partitionMean(samples []int32) int32 {
+func partitionMean[T int16 | int32](samples []T) int32 {
 	var sum int64
 	for _, value := range samples {
 		sum += int64(value)
@@ -514,7 +567,7 @@ func partitionMean(samples []int32) int32 {
 
 // partitionAutocorrelation computes every lag once so evaluating multiple LPC
 // orders does not repeatedly scan the same partition.
-func centerSamples(samples []int32, bias int32, buffer []int64) []int64 {
+func centerSamples[T int16 | int32](samples []T, bias int32, buffer []int64) []int64 {
 	if len(buffer) < len(samples) {
 		buffer = make([]int64, len(samples))
 	}
@@ -636,7 +689,7 @@ func predictCentered(centered []int64, index int, bias int32, coefficients []int
 	return int64(bias) + sum
 }
 
-func decodeRange(payload []byte, numSamples, start, end int) ([]int32, error) {
+func decodeRange[T int16 | int32](payload []byte, numSamples, start, end int) ([]T, error) {
 	if start < 0 || end > numSamples || start > end {
 		return nil, fmt.Errorf("invalid sample range [%d:%d) for %d samples", start, end, numSamples)
 	}
@@ -657,7 +710,7 @@ func decodeRange(payload []byte, numSamples, start, end int) ([]int32, error) {
 		return nil, fmt.Errorf("invalid LPC-Rice header")
 	}
 
-	out := make([]int32, 0, end-start)
+	out := make([]T, 0, end-start)
 	offset, sample := lpcHeaderSize, 0
 	for partition := 0; partition < parts; partition++ {
 		if offset+lpcPartitionHeader > len(payload) {
@@ -672,16 +725,8 @@ func decodeRange(payload []byte, numSamples, start, end int) ([]int32, error) {
 		if count <= 0 || count > partSize || order <= 0 || order > 12 || order > count || k > maxK || metadataLen > len(payload)-offset {
 			return nil, fmt.Errorf("invalid LPC-Rice partition %d", partition)
 		}
-		var coefficients [12]int16
-		for i := 0; i < order; i++ {
-			coefficients[i] = int16(binary.LittleEndian.Uint16(payload[offset+i*2 : offset+i*2+2]))
-		}
-		offset += order * 2
-		var history [12]int32
-		for i := 0; i < order; i++ {
-			history[i] = int32(binary.LittleEndian.Uint32(payload[offset+i*4 : offset+i*4+4]))
-		}
-		offset += order * 4
+		meta := payload[offset : offset+metadataLen]
+		offset += metadataLen
 		if byteLen > len(payload)-offset {
 			return nil, fmt.Errorf("invalid LPC-Rice partition %d payload", partition)
 		}
@@ -691,8 +736,21 @@ func decodeRange(payload []byte, numSamples, start, end int) ([]int32, error) {
 		}
 		if partitionEnd > start && sample < end {
 			lo, hi := max(start-sample, 0), min(end-sample, count)
-			for i := lo; i < min(order, hi); i++ {
-				out = append(out, history[i])
+			var coefficients [12]int16
+			// Mirror the ring so every history window is contiguous.
+			// Store the centered value in full precision even for INT16 output.
+			var history [24]int64
+			for i := 0; i < order; i++ {
+				coefficients[i] = int16(binary.LittleEndian.Uint16(meta[i*2:]))
+				x := int32(binary.LittleEndian.Uint32(meta[order*2+i*4:]))
+				centered := int64(x) - int64(bias)
+				history[i], history[i+order] = centered, centered
+				if i >= lo && i < hi {
+					if int32(T(x)) != x {
+						return nil, fmt.Errorf("LPC-Rice decoded value %d exceeds int16", x)
+					}
+					out = append(out, T(x))
+				}
 			}
 			reader := rice.NewBitReader(payload[offset : offset+byteLen])
 			nextHistory := 0
@@ -701,17 +759,21 @@ func decodeRange(payload []byte, numSamples, start, end int) ([]int32, error) {
 				if err != nil {
 					return nil, err
 				}
-				value := predictHistory(history[:order], nextHistory, bias, coefficients[:order]) + zigZagDecode(mapped)
+				value := predictCentered(history[:], nextHistory+order, bias, coefficients[:order]) + zigZagDecode(mapped)
 				if value < math.MinInt32 || value > math.MaxInt32 {
 					return nil, fmt.Errorf("LPC-Rice decoded value exceeds int32")
 				}
-				history[nextHistory] = int32(value)
+				centered := value - int64(bias)
+				history[nextHistory], history[nextHistory+order] = centered, centered
 				nextHistory++
 				if nextHistory == order {
 					nextHistory = 0
 				}
 				if i >= lo {
-					out = append(out, int32(value))
+					if int64(T(value)) != value {
+						return nil, fmt.Errorf("LPC-Rice decoded value %d exceeds int16", value)
+					}
+					out = append(out, T(value))
 				}
 			}
 		}
@@ -724,29 +786,6 @@ func decodeRange(payload []byte, numSamples, start, end int) ([]int32, error) {
 	return out, nil
 }
 
-func predictHistory(history []int32, next int, bias int32, coefficients []int16) int64 {
-	var sum int64
-	position := next - 1
-	if position < 0 {
-		position = len(history) - 1
-	}
-	for _, coefficient := range coefficients {
-		centered := int64(history[position]) - int64(bias)
-		sum += int64(coefficient) * centered
-		position--
-		if position < 0 {
-			position = len(history) - 1
-		}
-	}
-	half := int64(1 << (lpcCoefficientShift - 1))
-	if sum >= 0 {
-		sum = (sum + half) >> lpcCoefficientShift
-	} else {
-		sum = -((-sum + half) >> lpcCoefficientShift)
-	}
-	return int64(bias) + sum
-}
-
 func chooseKAndBitCost(values []uint64, maxK uint8) (uint8, uint64) {
 	k, cost := rice.PartitionCost(values, maxK, ^uint64(0))
 	if cost == ^uint64(0) {
@@ -755,68 +794,5 @@ func chooseKAndBitCost(values []uint64, maxK uint8) (uint8, uint64) {
 	return k, cost
 }
 
-func writeRice(writer *bitWriter, value uint64, k uint8) {
-	quotient := value >> k
-	writer.writeZeros(quotient)
-	writer.writeBits(1, 1)
-	writer.writeBits(value, k)
-}
-
 func zigZagEncode(value int64) uint64 { return uint64(value<<1) ^ uint64(value>>63) }
 func zigZagDecode(value uint64) int64 { return int64(value>>1) ^ -int64(value&1) }
-
-type bitWriter struct {
-	buffer  []byte
-	current byte
-	used    uint8
-}
-
-func (writer *bitWriter) write(value bool) {
-	if value {
-		writer.current |= 1 << writer.used
-	}
-	writer.used++
-	if writer.used == 8 {
-		writer.buffer = append(writer.buffer, writer.current)
-		writer.current, writer.used = 0, 0
-	}
-}
-
-func (writer *bitWriter) writeZeros(count uint64) {
-	if writer.used != 0 {
-		fill := min(count, uint64(8-writer.used))
-		writer.used += uint8(fill)
-		count -= fill
-		if writer.used == 8 {
-			writer.buffer = append(writer.buffer, writer.current)
-			writer.current, writer.used = 0, 0
-		}
-	}
-	if bytes := count / 8; bytes > 0 {
-		writer.buffer = append(writer.buffer, make([]byte, int(bytes))...)
-		count -= bytes * 8
-	}
-	writer.used += uint8(count)
-}
-
-func (writer *bitWriter) writeBits(value uint64, count uint8) {
-	for count > 0 {
-		bits := min(count, 8-writer.used)
-		mask := uint64(1<<bits) - 1
-		writer.current |= byte(value&mask) << writer.used
-		writer.used += bits
-		value >>= bits
-		count -= bits
-		if writer.used == 8 {
-			writer.buffer = append(writer.buffer, writer.current)
-			writer.current, writer.used = 0, 0
-		}
-	}
-}
-
-func (writer *bitWriter) bytes() []byte {
-	if writer.used == 0 {
-		return writer.buffer
-	}
-	return append(writer.buffer, writer.current)
-}

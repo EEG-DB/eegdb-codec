@@ -21,19 +21,19 @@ func TestArchiveFrameRoundTrip(t *testing.T) {
 		for _, kind := range []uint8{frameWavelet, frameAdaptive} {
 			u, k := make([]uint64, n), make([]uint8, n)
 			plan := planArchive(x, kind, u, k)
-			frame := plan.emit(u, k)
-			data := appendFrame(newContainer(magic16, n, 1), frame, n)
+			data := plan.appendTo(newContainer(magic16, n, 1), u, k)
+			frame := frameCandidate{kind: kind, payload: data[headerSize+frameHeaderSize:]}
 			got, err := DecodeInt16Range(data, n, 0, n)
 			require.NoError(t, err)
 			require.Equal(t, x, got)
-			_, err = decodeFrame(frame.payload, kind, n, false)
+			err = decodeFrameInto(make([]int32, n), frame.payload, kind, n, 0)
 			require.Error(t, err)
-			_, err = decodeArchive(frame.payload[:len(frame.payload)-1], kind, n)
+			err = decodeArchiveInto(got, frame.payload[:len(frame.payload)-1], kind, n, 0)
 			require.Error(t, err)
-			_, err = decodeArchive(append(frame.payload, 0), kind, n)
+			err = decodeArchiveInto(got, append(frame.payload, 0), kind, n, 0)
 			require.Error(t, err)
 			frame.payload[0] = 255
-			_, err = decodeArchive(frame.payload, kind, n)
+			err = decodeArchiveInto(got, frame.payload, kind, n, 0)
 			require.Error(t, err)
 		}
 	}
@@ -57,4 +57,36 @@ func TestArchiveStrictBudgetAndRange(t *testing.T) {
 	binary.LittleEndian.PutUint32(b[headerSize+4:], maxFrameSamples+1)
 	_, err := DecodeInt16Range(b, len(x), 0, 1)
 	require.Error(t, err)
+}
+
+func TestArchiveMixesFlatAndChangingFrames(t *testing.T) {
+	x := make([]int16, 2*maxFrameSamples)
+	rng := rand.New(rand.NewSource(4))
+	var previous int16
+	for i := 0; i < maxFrameSamples; i++ {
+		x[i] = -100
+		// Repeated changes in noise amplitude suit a moving
+		// Rice parameter. The preceding plateau needs just a Delta seed.
+		previous += int16(rng.Intn(32)-16) << (i % 256 / 32)
+		x[maxFrameSamples+i] = previous
+	}
+	encoded := ArchiveInt16IfSmaller(x, 2*len(x))
+	require.NotEmpty(t, encoded)
+	require.Equal(t, frameDelta, encoded[headerSize])
+	second := headerSize + frameHeaderSize + 3
+	require.Contains(t, []byte{frameWavelet, frameAdaptive}, encoded[second])
+	require.Nil(t, ArchiveInt16IfSmaller(x, len(encoded)))
+	require.Equal(t, encoded, ArchiveInt16IfSmaller(x, len(encoded)+1))
+	// A subsequent pooled encode must not overwrite the old winner.
+	require.NotEmpty(t, ArchiveInt16IfSmaller(make([]int16, len(x)), 2*len(x)))
+	got, err := DecodeInt16Range(encoded, len(x), 2046, 4094)
+	require.NoError(t, err)
+	require.Equal(t, x[2046:4094], got)
+}
+
+func TestArchivePrunesBelowMinimum(t *testing.T) {
+	x := make([]int16, maxFrameSamples*3)
+	minimum := headerSize + (frameHeaderSize+3)*3
+	require.Nil(t, ArchiveInt16IfSmaller(x, minimum))
+	require.Len(t, ArchiveInt16IfSmaller(x, minimum+1), minimum)
 }
