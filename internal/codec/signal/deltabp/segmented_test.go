@@ -94,3 +94,19 @@ func TestSegmentCountsAndTrailingData(t *testing.T) {
 	_, err = DecodeSegmentedInt32Range(b, 8, 5, 6)
 	require.Error(t, err)
 }
+
+func TestDeltaRangeAcrossWideSeeds(t *testing.T) {
+	x := []int32{-1 << 31, 1<<31 - 1, -9, 0, 1, 1, 1, -3, 1 << 30, 17, 19}
+	for _, size := range []int{3, 5, len(x)} {
+		b, err := EncodeSegmentedInt32(x, size)
+		require.NoError(t, err)
+		for i := range x {
+			for j := i + 1; j <= len(x); j++ {
+				got, err := DecodeSegmentedInt32Range(b, len(x), i, j)
+				require.NoError(t, err)
+				require.Equal(t, x[i:j], got)
+				require.Equal(t, len(got), cap(got))
+			}
+		}
+	}
+}

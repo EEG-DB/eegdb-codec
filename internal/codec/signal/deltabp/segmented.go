@@ -79,7 +79,7 @@ func DecodeSegmentedInt16(data []byte, numSamples int) ([]int16, error) {
 }
 
 func DecodeSegmentedInt16Range(data []byte, numSamples, start, end int) ([]int16, error) {
-	return decodeRange(data, numSamples, start, end, 3, 17, DeltaBitPackDecompress)
+	return decodeRange[int16](data, numSamples, start, end, 3, 17)
 }
 
 func EncodeSegmentedInt32(samples []int32, segmentSize int) ([]byte, error) {
@@ -95,12 +95,12 @@ func DecodeSegmentedInt32(data []byte, numSamples int) ([]int32, error) {
 }
 
 func DecodeSegmentedInt32Range(data []byte, numSamples, start, end int) ([]int32, error) {
-	return decodeRange(data, numSamples, start, end, 5, 33, DeltaBitPackDecompressInt32)
+	return decodeRange[int32](data, numSamples, start, end, 5, 33)
 }
 
 // Validate the complete framing even on short reads. Only intersecting
 // segments need delta reconstruction. Segment padding rounds up to bytes.
-func decodeRange[T int16 | int32](data []byte, total, start, end, header int, maxWidth byte, decode func([]byte, int) ([]T, error)) ([]T, error) {
+func decodeRange[T int16 | int32](data []byte, total, start, end, header int, maxWidth byte) ([]T, error) {
 	if start < 0 || start > end || end > total {
 		return nil, fmt.Errorf("invalid sample range [%d:%d) for %d samples", start, end, total)
 	}
@@ -139,19 +139,16 @@ func decodeRange[T int16 | int32](data []byte, total, start, end, header int, ma
 			return nil, fmt.Errorf("segment %d blob truncated", i)
 		}
 		if pos < end && pos+n > start {
-			values, err := decode(data[:size], n)
-			if err != nil {
-				return nil, fmt.Errorf("segment %d: %w", i, err)
+			if out == nil {
+				out = make([]T, end-start)
 			}
 			lo, hi := max(start-pos, 0), min(end-pos, n)
-			if lo == 0 && hi == n && n == end-start {
-				out = values
-			} else {
-				if out == nil {
-					out = make([]T, 0, end-start)
-				}
-				out = append(out, values[lo:hi]...)
+			dst := out[pos+lo-start : pos+hi-start]
+			seed := T(binary.LittleEndian.Uint16(data))
+			if header == 5 {
+				seed = T(binary.LittleEndian.Uint32(data))
 			}
+			unpackWindow(dst, data[header:size], seed, width, lo)
 		}
 		data = data[size:]
 		pos += n
@@ -185,4 +182,34 @@ func SegmentedSize[T int16 | int32](x []T, segmentSize int) int {
 		x = x[n:]
 	}
 	return total
+}
+
+// The caller validates the entire packed length. Reconstruct the prefix
+// in a register, then stop as soon as the requested window is complete.
+func unpackWindow[T int16 | int32](dst []T, packed []byte, value T, width byte, start int) {
+	if width == 0 {
+		for i := range dst {
+			dst[i] = value
+		}
+		return
+	}
+	if start == 0 {
+		dst[0] = value
+	}
+	var word uint64
+	var available byte
+	shift := 64 - width
+	for i := 1; i < start+len(dst); i++ {
+		for available < width {
+			word |= uint64(packed[0]) << available
+			packed = packed[1:]
+			available += 8
+		}
+		value += T(int64(word<<shift) >> shift)
+		word >>= width
+		available -= width
+		if i >= start {
+			dst[i-start] = value
+		}
+	}
 }
