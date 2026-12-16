@@ -57,3 +57,16 @@ func TestMCRiceInt24RoundTrip(t *testing.T) {
 	assert.Equal(t, ch0, got0)
 	assert.Equal(t, ch1, got1)
 }
+
+func TestMCRiceRangeSharesReference(t *testing.T) {
+	x := [][]int16{{0, 10, 20, 30}, {4, 6, 5, 3}, {10, 11, 22, 23}}
+	b, err := EncodeMCRiceInt16(x, []uint16{0, 2, 5}, 256)
+	require.NoError(t, err)
+	got, err := DecodeMCRiceInt16Channels(b, []int{2, 0, 1, 2}, 1, 3)
+	require.NoError(t, err)
+	require.Equal(t, [][]int16{{11, 22}, {10, 20}, {6, 5}, {11, 22}}, got)
+	got[0][0] = 0
+	require.EqualValues(t, 11, got[3][0])
+	_, err = DecodeMCRiceInt16Channels(b, []int{0, 3}, 1, 3)
+	require.Error(t, err)
+}

@@ -173,30 +173,40 @@ func ParseMCRice(data []byte) (MCRiceHeader, error) {
 	}, nil
 }
 
-func DecodeMCRiceInt16Channel(bundle []byte, channelIndex int, sampleStart, sampleEnd int) ([]int16, error) {
-	raw, err := decodeMCRiceChannel(bundle, channelIndex, sampleStart, sampleEnd)
+func DecodeMCRiceInt16Channel(bundle []byte, channelIndex, start, end int) ([]int16, error) {
+	rows, err := DecodeMCRiceInt16Channels(bundle, []int{channelIndex}, start, end)
 	if err != nil {
 		return nil, err
 	}
-	out := make([]int16, len(raw))
-	for i, v := range raw {
-		out[i] = int16(v)
+	return rows[0], nil
+}
+
+func DecodeMCRiceInt24Channel(bundle []byte, channelIndex, start, end int) ([]int32, error) {
+	rows, err := DecodeMCRiceInt24Channels(bundle, []int{channelIndex}, start, end)
+	if err != nil {
+		return nil, err
 	}
-	return out, nil
+	return rows[0], nil
 }
 
-func DecodeMCRiceInt24Channel(bundle []byte, channelIndex int, sampleStart, sampleEnd int) ([]int32, error) {
-	return decodeMCRiceChannel(bundle, channelIndex, sampleStart, sampleEnd)
+func DecodeMCRiceInt16Channels(bundle []byte, indices []int, start, end int) ([][]int16, error) {
+	return decodeMCRiceChannels[int16](bundle, indices, start, end)
 }
 
-func decodeMCRiceChannel(bundle []byte, channelIndex int, sampleStart, sampleEnd int) ([]int32, error) {
+func DecodeMCRiceInt24Channels(bundle []byte, indices []int, start, end int) ([][]int32, error) {
+	return decodeMCRiceChannels[int32](bundle, indices, start, end)
+}
+
+func decodeMCRiceChannels[T int16 | int32](bundle []byte, indices []int, sampleStart, sampleEnd int) ([][]T, error) {
 	hdr, err := ParseMCRice(bundle)
 	if err != nil {
 		return nil, err
 	}
 	n := int(hdr.NumSamples)
-	if channelIndex < 0 || channelIndex >= len(hdr.Payloads) {
-		return nil, fmt.Errorf("mcrb: channel index %d out of range", channelIndex)
+	for _, index := range indices {
+		if index < 0 || index >= len(hdr.Payloads) {
+			return nil, fmt.Errorf("mcrb: channel index %d out of range", index)
+		}
 	}
 	if sampleStart < 0 {
 		sampleStart = 0
@@ -211,15 +221,25 @@ func decodeMCRiceChannel(bundle []byte, channelIndex int, sampleStart, sampleEnd
 	if err != nil {
 		return nil, err
 	}
-	if channelIndex == 0 {
-		return ref, nil
+
+	out := make([][]T, len(indices))
+	var residual []int32
+	for i, index := range indices {
+		row := make([]T, len(ref))
+		if index == 0 {
+			for j, v := range ref {
+				row[j] = T(v)
+			}
+		} else {
+			residual, err = rice.DecodeInt32RangeInto(residual, hdr.Payloads[index], n, sampleStart, sampleEnd)
+			if err != nil {
+				return nil, err
+			}
+			for j, v := range ref {
+				row[j] = T(v + residual[j])
+			}
+		}
+		out[i] = row
 	}
-	residual, err := rice.DecodePredictiveRiceInt32Range(hdr.Payloads[channelIndex], n, sampleStart, sampleEnd)
-	if err != nil {
-		return nil, err
-	}
-	for i := range ref {
-		ref[i] += residual[i]
-	}
-	return ref, nil
+	return out, nil
 }

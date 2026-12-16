@@ -50,3 +50,13 @@ func DecodeGraphRiceInt16Channels(data []byte, indices []int, start, end int) ([
 func DecodeGraphRiceInt24Channels(data []byte, indices []int, start, end int) ([][]int32, error) {
 	return multichannel.DecodeGraphRiceInt24Channels(data, indices, start, end)
 }
+
+// DecodeMCRiceInt16Channels shares reference decoding across the requested channels.
+func DecodeMCRiceInt16Channels(data []byte, indices []int, start, end int) ([][]int16, error) {
+	return multichannel.DecodeMCRiceInt16Channels(data, indices, start, end)
+}
+
+// DecodeMCRiceInt24Channels returns independently owned slices in request order.
+func DecodeMCRiceInt24Channels(data []byte, indices []int, start, end int) ([][]int32, error) {
+	return multichannel.DecodeMCRiceInt24Channels(data, indices, start, end)
+}
