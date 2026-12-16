@@ -109,7 +109,7 @@ func RawSize(events []wire.Event) (int, error) {
 
 // DecodeDict decompresses dictionary-encoded events.
 func DecodeDict(data []byte, n int) ([]wire.Event, error) {
-	if len(data) < 6 {
+	if n < 0 || len(data) < 6 {
 		return nil, fmt.Errorf("event dict payload too short")
 	}
 	numEvents := int(binary.LittleEndian.Uint32(data[0:4]))
@@ -119,6 +119,11 @@ func DecodeDict(data []byte, n int) ([]wire.Event, error) {
 	dictCount := int(binary.LittleEndian.Uint16(data[4:6]))
 	off := 6
 
+	// Every dictionary entry needs two string lengths. Reserve the fixed
+	// record bytes before allocating either table.
+	if n > (len(data)-off)/20 || dictCount > (len(data)-off-n*20)/4 {
+		return nil, fmt.Errorf("event count or dictionary size exceeds payload")
+	}
 	dict := make([]struct{ code, desc string }, dictCount)
 	for i := 0; i < dictCount; i++ {
 		if off+2 > len(data) {
@@ -144,11 +149,11 @@ func DecodeDict(data []byte, n int) ([]wire.Event, error) {
 		dict[i] = struct{ code, desc string }{code: code, desc: desc}
 	}
 
+	if len(data)-off != n*20 {
+		return nil, fmt.Errorf("event record length mismatch")
+	}
 	events := make([]wire.Event, 0, n)
 	for i := 0; i < n; i++ {
-		if off+20 > len(data) {
-			return nil, fmt.Errorf("truncated event record %d", i)
-		}
 		e := wire.Event{
 			Onset:     int64(binary.LittleEndian.Uint64(data[off : off+8])),
 			Duration:  int64(binary.LittleEndian.Uint64(data[off+8 : off+16])),
@@ -171,6 +176,9 @@ func DecodeDict(data []byte, n int) ([]wire.Event, error) {
 
 // DecodeRaw decodes uncompressed event chunks emitted by EncodeRaw.
 func DecodeRaw(data []byte, n int) ([]wire.Event, error) {
+	if n < 0 || n > len(data)/22 {
+		return nil, fmt.Errorf("invalid raw event count %d for %d bytes", n, len(data))
+	}
 	events := make([]wire.Event, 0, n)
 	off := 0
 	for i := 0; i < n; i++ {

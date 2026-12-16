@@ -108,6 +108,9 @@ func DecodeInt64Range(algo wire.Algo, payload []byte, numSamples, start, end int
 }
 
 func DecodeEvents(algo wire.Algo, payload []byte, numEvents int) ([]wire.Event, error) {
+	if numEvents < 0 {
+		return nil, fmt.Errorf("invalid event count %d", numEvents)
+	}
 	fn, ok := eventsDecoders[algo]
 	if !ok {
 		return nil, fmt.Errorf("unsupported event compression algo: %d", algo)
