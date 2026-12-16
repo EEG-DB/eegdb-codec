@@ -43,61 +43,82 @@ func Compress(samples []int64) ([]byte, error) {
 
 // Decompress reverses Compress for numSamples int64 values.
 func Decompress(data []byte, numSamples int) ([]int64, error) {
-	if numSamples <= 0 {
-		return nil, fmt.Errorf("invalid numSamples: %d", numSamples)
-	}
-	if len(data) < 8 {
-		return nil, fmt.Errorf("int64 dod payload too short")
-	}
-	if numSamples == 1 {
-		return []int64{int64(binary.LittleEndian.Uint64(data[0:8]))}, nil
-	}
-	if len(data) < 12 {
-		return nil, fmt.Errorf("int64 dod payload missing simple8b length")
-	}
-	first := int64(binary.LittleEndian.Uint64(data[0:8]))
-	wordCount := int(binary.LittleEndian.Uint32(data[8:12]))
-	want := 12 + wordCount*8
-	if len(data) != want {
-		return nil, fmt.Errorf("int64 dod payload size mismatch: got %d want %d", len(data), want)
-	}
-
-	words := make([]uint64, wordCount)
-	for i := 0; i < wordCount; i++ {
-		words[i] = binary.LittleEndian.Uint64(data[12+i*8:])
-	}
-
-	dod, err := simple8bDecode(words, numSamples-1)
-	if err != nil {
-		return nil, err
-	}
-
-	out := make([]int64, numSamples)
-	out[0] = first
-	if numSamples == 1 {
-		return out, nil
-	}
-	delta := zigzagDecode64(dod[0])
-	out[1] = first + delta
-	for i := 2; i < numSamples; i++ {
-		delta += zigzagDecode64(dod[i-1])
-		out[i] = out[i-1] + delta
-	}
-	return out, nil
+	return DecompressRange(data, numSamples, 0, numSamples)
 }
 
-// DecodeRaw decodes the little-endian fallback used when a delta cannot be
-// represented by Simple8b without losing bits.
+// DecompressRange accumulates deltas through end and checks the remaining
+// selector counts without materializing intermediate words or samples.
+func DecompressRange(data []byte, numSamples, start, end int) ([]int64, error) {
+	if numSamples <= 0 || start < 0 || end < start || end > numSamples || len(data) < 8 {
+		return nil, fmt.Errorf("invalid int64 payload or range")
+	}
+	value := int64(binary.LittleEndian.Uint64(data))
+	if numSamples == 1 {
+		if len(data) != 8 {
+			return nil, fmt.Errorf("invalid int64 seed length")
+		}
+		if start == end {
+			return nil, nil
+		}
+		return []int64{value}, nil
+	}
+	if len(data) < 12 || uint64(binary.LittleEndian.Uint32(data[8:]))*8 != uint64(len(data)-12) {
+		return nil, fmt.Errorf("int64 dod payload size mismatch")
+	}
+	data = data[12:]
+	if (numSamples-2)/240 >= len(data)/8 {
+		return nil, fmt.Errorf("simple8b decode short")
+	}
+	out := make([]int64, end-start)
+	if start == 0 && end > 0 {
+		out[0] = value
+	}
+	var delta int64
+	pos := 1
+	for len(data) > 0 {
+		word := binary.LittleEndian.Uint64(data)
+		data = data[8:]
+		selector := word >> 60
+		width, count := selectorBitsCount(selector)
+		if selector < 2 {
+			count = 240 >> selector
+			// Run selectors encode a constant zigzag value of zero or one.
+			word = selector
+		}
+		mask := uint64(1)<<width - 1
+		if selector < 2 {
+			mask = 1
+		}
+		for i := pos; i < min(end, pos+count); i++ {
+			delta += zigzagDecode64(word & mask)
+			value += delta
+			if i >= start {
+				out[i-start] = value
+			}
+			word >>= width
+		}
+		pos += count
+		if pos >= numSamples {
+			if len(data) != 0 {
+				return nil, fmt.Errorf("simple8b trailing words")
+			}
+			return out, nil
+		}
+	}
+	return nil, fmt.Errorf("simple8b decode short: got %d want %d", pos, numSamples)
+}
+
 func DecodeRaw(data []byte, numSamples int) ([]int64, error) {
-	if numSamples <= 0 {
-		return nil, fmt.Errorf("invalid numSamples: %d", numSamples)
+	return DecodeRawRange(data, numSamples, 0, numSamples)
+}
+
+func DecodeRawRange(data []byte, numSamples, start, end int) ([]int64, error) {
+	if numSamples <= 0 || len(data)%8 != 0 || len(data)/8 != numSamples || start < 0 || end < start || end > numSamples {
+		return nil, fmt.Errorf("invalid int64 raw size or range")
 	}
-	if len(data) != numSamples*8 {
-		return nil, fmt.Errorf("int64 raw size mismatch: got %d want %d", len(data), numSamples*8)
-	}
-	out := make([]int64, numSamples)
-	for index := range out {
-		out[index] = int64(binary.LittleEndian.Uint64(data[index*8:]))
+	out := make([]int64, end-start)
+	for i := range out {
+		out[i] = int64(binary.LittleEndian.Uint64(data[(start+i)*8:]))
 	}
 	return out, nil
 }
@@ -147,47 +168,6 @@ func simple8bEncode(values []uint64) ([]uint64, error) {
 		i += consumed
 	}
 	return out, nil
-}
-
-func simple8bDecode(words []uint64, want int) ([]uint64, error) {
-	out := make([]uint64, 0, want)
-	for _, word := range words {
-		selector := word >> 60
-		payload := word & ((1 << 60) - 1)
-		switch selector {
-		case 0:
-			for range 240 {
-				if len(out) >= want {
-					return out[:want], nil
-				}
-				out = append(out, 0)
-			}
-		case 1:
-			for range 120 {
-				if len(out) >= want {
-					return out[:want], nil
-				}
-				out = append(out, 1)
-			}
-		default:
-			bits, count := selectorBitsCount(selector)
-			if bits == 0 || count == 0 {
-				return nil, fmt.Errorf("invalid simple8b selector %d", selector)
-			}
-			mask := uint64((1 << bits) - 1)
-			for j := 0; j < count; j++ {
-				if len(out) >= want {
-					return out[:want], nil
-				}
-				shift := uint(bits * j)
-				out = append(out, (payload>>shift)&mask)
-			}
-		}
-	}
-	if len(out) < want {
-		return nil, fmt.Errorf("simple8b decode short: got %d want %d", len(out), want)
-	}
-	return out[:want], nil
 }
 
 func countRun(values []uint64, start int, v uint64) int {

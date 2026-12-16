@@ -46,3 +46,8 @@ func encodeInt64Raw(samples []int64) []byte {
 func DecodeInt64Samples(payload []byte, algo wire.Algo, numSamples int) ([]int64, error) {
 	return registry.DecodeInt64(algo, payload, numSamples)
 }
+
+// DecodeInt64SamplesRange returns only the samples in [start,end).
+func DecodeInt64SamplesRange(payload []byte, algo wire.Algo, numSamples, start, end int) ([]int64, error) {
+	return registry.DecodeInt64Range(algo, payload, numSamples, start, end)
+}

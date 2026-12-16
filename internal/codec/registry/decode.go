@@ -12,7 +12,7 @@ type (
 	Int32RangeDecoder   func(payload []byte, numSamples, start, end int) ([]int32, error)
 	Float32RangeDecoder func(payload []byte, numSamples, start, end int) ([]float32, error)
 	Float64RangeDecoder func(payload []byte, numSamples, start, end int) ([]float64, error)
-	Int64Decoder        func(payload []byte, numSamples int) ([]int64, error)
+	Int64Decoder        func(payload []byte, numSamples, start, end int) ([]int64, error)
 	EventsDecoder       func(payload []byte, numEvents int) ([]wire.Event, error)
 )
 
@@ -96,11 +96,15 @@ func DecodeFloat64Range(algo wire.Algo, payload []byte, numSamples, start, end i
 }
 
 func DecodeInt64(algo wire.Algo, payload []byte, numSamples int) ([]int64, error) {
+	return DecodeInt64Range(algo, payload, numSamples, 0, numSamples)
+}
+
+func DecodeInt64Range(algo wire.Algo, payload []byte, numSamples, start, end int) ([]int64, error) {
 	fn, ok := int64Decoders[algo]
 	if !ok {
 		return nil, fmt.Errorf("unsupported int64 compression algo: %d", algo)
 	}
-	return fn(payload, numSamples)
+	return fn(payload, numSamples, start, end)
 }
 
 func DecodeEvents(algo wire.Algo, payload []byte, numEvents int) ([]wire.Event, error) {

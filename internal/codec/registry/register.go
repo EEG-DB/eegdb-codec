@@ -124,21 +124,21 @@ func init() {
 		return DecodeFloat64Range(innerAlgo, inner, numSamples, start, end)
 	})
 
-	registerInt64(wire.AlgoDeltaOfDeltaS8b, simple8b.Decompress)
-	registerInt64(wire.AlgoNone, simple8b.DecodeRaw)
-	registerInt64(wire.AlgoLZ4, func(payload []byte, numSamples int) ([]int64, error) {
+	registerInt64(wire.AlgoDeltaOfDeltaS8b, simple8b.DecompressRange)
+	registerInt64(wire.AlgoNone, simple8b.DecodeRawRange)
+	registerInt64(wire.AlgoLZ4, func(payload []byte, numSamples, start, end int) ([]int64, error) {
 		inner, innerAlgo, err := block.Unwrap(payload, wire.AlgoLZ4, block.DecodeLimit(numSamples, 12))
 		if err != nil {
 			return nil, err
 		}
-		return DecodeInt64(innerAlgo, inner, numSamples)
+		return DecodeInt64Range(innerAlgo, inner, numSamples, start, end)
 	})
-	registerInt64(wire.AlgoZstd, func(payload []byte, numSamples int) ([]int64, error) {
+	registerInt64(wire.AlgoZstd, func(payload []byte, numSamples, start, end int) ([]int64, error) {
 		inner, innerAlgo, err := block.Unwrap(payload, wire.AlgoZstd, block.DecodeLimit(numSamples, 12))
 		if err != nil {
 			return nil, err
 		}
-		return DecodeInt64(innerAlgo, inner, numSamples)
+		return DecodeInt64Range(innerAlgo, inner, numSamples, start, end)
 	})
 
 	registerEvents(wire.AlgoRLE, sigevents.DecodeDict)

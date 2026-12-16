@@ -1,6 +1,9 @@
 package simple8b
 
-import "testing"
+import (
+	"fmt"
+	"testing"
+)
 
 func TestCompressRejectsDeltaThatExceedsSimple8bWord(t *testing.T) {
 	if _, err := Compress([]int64{0, 1 << 60}); err == nil {
@@ -85,6 +88,70 @@ func TestBoundedLookahead(t *testing.T) {
 				if got[i] != values[i] {
 					t.Fatalf("mismatch at %d of %d", i, n)
 				}
+			}
+		}
+	}
+}
+
+func simple8bDecode(words []uint64, want int) ([]uint64, error) {
+	out := make([]uint64, 0, want)
+	for _, word := range words {
+		selector := word >> 60
+		payload := word & ((1 << 60) - 1)
+		switch selector {
+		case 0:
+			for range 240 {
+				if len(out) >= want {
+					return out[:want], nil
+				}
+				out = append(out, 0)
+			}
+		case 1:
+			for range 120 {
+				if len(out) >= want {
+					return out[:want], nil
+				}
+				out = append(out, 1)
+			}
+		default:
+			bits, count := selectorBitsCount(selector)
+			if bits == 0 || count == 0 {
+				return nil, fmt.Errorf("invalid simple8b selector %d", selector)
+			}
+			mask := uint64((1 << bits) - 1)
+			for j := 0; j < count; j++ {
+				if len(out) >= want {
+					return out[:want], nil
+				}
+				shift := uint(bits * j)
+				out = append(out, (payload>>shift)&mask)
+			}
+		}
+	}
+	if len(out) < want {
+		return nil, fmt.Errorf("simple8b decode short: got %d want %d", len(out), want)
+	}
+	return out[:want], nil
+}
+
+func TestRangeCrossesRunAndWordBoundaries(t *testing.T) {
+	values := make([]int64, 2000)
+	for i := 500; i < len(values); i++ {
+		values[i] = int64(i*i - i%9)
+	}
+	data, err := Compress(values)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for start := 0; start < len(values); start += 7 {
+		end := min(start+13, len(values))
+		got, err := DecompressRange(data, len(values), start, end)
+		if err != nil || cap(got) != end-start {
+			t.Fatalf("range %d: %v", start, err)
+		}
+		for i, v := range got {
+			if v != values[start+i] {
+				t.Fatalf("sample %d", start+i)
 			}
 		}
 	}
