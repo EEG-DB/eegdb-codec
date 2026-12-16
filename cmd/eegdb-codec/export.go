@@ -5,6 +5,7 @@
 //
 // 导出符号：
 //   - EEGDBCodecVersion
+//   - EEGDBCodecPayloadVersion
 //   - EEGDBCodecAlgoSupported
 //   - EEGDBCodecDecode
 package main
@@ -24,6 +25,11 @@ import (
 //export EEGDBCodecVersion
 func EEGDBCodecVersion() C.uint32_t {
 	return C.uint32_t(pkgcodec.CABIVersion)
+}
+
+//export EEGDBCodecPayloadVersion
+func EEGDBCodecPayloadVersion() C.uint32_t {
+	return C.uint32_t(pkgcodec.PayloadVersion)
 }
 
 //export EEGDBCodecAlgoSupported

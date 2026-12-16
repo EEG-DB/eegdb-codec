@@ -13,6 +13,7 @@ import (
 	"path/filepath"
 	"strings"
 
+	"github.com/eegdb/eegdb-codec/pkg/codec"
 	"github.com/eegdb/eegdb-codec/pkg/wire"
 )
 
@@ -73,13 +74,15 @@ func writeCABIHeader(path string) error {
 	b.WriteString("#include <stdint.h>\n")
 	b.WriteString("#include \"generated_wire.h\"\n\n")
 	b.WriteString("#ifdef __cplusplus\nextern \"C\" {\n#endif\n\n")
-	b.WriteString("#define EEGDB_CODEC_VERSION 2\n\n")
+	fmt.Fprintf(&b, "#define EEGDB_CODEC_VERSION %d\n", codec.CABIVersion)
+	fmt.Fprintf(&b, "#define EEGDB_CODEC_PAYLOAD_VERSION %d\n\n", codec.PayloadVersion)
 	b.WriteString("#define EEGDB_CODEC_OK 0\n")
 	b.WriteString("#define EEGDB_CODEC_ERR_INVALID_ARGUMENT 1\n")
 	b.WriteString("#define EEGDB_CODEC_ERR_DECODE 2\n")
 	b.WriteString("#define EEGDB_CODEC_ERR_OUTPUT_TOO_SMALL 3\n")
 	b.WriteString("#define EEGDB_CODEC_ERR_UNSUPPORTED 4\n\n")
 	b.WriteString("uint32_t EEGDBCodecVersion(void);\n")
+	b.WriteString("uint32_t EEGDBCodecPayloadVersion(void);\n")
 	b.WriteString("int EEGDBCodecAlgoSupported(uint8_t data_type, uint8_t algo);\n")
 	b.WriteString("int EEGDBCodecDecode(\n")
 	b.WriteString("\tuint8_t data_type,\n")

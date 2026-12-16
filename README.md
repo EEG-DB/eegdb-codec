@@ -101,9 +101,9 @@ Encoding returns a **payload and algorithm identifier**. Decoding also requires 
 
 ## 载荷与 ABI 契约 / Payload and ABI contract
 
-持久化载荷时同时保存算法号、数据类型、样本数以及应用自己的格式版本。算法号由 `pkg/wire` 定义。调用 C 接口时，用 `EEGDBCodecVersion` 检查 ABI 版本，用 `EEGDBCodecAlgoSupported` 检查数据类型与算法组合。未知格式或不支持的组合会返回错误。
+持久化载荷时同时保存算法号、数据类型、样本数以及应用自己的格式版本。算法号由 `pkg/wire` 定义。调用 C 接口时，用 `EEGDBCodecVersion` 检查 ABI 版本，用 `EEGDBCodecPayloadVersion` 核对载荷版本（缺失该符号时拒绝压缩传输），用 `EEGDBCodecAlgoSupported` 检查数据类型与算法组合。未知格式或不支持的组合会返回错误。
 
-Persist the algorithm identifier, data type, sample count and application format version with each payload. `pkg/wire` defines algorithm identifiers. C callers use `EEGDBCodecVersion` to check the ABI version and `EEGDBCodecAlgoSupported` to check type/algorithm combinations. Unknown formats and unsupported combinations return errors.
+Persist the algorithm identifier, data type, sample count and application format version with each payload. `pkg/wire` defines algorithm identifiers. C callers use `EEGDBCodecVersion` to check the ABI version, `EEGDBCodecPayloadVersion` to check the payload format before transfer (reject a missing symbol), and `EEGDBCodecAlgoSupported` to check type/algorithm combinations. Unknown formats and unsupported combinations return errors.
 
 基准入口与输入格式见 [BENCHMARK.md](docs/BENCHMARK.md)，更多资料见 [文档索引](docs/README.md)。
 

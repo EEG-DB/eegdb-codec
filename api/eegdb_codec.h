@@ -12,6 +12,7 @@ extern "C" {
 #endif
 
 #define EEGDB_CODEC_VERSION 2
+#define EEGDB_CODEC_PAYLOAD_VERSION 1
 
 #define EEGDB_CODEC_OK 0
 #define EEGDB_CODEC_ERR_INVALID_ARGUMENT 1
@@ -20,6 +21,7 @@ extern "C" {
 #define EEGDB_CODEC_ERR_UNSUPPORTED 4
 
 uint32_t EEGDBCodecVersion(void);
+uint32_t EEGDBCodecPayloadVersion(void);
 int EEGDBCodecAlgoSupported(uint8_t data_type, uint8_t algo);
 int EEGDBCodecDecode(
 	uint8_t data_type,

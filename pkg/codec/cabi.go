@@ -21,6 +21,10 @@ const (
 // CABIVersion 只读 ABI 版本号，经 EEGDBCodecVersion 导出。
 const CABIVersion uint32 = 2
 
+// PayloadVersion identifies the compressed representations, independently
+// of C calling conventions. Bump it when older decoders cannot read new data.
+const PayloadVersion uint32 = 1
+
 // CABISupported 判断只读解码是否支持该「数据类型 + 算法」组合。
 func CABISupported(dataType wire.DataType, algo wire.Algo) bool {
 	return dataType != wire.DataTypeEVENT && registry.Supports(dataType, algo)
