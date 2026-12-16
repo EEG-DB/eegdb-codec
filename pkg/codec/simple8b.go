@@ -25,11 +25,8 @@ func EncodeInt64SamplesWithCodec(samples []int64, blockCodec BlockCodec) (payloa
 		return encodeInt64Raw(samples), wire.AlgoNone, nil
 	}
 	p, a, err := block.Wrap(inner, wire.AlgoDeltaOfDeltaS8b, internalBlockCodec(blockCodec))
-	if err == nil && IsAdaptiveBlockCodec(blockCodec) {
-		raw := encodeInt64Raw(samples)
-		if len(raw) < len(p) {
-			return raw, wire.AlgoNone, nil
-		}
+	if err == nil && IsAdaptiveBlockCodec(blockCodec) && len(samples)*8 < len(p) {
+		return encodeInt64Raw(samples), wire.AlgoNone, nil
 	}
 	return p, a, err
 }

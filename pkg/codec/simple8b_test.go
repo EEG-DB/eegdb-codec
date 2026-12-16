@@ -25,3 +25,18 @@ func TestEncodeInt64FallsBackToRawForWideDelta(t *testing.T) {
 		}
 	}
 }
+
+func BenchmarkEncodeInt64Balanced(b *testing.B) {
+	samples := make([]int64, 1<<18)
+	for i := range samples {
+		samples[i] = int64(i)
+	}
+	b.ReportAllocs()
+	b.SetBytes(int64(len(samples)) * 8)
+	for b.Loop() {
+		_, _, err := EncodeInt64SamplesWithCodec(samples, BlockCodecBalanced)
+		if err != nil {
+			b.Fatal(err)
+		}
+	}
+}
