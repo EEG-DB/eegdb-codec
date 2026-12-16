@@ -1,4 +1,4 @@
-﻿package flac
+package flac
 
 import (
 	"bytes"
@@ -288,26 +288,25 @@ func ParseMCFB(data []byte) (MCFBHeader, error) {
 
 // DecodeMCFBInt16Channel decodes one channel from an MCFB blob.
 func DecodeMCFBInt16Channel(mcfb []byte, channelIndex int, sampleStart, sampleEnd int) ([]int16, error) {
-	raw, err := decodeMCFBChannel(mcfb, channelIndex, sampleStart, sampleEnd)
+	raw, err := decodeMCFBChannel(mcfb, channelIndex, sampleStart, sampleEnd, 16)
 	if err != nil {
 		return nil, err
 	}
-	out := make([]int16, len(raw))
-	for i, v := range raw {
-		out[i] = int16(v)
-	}
-	return out, nil
+	return narrowInt16(raw)
 }
 
 // DecodeMCFBInt24Channel decodes one channel from an MCFB blob.
 func DecodeMCFBInt24Channel(mcfb []byte, channelIndex int, sampleStart, sampleEnd int) ([]int32, error) {
-	return decodeMCFBChannel(mcfb, channelIndex, sampleStart, sampleEnd)
+	return decodeMCFBChannel(mcfb, channelIndex, sampleStart, sampleEnd, 24)
 }
 
-func decodeMCFBChannel(mcfb []byte, channelIndex int, sampleStart, sampleEnd int) ([]int32, error) {
+func decodeMCFBChannel(mcfb []byte, channelIndex int, sampleStart, sampleEnd int, bits uint8) ([]int32, error) {
 	hdr, err := ParseMCFB(mcfb)
 	if err != nil {
 		return nil, err
+	}
+	if hdr.BitsPerSample != bits {
+		return nil, fmt.Errorf("mcfb: expected %d-bit, got %d-bit", bits, hdr.BitsPerSample)
 	}
 	n := int(hdr.NumSamples)
 	if channelIndex < 0 || channelIndex >= len(hdr.ChannelIDs) {
@@ -328,6 +327,9 @@ func decodeMCFBChannel(mcfb []byte, channelIndex int, sampleStart, sampleEnd int
 		return nil, fmt.Errorf("mcfb flac open: %w", err)
 	}
 
+	if stream.Info.BitsPerSample != bits {
+		return nil, fmt.Errorf("mcfb: FLAC stream bit depth mismatch")
+	}
 	if sampleStart == 0 && sampleEnd == n {
 		return decodeMCFBChannelFull(stream, channelIndex, n)
 	}
@@ -341,6 +343,9 @@ func decodeMCFBChannel(mcfb []byte, channelIndex int, sampleStart, sampleEnd int
 				break
 			}
 			return nil, fmt.Errorf("mcfb flac parse: %w", err)
+		}
+		if f.BitsPerSample != 0 && f.BitsPerSample != stream.Info.BitsPerSample {
+			return nil, fmt.Errorf("flac: frame and stream bit depth mismatch")
 		}
 		if channelIndex >= len(f.Subframes) {
 			return nil, fmt.Errorf("mcfb: frame has %d subframes, want index %d", len(f.Subframes), channelIndex)
@@ -381,6 +386,9 @@ func decodeMCFBChannelFull(stream *flac.Stream, channelIndex, n int) ([]int32, e
 				break
 			}
 			return nil, fmt.Errorf("mcfb flac parse: %w", err)
+		}
+		if f.BitsPerSample != 0 && f.BitsPerSample != stream.Info.BitsPerSample {
+			return nil, fmt.Errorf("flac: frame and stream bit depth mismatch")
 		}
 		if channelIndex >= len(f.Subframes) {
 			return nil, fmt.Errorf("mcfb: frame has %d subframes, want index %d", len(f.Subframes), channelIndex)

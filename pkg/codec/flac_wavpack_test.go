@@ -160,3 +160,38 @@ func TestWavPackCorruptBlock(t *testing.T) {
 	require.Error(t, err)
 	require.NotZero(t, code)
 }
+
+func TestRejectInt24DecodedAsInt16(t *testing.T) {
+	src := [][]int32{{70000, 70001}, {-70000, -70001}}
+	payload, algo, err := EncodeInt32SamplesPreferred(src[0], wire.AlgoFLAC, 256, 1)
+	require.NoError(t, err)
+	require.Equal(t, wire.AlgoFLAC, algo)
+	for _, end := range []int{1, 2} {
+		got, err := DecodeInt16SamplesRange(payload, algo, 2, 0, end)
+		require.Error(t, err)
+		require.Nil(t, got)
+	}
+	for _, tc := range []struct {
+		name    string
+		encode  func([][]int32, []uint16, float64) ([]byte, error)
+		decode  func([]byte, int, int, int) ([]int16, error)
+		correct func([]byte, int, int, int) ([]int32, error)
+	}{
+		{"GraphRice", EncodeGraphRiceInt24, DecodeGraphRiceInt16Channel, DecodeGraphRiceInt24Channel},
+		{"MCRice", EncodeMCRiceInt24, DecodeMCRiceInt16Channel, DecodeMCRiceInt24Channel},
+		{"MCFB", EncodeMCFBInt24, DecodeMCFBInt16Channel, DecodeMCFBInt24Channel},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			bundle, err := tc.encode(src, []uint16{0, 1}, 256)
+			require.NoError(t, err)
+			for i := range src {
+				got, err := tc.decode(bundle, i, 0, 2)
+				require.Error(t, err)
+				require.Nil(t, got)
+				row, err := tc.correct(bundle, i, 0, 2)
+				require.NoError(t, err)
+				require.Equal(t, src[i], row)
+			}
+		})
+	}
+}

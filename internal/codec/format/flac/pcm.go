@@ -96,23 +96,19 @@ func encodePCM(samples []int32, bits uint8, sampleRate float64, numSamples int) 
 
 // DecodeInt16Range decompresses samples[start:end) from a mono FLAC payload.
 func DecodeInt16Range(wire []byte, numSamples, start, end int) ([]int16, error) {
-	raw, err := decodeRange(wire, numSamples, start, end)
+	raw, err := decodeRange(wire, numSamples, start, end, 16)
 	if err != nil {
 		return nil, err
 	}
-	out := make([]int16, len(raw))
-	for i, v := range raw {
-		out[i] = int16(v)
-	}
-	return out, nil
+	return narrowInt16(raw)
 }
 
 // DecodeInt24Range decompresses samples[start:end) from a mono FLAC payload.
 func DecodeInt24Range(wire []byte, numSamples, start, end int) ([]int32, error) {
-	return decodeRange(wire, numSamples, start, end)
+	return decodeRange(wire, numSamples, start, end, 24)
 }
 
-func decodeRange(wire []byte, numSamples, start, end int) ([]int32, error) {
+func decodeRange(wire []byte, numSamples, start, end int, bits uint8) ([]int32, error) {
 	if len(wire) < pcmHeaderSize {
 		return nil, fmt.Errorf("flac payload too short: %d bytes", len(wire))
 	}
@@ -132,15 +128,17 @@ func decodeRange(wire []byte, numSamples, start, end int) ([]int32, error) {
 	if start >= end {
 		return []int32{}, nil
 	}
-	if start == 0 && end == numSamples {
-		return decodeRangeFull(wire, numSamples)
-	}
-
 	stream, err := flac.New(bytes.NewReader(wire[pcmHeaderSize:]))
 	if err != nil {
 		return nil, fmt.Errorf("flac open: %w", err)
 	}
 
+	if stream.Info.BitsPerSample != bits {
+		return nil, fmt.Errorf("flac: expected %d-bit, got %d-bit", bits, stream.Info.BitsPerSample)
+	}
+	if start == 0 && end == numSamples {
+		return decodeRangeFull(stream, numSamples)
+	}
 	out := make([]int32, 0, end-start)
 	pos := 0
 	for pos < end {
@@ -150,6 +148,9 @@ func decodeRange(wire []byte, numSamples, start, end int) ([]int32, error) {
 				break
 			}
 			return nil, fmt.Errorf("flac parse frame: %w", err)
+		}
+		if f.BitsPerSample != 0 && f.BitsPerSample != stream.Info.BitsPerSample {
+			return nil, fmt.Errorf("flac: frame and stream bit depth mismatch")
 		}
 		if len(f.Subframes) != 1 {
 			return nil, fmt.Errorf("flac: expected mono, got %d subframes", len(f.Subframes))
@@ -181,11 +182,7 @@ func decodeRange(wire []byte, numSamples, start, end int) ([]int32, error) {
 	return out, nil
 }
 
-func decodeRangeFull(wire []byte, numSamples int) ([]int32, error) {
-	stream, err := flac.New(bytes.NewReader(wire[pcmHeaderSize:]))
-	if err != nil {
-		return nil, fmt.Errorf("flac open: %w", err)
-	}
+func decodeRangeFull(stream *flac.Stream, numSamples int) ([]int32, error) {
 	all := make([]int32, 0, numSamples)
 	for {
 		f, err := stream.ParseNext()
@@ -194,6 +191,9 @@ func decodeRangeFull(wire []byte, numSamples int) ([]int32, error) {
 				break
 			}
 			return nil, fmt.Errorf("flac parse frame: %w", err)
+		}
+		if f.BitsPerSample != 0 && f.BitsPerSample != stream.Info.BitsPerSample {
+			return nil, fmt.Errorf("flac: frame and stream bit depth mismatch")
 		}
 		if len(f.Subframes) != 1 {
 			return nil, fmt.Errorf("flac: expected mono, got %d subframes", len(f.Subframes))
@@ -212,4 +212,15 @@ func samplesToInt32(in []int16) []int32 {
 		out[i] = int32(v)
 	}
 	return out
+}
+
+func narrowInt16(raw []int32) ([]int16, error) {
+	out := make([]int16, len(raw))
+	for i, v := range raw {
+		if v < math.MinInt16 || v > math.MaxInt16 {
+			return nil, fmt.Errorf("flac: sample %d exceeds 16-bit range", i)
+		}
+		out[i] = int16(v)
+	}
+	return out, nil
 }

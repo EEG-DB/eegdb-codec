@@ -545,6 +545,9 @@ func decodeGraphFrame[T int16 | int32](scratch *graphScratch, frame []byte, coun
 	if err != nil {
 		return err
 	}
+	if err := checkDepth[T](h.BitsPerSample); err != nil {
+		return err
+	}
 	if int(h.NumSamples) != count {
 		return fmt.Errorf("grf2: frame sample count mismatch")
 	}
@@ -594,6 +597,9 @@ func decodeGraphFrame[T int16 | int32](scratch *graphScratch, frame []byte, coun
 			out[j] = make([]T, 0, total)
 		}
 		for _, v := range channels[idx].values {
+			if int32(T(v)) != v {
+				return fmt.Errorf("grf2: sample exceeds 16-bit range")
+			}
 			out[j] = append(out[j], T(v))
 		}
 	}
@@ -609,6 +615,9 @@ func decodeGraphChannels[T int16 | int32](bundle []byte, indices []int, sampleSt
 	}
 	if crc32.ChecksumIEEE(bundle[:len(bundle)-4]) != binary.LittleEndian.Uint32(bundle[len(bundle)-4:]) {
 		return nil, fmt.Errorf("grf2: crc mismatch")
+	}
+	if err := checkDepth[T](bundle[4]); err != nil {
+		return nil, err
 	}
 	frameCount := int(binary.LittleEndian.Uint16(bundle[6:8]))
 	n := int(binary.LittleEndian.Uint32(bundle[12:16]))

@@ -199,6 +199,9 @@ func decodeMCRiceChannels[T int16 | int32](bundle []byte, indices []int, sampleS
 	if err != nil {
 		return nil, err
 	}
+	if err := checkDepth[T](hdr.BitsPerSample); err != nil {
+		return nil, err
+	}
 	n := int(hdr.NumSamples)
 	for _, index := range indices {
 		if index < 0 || index >= len(hdr.Payloads) {
@@ -225,7 +228,11 @@ func decodeMCRiceChannels[T int16 | int32](bundle []byte, indices []int, sampleS
 		row := make([]T, len(ref))
 		if index == 0 {
 			for j, v := range ref {
-				row[j] = T(v)
+				sample := v
+				if int32(T(sample)) != sample {
+					return nil, fmt.Errorf("mcrb: sample exceeds 16-bit range")
+				}
+				row[j] = T(sample)
 			}
 		} else {
 			residual, err = rice.DecodeInt32RangeInto(residual, hdr.Payloads[index], n, sampleStart, sampleEnd)
@@ -233,10 +240,26 @@ func decodeMCRiceChannels[T int16 | int32](bundle []byte, indices []int, sampleS
 				return nil, err
 			}
 			for j, v := range ref {
-				row[j] = T(v + residual[j])
+				sample := v + residual[j]
+				if int32(T(sample)) != sample {
+					return nil, fmt.Errorf("mcrb: sample exceeds 16-bit range")
+				}
+				row[j] = T(sample)
 			}
 		}
 		out[i] = row
 	}
 	return out, nil
+}
+
+func checkDepth[T int16 | int32](bits uint8) error {
+	var sample T
+	expected := uint8(24)
+	if _, ok := any(sample).(int16); ok {
+		expected = 16
+	}
+	if bits != expected {
+		return fmt.Errorf("multichannel: expected %d-bit, got %d-bit", expected, bits)
+	}
+	return nil
 }
