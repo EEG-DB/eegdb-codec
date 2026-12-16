@@ -13,7 +13,7 @@ func CompressFloat32(samples []float32) ([]byte, error) {
 	if len(samples) == 0 {
 		return nil, fmt.Errorf("empty float32 samples")
 	}
-	w := newBitWriter()
+	w := bitWriter{buf: make([]byte, 0, len(samples)*4)}
 	w.writeBits(uint64(math.Float32bits(samples[0])), 32)
 	prev := math.Float32bits(samples[0])
 	for i := 1; i < len(samples); i++ {
@@ -42,7 +42,7 @@ func CompressFloat32(samples []float32) ([]byte, error) {
 		}
 		prev = cur
 	}
-	return w.bytes(), nil
+	return w.buf, nil
 }
 
 func DecompressFloat32(data []byte, numSamples int) ([]float32, error) {
@@ -113,7 +113,7 @@ func CompressFloat64(samples []float64) ([]byte, error) {
 	if len(samples) == 0 {
 		return nil, fmt.Errorf("empty float64 samples")
 	}
-	w := newBitWriter()
+	w := bitWriter{buf: make([]byte, 0, len(samples)*8)}
 	w.writeBits(math.Float64bits(samples[0]), 64)
 	prev := math.Float64bits(samples[0])
 	for i := 1; i < len(samples); i++ {
@@ -142,7 +142,7 @@ func CompressFloat64(samples []float64) ([]byte, error) {
 		}
 		prev = cur
 	}
-	return w.bytes(), nil
+	return w.buf, nil
 }
 
 func DecompressFloat64(data []byte, numSamples int) ([]float64, error) {
@@ -214,31 +214,22 @@ type bitWriter struct {
 	bitPos uint
 }
 
-func newBitWriter() *bitWriter { return &bitWriter{} }
-
 func (w *bitWriter) writeBit(v uint8) {
 	w.writeBits(uint64(v&1), 1)
 }
 
 func (w *bitWriter) writeBits(v uint64, n int) {
-	for i := n - 1; i >= 0; i-- {
-		if w.bitPos%8 == 0 {
+	for n > 0 {
+		free := 8 - int(w.bitPos%8)
+		if free == 8 {
 			w.buf = append(w.buf, 0)
 		}
-		byteIdx := w.bitPos / 8
-		bit := (v >> uint(i)) & 1
-		w.buf[byteIdx] |= byte(bit) << (7 - (w.bitPos % 8))
-		w.bitPos++
+		take := min(free, n)
+		n -= take
+		part := (v >> n) & ((1 << take) - 1)
+		w.buf[len(w.buf)-1] |= byte(part) << (free - take)
+		w.bitPos += uint(take)
 	}
-}
-
-func (w *bitWriter) bytes() []byte {
-	if len(w.buf) == 0 {
-		return []byte{}
-	}
-	out := make([]byte, len(w.buf))
-	copy(out, w.buf)
-	return out
 }
 
 type bitReader struct {
@@ -254,15 +245,17 @@ func (r *bitReader) readBit() (uint8, bool) {
 }
 
 func (r *bitReader) readBits(n int) (uint64, bool) {
+	if n > 64 || uint(n)+r.bitPos > uint(len(r.data))*8 {
+		return 0, false
+	}
 	var v uint64
-	for i := 0; i < n; i++ {
-		byteIdx := int(r.bitPos / 8)
-		if byteIdx >= len(r.data) {
-			return 0, false
-		}
-		bit := (r.data[byteIdx] >> (7 - (r.bitPos % 8))) & 1
-		v = (v << 1) | uint64(bit)
-		r.bitPos++
+	for n > 0 {
+		available := 8 - int(r.bitPos%8)
+		take := min(available, n)
+		part := r.data[r.bitPos/8] >> (available - take)
+		v = v<<take | uint64(part&((1<<take)-1))
+		r.bitPos += uint(take)
+		n -= take
 	}
 	return v, true
 }

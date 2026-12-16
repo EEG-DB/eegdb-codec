@@ -71,11 +71,8 @@ func encodeFloat32Gorilla(samples []float32, blockCodec BlockCodec) (payload []b
 		return nil, 0, err
 	}
 	p, a, err := block.Wrap(inner, wire.AlgoGorillaXOR, internalBlockCodec(blockCodec))
-	if err == nil && IsAdaptiveBlockCodec(blockCodec) {
-		raw := signalraw.EncodeFloat32(samples)
-		if len(raw) < len(p) {
-			return raw, wire.AlgoNone, nil
-		}
+	if err == nil && IsAdaptiveBlockCodec(blockCodec) && len(samples)*4 < len(p) {
+		return signalraw.EncodeFloat32(samples), wire.AlgoNone, nil
 	}
 	return p, a, err
 }
@@ -161,11 +158,8 @@ func encodeFloat64Gorilla(samples []float64, blockCodec BlockCodec) (payload []b
 		return nil, 0, err
 	}
 	p, a, err := block.Wrap(inner, wire.AlgoGorillaXOR, internalBlockCodec(blockCodec))
-	if err == nil && IsAdaptiveBlockCodec(blockCodec) {
-		raw := signalraw.EncodeFloat64(samples)
-		if len(raw) < len(p) {
-			return raw, wire.AlgoNone, nil
-		}
+	if err == nil && IsAdaptiveBlockCodec(blockCodec) && len(samples)*8 < len(p) {
+		return signalraw.EncodeFloat64(samples), wire.AlgoNone, nil
 	}
 	return p, a, err
 }

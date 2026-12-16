@@ -117,7 +117,7 @@ func IntegerizeFloat32Exact(samples []float32, step, offset float64) (bits int, 
 	if !validAffineParameters(step, offset) {
 		return 0, nil, nil, fmt.Errorf("uvq: invalid exact affine mapping step=%v offset=%v", step, offset)
 	}
-	values := make([]int32, len(samples))
+	var values []int32
 	fitsInt16 := true
 	for index, sample := range samples {
 		if math.IsNaN(float64(sample)) || math.IsInf(float64(sample), 0) {
@@ -130,6 +130,9 @@ func IntegerizeFloat32Exact(samples []float32, step, offset float64) (bits int, 
 		reconstructed := float32(offset + integer*step)
 		if math.Float32bits(reconstructed) != math.Float32bits(sample) {
 			return 0, nil, nil, fmt.Errorf("uvq: affine mapping is not exact at sample %d", index)
+		}
+		if values == nil {
+			values = make([]int32, len(samples))
 		}
 		values[index] = int32(integer)
 		if integer < -32768 || integer > 32767 {
@@ -144,7 +147,7 @@ func IntegerizeFloat64Exact(samples []float64, step, offset float64) (bits int, 
 	if !validAffineParameters(step, offset) {
 		return 0, nil, nil, fmt.Errorf("uvq: invalid exact affine mapping step=%v offset=%v", step, offset)
 	}
-	values := make([]int32, len(samples))
+	var values []int32
 	fitsInt16 := true
 	for index, sample := range samples {
 		if math.IsNaN(sample) || math.IsInf(sample, 0) {
@@ -157,6 +160,9 @@ func IntegerizeFloat64Exact(samples []float64, step, offset float64) (bits int, 
 		reconstructed := offset + integer*step
 		if math.Float64bits(reconstructed) != math.Float64bits(sample) {
 			return 0, nil, nil, fmt.Errorf("uvq: affine mapping is not exact at sample %d", index)
+		}
+		if values == nil {
+			values = make([]int32, len(samples))
 		}
 		values[index] = int32(integer)
 		if integer < -32768 || integer > 32767 {
