@@ -1,6 +1,6 @@
 package codec
 
-import "github.com/eegdb/eegdb-codec/internal/codec/signal/columnar"
+import "github.com/EEG-DB/eegdb-codec/internal/codec/signal/columnar"
 
 // ColumnarOptions enables offline byte/bit-plane trials with bounded range reads.
 // FrameSamples must be 1..2048. The returned payload uses wire.AlgoColumnar.

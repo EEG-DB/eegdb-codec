@@ -18,8 +18,8 @@ import "C"
 import (
 	"unsafe"
 
-	pkgcodec "github.com/eegdb/eegdb-codec/pkg/codec"
-	"github.com/eegdb/eegdb-codec/pkg/wire"
+	pkgcodec "github.com/EEG-DB/eegdb-codec/pkg/codec"
+	"github.com/EEG-DB/eegdb-codec/pkg/wire"
 )
 
 //export EEGDBCodecVersion

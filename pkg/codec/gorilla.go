@@ -5,12 +5,12 @@ import (
 	"fmt"
 	"math"
 
-	"github.com/eegdb/eegdb-codec/internal/codec/block"
-	"github.com/eegdb/eegdb-codec/internal/codec/lossy"
-	"github.com/eegdb/eegdb-codec/internal/codec/registry"
-	"github.com/eegdb/eegdb-codec/internal/codec/signal/gorilla"
-	signalraw "github.com/eegdb/eegdb-codec/internal/codec/signal/raw"
-	"github.com/eegdb/eegdb-codec/pkg/wire"
+	"github.com/EEG-DB/eegdb-codec/internal/codec/block"
+	"github.com/EEG-DB/eegdb-codec/internal/codec/lossy"
+	"github.com/EEG-DB/eegdb-codec/internal/codec/registry"
+	"github.com/EEG-DB/eegdb-codec/internal/codec/signal/gorilla"
+	signalraw "github.com/EEG-DB/eegdb-codec/internal/codec/signal/raw"
+	"github.com/EEG-DB/eegdb-codec/pkg/wire"
 )
 
 // FloatEncodingOptions controls automatic affine integerization for a float

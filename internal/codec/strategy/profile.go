@@ -1,10 +1,10 @@
 package strategy
 
 import (
-	"github.com/eegdb/eegdb-codec/internal/codec/segment"
+	"github.com/EEG-DB/eegdb-codec/internal/codec/segment"
 	"math/bits"
 
-	"github.com/eegdb/eegdb-codec/internal/codec/multichannel"
+	"github.com/EEG-DB/eegdb-codec/internal/codec/multichannel"
 )
 
 const (

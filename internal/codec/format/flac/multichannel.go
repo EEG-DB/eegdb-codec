@@ -8,7 +8,7 @@ import (
 	"io"
 	"math"
 
-	"github.com/eegdb/eegdb-codec/internal/codec/segment"
+	"github.com/EEG-DB/eegdb-codec/internal/codec/segment"
 
 	"github.com/mewkiz/flac"
 	"github.com/mewkiz/flac/frame"

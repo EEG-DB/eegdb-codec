@@ -6,7 +6,7 @@ import (
 	"math/bits"
 	"sync"
 
-	"github.com/eegdb/eegdb-codec/internal/codec/simd"
+	"github.com/EEG-DB/eegdb-codec/internal/codec/simd"
 )
 
 const predictiveRiceMagic = "ERCE"

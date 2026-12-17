@@ -3,8 +3,8 @@ package codec
 import (
 	"math"
 
-	"github.com/eegdb/eegdb-codec/internal/codec/strategy"
-	"github.com/eegdb/eegdb-codec/pkg/wire"
+	"github.com/EEG-DB/eegdb-codec/internal/codec/strategy"
+	"github.com/EEG-DB/eegdb-codec/pkg/wire"
 )
 
 // SignalTile describes one short interval on the caller's time axis.

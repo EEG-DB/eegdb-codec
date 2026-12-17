@@ -4,10 +4,10 @@ import (
 	"encoding/binary"
 	"fmt"
 
-	"github.com/eegdb/eegdb-codec/internal/codec/block"
-	"github.com/eegdb/eegdb-codec/internal/codec/registry"
-	"github.com/eegdb/eegdb-codec/internal/codec/signal/simple8b"
-	"github.com/eegdb/eegdb-codec/pkg/wire"
+	"github.com/EEG-DB/eegdb-codec/internal/codec/block"
+	"github.com/EEG-DB/eegdb-codec/internal/codec/registry"
+	"github.com/EEG-DB/eegdb-codec/internal/codec/signal/simple8b"
+	"github.com/EEG-DB/eegdb-codec/pkg/wire"
 )
 
 // EncodeInt64Samples 用 delta-of-delta + Simple8b 压缩 int64，默认 Balanced 块压缩。

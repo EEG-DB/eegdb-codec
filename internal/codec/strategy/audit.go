@@ -4,9 +4,9 @@ import (
 	"fmt"
 	"time"
 
-	"github.com/eegdb/eegdb-codec/internal/codec/segment"
-	"github.com/eegdb/eegdb-codec/internal/codec/signal/lpcrice"
-	"github.com/eegdb/eegdb-codec/pkg/wire"
+	"github.com/EEG-DB/eegdb-codec/internal/codec/segment"
+	"github.com/EEG-DB/eegdb-codec/internal/codec/signal/lpcrice"
+	"github.com/EEG-DB/eegdb-codec/pkg/wire"
 )
 
 // CandidateMeasurement compares a planned family with its final wire payload.

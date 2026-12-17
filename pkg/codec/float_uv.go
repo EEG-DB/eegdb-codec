@@ -1,8 +1,8 @@
 package codec
 
 import (
-	"github.com/eegdb/eegdb-codec/internal/codec/lossy"
-	"github.com/eegdb/eegdb-codec/pkg/wire"
+	"github.com/EEG-DB/eegdb-codec/internal/codec/lossy"
+	"github.com/EEG-DB/eegdb-codec/pkg/wire"
 )
 
 func StepPhysFromUVPrecision(precisionUV float64, unit string) (float64, error) {

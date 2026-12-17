@@ -6,7 +6,7 @@ import (
 	"math/bits"
 	"sync"
 
-	"github.com/eegdb/eegdb-codec/internal/codec/signal/rice"
+	"github.com/EEG-DB/eegdb-codec/internal/codec/signal/rice"
 )
 
 // Mode 4 preserves order. A local dictionary translates irregular ADC

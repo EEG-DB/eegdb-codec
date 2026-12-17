@@ -5,7 +5,7 @@ import (
 	"math"
 	"sort"
 
-	"github.com/eegdb/eegdb-codec/internal/codec/segment"
+	"github.com/EEG-DB/eegdb-codec/internal/codec/segment"
 )
 
 func EncodeDCTInt16(samples []int16, sampleRate float64, params LossyParams) ([]byte, error) {

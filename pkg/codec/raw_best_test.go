@@ -4,7 +4,7 @@ import (
 	"math"
 	"testing"
 
-	"github.com/eegdb/eegdb-codec/pkg/wire"
+	"github.com/EEG-DB/eegdb-codec/pkg/wire"
 )
 
 func TestBestUsesRawForTinyPCMChunks(t *testing.T) {

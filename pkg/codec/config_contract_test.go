@@ -3,8 +3,8 @@ package codec
 import (
 	"testing"
 
-	"github.com/eegdb/eegdb-codec/internal/codec/block"
-	"github.com/eegdb/eegdb-codec/internal/codec/lossy"
+	"github.com/EEG-DB/eegdb-codec/internal/codec/block"
+	"github.com/EEG-DB/eegdb-codec/internal/codec/lossy"
 	"github.com/stretchr/testify/assert"
 )
 

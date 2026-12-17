@@ -1,9 +1,9 @@
 package codec
 
 import (
-	"github.com/eegdb/eegdb-codec/internal/codec/registry"
-	"github.com/eegdb/eegdb-codec/internal/codec/strategy"
-	"github.com/eegdb/eegdb-codec/pkg/wire"
+	"github.com/EEG-DB/eegdb-codec/internal/codec/registry"
+	"github.com/EEG-DB/eegdb-codec/internal/codec/strategy"
+	"github.com/EEG-DB/eegdb-codec/pkg/wire"
 )
 
 // EncodeInt16Samples 压缩 int16 采样：默认 Balanced（画像估算后只编码入选方案）。

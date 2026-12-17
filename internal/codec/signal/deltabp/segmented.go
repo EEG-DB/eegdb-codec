@@ -4,8 +4,8 @@ import (
 	"encoding/binary"
 	"fmt"
 
-	"github.com/eegdb/eegdb-codec/internal/codec/block"
-	"github.com/eegdb/eegdb-codec/internal/codec/segment"
+	"github.com/EEG-DB/eegdb-codec/internal/codec/block"
+	"github.com/EEG-DB/eegdb-codec/internal/codec/segment"
 )
 
 // Segmented delta+bitpack 线格式（algo 0x01，采样数超过段长时）：

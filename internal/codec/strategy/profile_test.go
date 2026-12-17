@@ -4,7 +4,7 @@ import (
 	"math"
 	"testing"
 
-	"github.com/eegdb/eegdb-codec/internal/codec/multichannel"
+	"github.com/EEG-DB/eegdb-codec/internal/codec/multichannel"
 	"github.com/stretchr/testify/require"
 )
 

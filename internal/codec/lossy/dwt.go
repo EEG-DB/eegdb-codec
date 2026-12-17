@@ -4,7 +4,7 @@ import (
 	"fmt"
 	"math"
 
-	"github.com/eegdb/eegdb-codec/internal/codec/segment"
+	"github.com/EEG-DB/eegdb-codec/internal/codec/segment"
 )
 
 const sqrt2 = 1.4142135623730951

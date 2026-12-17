@@ -1,6 +1,6 @@
 package codec
 
-import "github.com/eegdb/eegdb-codec/internal/codec/signal/framebp"
+import "github.com/EEG-DB/eegdb-codec/internal/codec/signal/framebp"
 
 func FrameBitPackCompressInt32(samples []int32) ([]byte, error) {
 	return framebp.FrameBitPackCompressInt32(samples)

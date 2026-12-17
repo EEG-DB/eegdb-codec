@@ -6,7 +6,7 @@ import (
 	"slices"
 	"testing"
 
-	"github.com/eegdb/eegdb-codec/internal/codec/signal/rice"
+	"github.com/EEG-DB/eegdb-codec/internal/codec/signal/rice"
 )
 
 func check[T pcm](t *testing.T, x []T) []byte {

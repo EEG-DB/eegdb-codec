@@ -5,9 +5,9 @@ import (
 	"math"
 	"testing"
 
-	"github.com/eegdb/eegdb-codec/internal/codec/block"
-	"github.com/eegdb/eegdb-codec/internal/codec/strategy"
-	"github.com/eegdb/eegdb-codec/pkg/codec"
+	"github.com/EEG-DB/eegdb-codec/internal/codec/block"
+	"github.com/EEG-DB/eegdb-codec/internal/codec/strategy"
+	"github.com/EEG-DB/eegdb-codec/pkg/codec"
 )
 
 // BenchmarkBundleEstimate audits aligned digital cohorts from the middle

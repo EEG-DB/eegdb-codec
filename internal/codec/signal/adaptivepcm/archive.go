@@ -6,8 +6,8 @@ import (
 	"math/bits"
 	"sync"
 
-	"github.com/eegdb/eegdb-codec/internal/codec/signal/deltabp"
-	"github.com/eegdb/eegdb-codec/internal/codec/signal/rice"
+	"github.com/EEG-DB/eegdb-codec/internal/codec/signal/deltabp"
+	"github.com/EEG-DB/eegdb-codec/internal/codec/signal/rice"
 )
 
 const (

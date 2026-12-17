@@ -5,7 +5,7 @@ import (
 	"fmt"
 	"math/bits"
 
-	"github.com/eegdb/eegdb-codec/internal/codec/simd"
+	"github.com/EEG-DB/eegdb-codec/internal/codec/simd"
 )
 
 // DeltaBitPackCompress 对 int16 做差分后按统一 bit-width 打包。

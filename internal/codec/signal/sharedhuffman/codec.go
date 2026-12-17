@@ -6,10 +6,10 @@ import (
 	"hash/crc32"
 	"sort"
 
-	"github.com/eegdb/eegdb-codec/internal/codec/signal/deltabp"
-	"github.com/eegdb/eegdb-codec/internal/codec/signal/raw"
-	"github.com/eegdb/eegdb-codec/internal/codec/signal/rice"
-	"github.com/eegdb/eegdb-codec/pkg/wire"
+	"github.com/EEG-DB/eegdb-codec/internal/codec/signal/deltabp"
+	"github.com/EEG-DB/eegdb-codec/internal/codec/signal/raw"
+	"github.com/EEG-DB/eegdb-codec/internal/codec/signal/rice"
+	"github.com/EEG-DB/eegdb-codec/pkg/wire"
 )
 
 const MaxSamples = 1 << 20

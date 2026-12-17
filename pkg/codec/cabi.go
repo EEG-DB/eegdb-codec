@@ -5,8 +5,8 @@ import (
 	"fmt"
 	"math"
 
-	"github.com/eegdb/eegdb-codec/internal/codec/registry"
-	"github.com/eegdb/eegdb-codec/pkg/wire"
+	"github.com/EEG-DB/eegdb-codec/internal/codec/registry"
+	"github.com/EEG-DB/eegdb-codec/pkg/wire"
 )
 
 // C ABI 状态码，由 EEGDBCodecDecode 返回给 C。

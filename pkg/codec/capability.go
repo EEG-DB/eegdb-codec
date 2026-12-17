@@ -1,8 +1,8 @@
 package codec
 
 import (
-	"github.com/eegdb/eegdb-codec/internal/codec/registry"
-	"github.com/eegdb/eegdb-codec/pkg/wire"
+	"github.com/EEG-DB/eegdb-codec/internal/codec/registry"
+	"github.com/EEG-DB/eegdb-codec/pkg/wire"
 )
 
 // Supports reports whether DecodeRaw supports a scalar data-type/algorithm

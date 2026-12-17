@@ -1,8 +1,8 @@
 package codec
 
 import (
-	"github.com/eegdb/eegdb-codec/internal/codec/strategy"
-	"github.com/eegdb/eegdb-codec/pkg/wire"
+	"github.com/EEG-DB/eegdb-codec/internal/codec/strategy"
+	"github.com/EEG-DB/eegdb-codec/pkg/wire"
 )
 
 type BundleEncoding struct {

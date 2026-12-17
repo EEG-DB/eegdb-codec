@@ -3,13 +3,13 @@ package strategy
 import (
 	"bytes"
 	"errors"
-	"github.com/eegdb/eegdb-codec/internal/codec/signal/lpcrice"
+	"github.com/EEG-DB/eegdb-codec/internal/codec/signal/lpcrice"
 	"github.com/stretchr/testify/require"
 	"math"
 	"testing"
 
-	"github.com/eegdb/eegdb-codec/internal/codec/segment"
-	"github.com/eegdb/eegdb-codec/pkg/wire"
+	"github.com/EEG-DB/eegdb-codec/internal/codec/segment"
+	"github.com/EEG-DB/eegdb-codec/pkg/wire"
 )
 
 func TestEstimatedPlanUsesSuccessfulFallback(t *testing.T) {

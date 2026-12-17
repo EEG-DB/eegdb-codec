@@ -3,9 +3,9 @@ package codec
 import (
 	"fmt"
 
-	"github.com/eegdb/eegdb-codec/internal/codec/signal/sharedhuffman"
-	"github.com/eegdb/eegdb-codec/internal/codec/strategy"
-	"github.com/eegdb/eegdb-codec/pkg/wire"
+	"github.com/EEG-DB/eegdb-codec/internal/codec/signal/sharedhuffman"
+	"github.com/EEG-DB/eegdb-codec/internal/codec/strategy"
+	"github.com/EEG-DB/eegdb-codec/pkg/wire"
 )
 
 // SharedHuffmanOptions explicitly enables shared models across frames in one

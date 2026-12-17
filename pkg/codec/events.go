@@ -3,10 +3,10 @@ package codec
 import (
 	"fmt"
 
-	"github.com/eegdb/eegdb-codec/internal/codec/block"
-	"github.com/eegdb/eegdb-codec/internal/codec/registry"
-	sigevents "github.com/eegdb/eegdb-codec/internal/codec/signal/events"
-	"github.com/eegdb/eegdb-codec/pkg/wire"
+	"github.com/EEG-DB/eegdb-codec/internal/codec/block"
+	"github.com/EEG-DB/eegdb-codec/internal/codec/registry"
+	sigevents "github.com/EEG-DB/eegdb-codec/internal/codec/signal/events"
+	"github.com/EEG-DB/eegdb-codec/pkg/wire"
 )
 
 // EncodeEvents 将事件列表编码为字典/RLE 形态，默认使用 Balanced 块压缩。

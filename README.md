@@ -22,7 +22,7 @@ Go 1.25 is required. Install a C compiler and enable CGO for builds that include
 
 ```bash
 go mod init example.com/eegdb-codec-demo
-go get github.com/eegdb/eegdb-codec/pkg/codec
+go get github.com/EEG-DB/eegdb-codec/pkg/codec
 ```
 
 将以下代码保存为 `main.go`，运行 `CGO_ENABLED=1 go run .`，预期输出 `[1 -2 3]`。
@@ -36,7 +36,7 @@ import (
     "fmt"
     "log"
 
-    "github.com/eegdb/eegdb-codec/pkg/codec"
+    "github.com/EEG-DB/eegdb-codec/pkg/codec"
 )
 
 func main() {

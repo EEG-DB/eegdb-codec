@@ -1,6 +1,6 @@
 package codec
 
-import "github.com/eegdb/eegdb-codec/internal/codec/format/flac"
+import "github.com/EEG-DB/eegdb-codec/internal/codec/format/flac"
 
 // Multi-channel FLAC bundle (MCFB, algo 0x14) public aliases.
 //

@@ -3,8 +3,8 @@ package codec
 import (
 	"fmt"
 
-	lossyimpl "github.com/eegdb/eegdb-codec/internal/codec/lossy"
-	"github.com/eegdb/eegdb-codec/pkg/wire"
+	lossyimpl "github.com/EEG-DB/eegdb-codec/internal/codec/lossy"
+	"github.com/EEG-DB/eegdb-codec/pkg/wire"
 )
 
 // EncodeLossyInt16 做变换域有损编码（DWT 或 DCT）。

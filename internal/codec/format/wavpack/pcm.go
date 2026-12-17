@@ -6,8 +6,8 @@ import (
 	"fmt"
 	"math"
 
-	"github.com/eegdb/eegdb-codec/internal/codec/format/wavpack/native"
-	"github.com/eegdb/eegdb-codec/internal/codec/format/wavpack/wvencode"
+	"github.com/EEG-DB/eegdb-codec/internal/codec/format/wavpack/native"
+	"github.com/EEG-DB/eegdb-codec/internal/codec/format/wavpack/wvencode"
 )
 
 const (

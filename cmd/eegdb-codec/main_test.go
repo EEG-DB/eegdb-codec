@@ -3,8 +3,8 @@ package main
 import (
 	"testing"
 
-	"github.com/eegdb/eegdb-codec/pkg/codec"
-	"github.com/eegdb/eegdb-codec/pkg/wire"
+	"github.com/EEG-DB/eegdb-codec/pkg/codec"
+	"github.com/EEG-DB/eegdb-codec/pkg/wire"
 )
 
 func TestCodecAlgoSupported(t *testing.T) {

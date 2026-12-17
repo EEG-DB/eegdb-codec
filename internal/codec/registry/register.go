@@ -1,22 +1,22 @@
 package registry
 
 import (
-	"github.com/eegdb/eegdb-codec/internal/codec/block"
-	"github.com/eegdb/eegdb-codec/internal/codec/format/flac"
-	"github.com/eegdb/eegdb-codec/internal/codec/format/wavpack"
-	"github.com/eegdb/eegdb-codec/internal/codec/signal/adaptivepcm"
-	"github.com/eegdb/eegdb-codec/internal/codec/signal/columnar"
-	"github.com/eegdb/eegdb-codec/internal/codec/signal/deltabp"
-	sigevents "github.com/eegdb/eegdb-codec/internal/codec/signal/events"
-	"github.com/eegdb/eegdb-codec/internal/codec/signal/framebp"
-	"github.com/eegdb/eegdb-codec/internal/codec/signal/gorilla"
-	"github.com/eegdb/eegdb-codec/internal/codec/signal/lpcrice"
-	"github.com/eegdb/eegdb-codec/internal/codec/signal/rans"
-	"github.com/eegdb/eegdb-codec/internal/codec/signal/raw"
-	"github.com/eegdb/eegdb-codec/internal/codec/signal/rice"
-	"github.com/eegdb/eegdb-codec/internal/codec/signal/sharedhuffman"
-	"github.com/eegdb/eegdb-codec/internal/codec/signal/simple8b"
-	"github.com/eegdb/eegdb-codec/pkg/wire"
+	"github.com/EEG-DB/eegdb-codec/internal/codec/block"
+	"github.com/EEG-DB/eegdb-codec/internal/codec/format/flac"
+	"github.com/EEG-DB/eegdb-codec/internal/codec/format/wavpack"
+	"github.com/EEG-DB/eegdb-codec/internal/codec/signal/adaptivepcm"
+	"github.com/EEG-DB/eegdb-codec/internal/codec/signal/columnar"
+	"github.com/EEG-DB/eegdb-codec/internal/codec/signal/deltabp"
+	sigevents "github.com/EEG-DB/eegdb-codec/internal/codec/signal/events"
+	"github.com/EEG-DB/eegdb-codec/internal/codec/signal/framebp"
+	"github.com/EEG-DB/eegdb-codec/internal/codec/signal/gorilla"
+	"github.com/EEG-DB/eegdb-codec/internal/codec/signal/lpcrice"
+	"github.com/EEG-DB/eegdb-codec/internal/codec/signal/rans"
+	"github.com/EEG-DB/eegdb-codec/internal/codec/signal/raw"
+	"github.com/EEG-DB/eegdb-codec/internal/codec/signal/rice"
+	"github.com/EEG-DB/eegdb-codec/internal/codec/signal/sharedhuffman"
+	"github.com/EEG-DB/eegdb-codec/internal/codec/signal/simple8b"
+	"github.com/EEG-DB/eegdb-codec/pkg/wire"
 )
 
 // init 填充解码路由表：algo → 具体 Decode 函数。

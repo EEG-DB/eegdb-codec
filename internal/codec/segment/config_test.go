@@ -3,7 +3,7 @@ package segment_test
 import (
 	"testing"
 
-	"github.com/eegdb/eegdb-codec/internal/codec/segment"
+	"github.com/EEG-DB/eegdb-codec/internal/codec/segment"
 	"github.com/stretchr/testify/assert"
 )
 

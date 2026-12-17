@@ -1,6 +1,6 @@
 package registry
 
-import "github.com/eegdb/eegdb-codec/pkg/wire"
+import "github.com/EEG-DB/eegdb-codec/pkg/wire"
 
 type capabilityKey struct {
 	dataType wire.DataType

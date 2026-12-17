@@ -1,6 +1,6 @@
 package codec
 
-import "github.com/eegdb/eegdb-codec/internal/codec/lossy"
+import "github.com/EEG-DB/eegdb-codec/internal/codec/lossy"
 
 type LossyCodec int
 

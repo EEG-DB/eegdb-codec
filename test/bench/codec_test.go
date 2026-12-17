@@ -6,8 +6,8 @@ import (
 	"os"
 	"testing"
 
-	"github.com/eegdb/eegdb-codec/pkg/codec"
-	"github.com/eegdb/eegdb-codec/pkg/wire"
+	"github.com/EEG-DB/eegdb-codec/pkg/codec"
+	"github.com/EEG-DB/eegdb-codec/pkg/wire"
 )
 
 // BenchmarkCodec measures public, lossless scalar APIs. Parsing, fixture creation

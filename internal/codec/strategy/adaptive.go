@@ -4,12 +4,12 @@ import (
 	"maps"
 	"math"
 
-	"github.com/eegdb/eegdb-codec/internal/codec/block"
-	"github.com/eegdb/eegdb-codec/internal/codec/format/flac"
-	"github.com/eegdb/eegdb-codec/internal/codec/segment"
-	"github.com/eegdb/eegdb-codec/internal/codec/signal/deltabp"
-	"github.com/eegdb/eegdb-codec/internal/codec/signal/raw"
-	"github.com/eegdb/eegdb-codec/pkg/wire"
+	"github.com/EEG-DB/eegdb-codec/internal/codec/block"
+	"github.com/EEG-DB/eegdb-codec/internal/codec/format/flac"
+	"github.com/EEG-DB/eegdb-codec/internal/codec/segment"
+	"github.com/EEG-DB/eegdb-codec/internal/codec/signal/deltabp"
+	"github.com/EEG-DB/eegdb-codec/internal/codec/signal/raw"
+	"github.com/EEG-DB/eegdb-codec/pkg/wire"
 )
 
 const negativeBundleExploreInterval = 16

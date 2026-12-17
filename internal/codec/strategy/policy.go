@@ -1,8 +1,8 @@
 package strategy
 
-import "github.com/eegdb/eegdb-codec/internal/codec/block"
+import "github.com/EEG-DB/eegdb-codec/internal/codec/block"
 
-import "github.com/eegdb/eegdb-codec/pkg/wire"
+import "github.com/EEG-DB/eegdb-codec/pkg/wire"
 
 type SelectionMode uint8
 

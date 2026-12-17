@@ -1,6 +1,6 @@
 package codec
 
-import "github.com/eegdb/eegdb-codec/internal/codec/block"
+import "github.com/EEG-DB/eegdb-codec/internal/codec/block"
 
 // BlockCodec 选择信号层编码之后的二级块压缩策略。
 // 例如 Delta+BitPack 产出后再试 LZ4/Zstd；FLAC/WavPack 则走格式层而非块包裹。

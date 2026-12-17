@@ -4,10 +4,10 @@ import (
 	"fmt"
 	"sort"
 
-	"github.com/eegdb/eegdb-codec/internal/codec/block"
-	"github.com/eegdb/eegdb-codec/internal/codec/format/flac"
-	"github.com/eegdb/eegdb-codec/internal/codec/multichannel"
-	"github.com/eegdb/eegdb-codec/pkg/wire"
+	"github.com/EEG-DB/eegdb-codec/internal/codec/block"
+	"github.com/EEG-DB/eegdb-codec/internal/codec/format/flac"
+	"github.com/EEG-DB/eegdb-codec/internal/codec/multichannel"
+	"github.com/EEG-DB/eegdb-codec/pkg/wire"
 )
 
 type encodedBundlePlan struct {

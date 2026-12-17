@@ -1,4 +1,4 @@
-module github.com/eegdb/eegdb-codec
+module github.com/EEG-DB/eegdb-codec
 
 go 1.25.0
 

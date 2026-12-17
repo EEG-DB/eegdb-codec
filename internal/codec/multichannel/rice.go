@@ -6,7 +6,7 @@ import (
 	"hash/crc32"
 	"math"
 
-	"github.com/eegdb/eegdb-codec/internal/codec/signal/rice"
+	"github.com/EEG-DB/eegdb-codec/internal/codec/signal/rice"
 )
 
 const (

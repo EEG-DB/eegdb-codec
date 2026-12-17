@@ -3,7 +3,7 @@ package registry
 import (
 	"fmt"
 
-	"github.com/eegdb/eegdb-codec/pkg/wire"
+	"github.com/EEG-DB/eegdb-codec/pkg/wire"
 )
 
 // 各类型解码函数签名。Range 版支持只解 [start,end)，用于按时间窗读。

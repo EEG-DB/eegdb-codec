@@ -1,6 +1,6 @@
 package codec
 
-import "github.com/eegdb/eegdb-codec/internal/codec/multichannel"
+import "github.com/EEG-DB/eegdb-codec/internal/codec/multichannel"
 
 type MCRiceHeader struct {
 	BitsPerSample uint8

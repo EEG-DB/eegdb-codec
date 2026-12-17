@@ -3,8 +3,8 @@ package strategy
 import (
 	"testing"
 
-	"github.com/eegdb/eegdb-codec/internal/codec/block"
-	"github.com/eegdb/eegdb-codec/pkg/wire"
+	"github.com/EEG-DB/eegdb-codec/internal/codec/block"
+	"github.com/EEG-DB/eegdb-codec/pkg/wire"
 	"github.com/stretchr/testify/require"
 )
 
