@@ -14,6 +14,12 @@ This project is available under [PolyForm Noncommercial 1.0.0](LICENSE) or a sep
 
 <a id="go-快速开始"></a>
 
+### 冻结信号 / Frozen signals
+
+Storage 用现有无损 EDB 编码保存冻结副本，再通过读回样本和覆盖区间核对 `eegdb-signal-v1` 指纹。Codec 的载荷和算法号保持不变。缺口和快照引用由 Storage 管理。跨组件验证见 [Storage 冻结往返测试](https://github.com/EEG-DB/eegdb-storage/blob/main/datasets_test.go)。
+
+Storage verifies archived payloads by reconstructing typed samples and spans. Codec retains the same lossless formats. The [end-to-end measurement](https://github.com/EEG-DB/eegdb-studio/blob/main/tests/bench_research.py) includes storage and client overhead.
+
 ## Go 快速开始 / Go Quick Start
 
 需要 Go 1.25。为包含原生 WavPack 解码的构建准备 C 编译器并启用 CGO。在空目录执行下面的安装命令。
