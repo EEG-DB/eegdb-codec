@@ -1,8 +1,8 @@
 # Codec 基准 / Codec benchmarks
 
-统一入口、场景、计时边界和指标见 [基准指南](../../docs/BENCHMARK.md)。
+从仓库根目录运行。场景、计时边界和指标见 [基准指南](../../docs/BENCHMARK.md)。
 
-See the [benchmark guide](../../docs/BENCHMARK.md) for the runner, workloads, timing boundaries and metrics.
+Run from the repository root. See the [benchmark guide](../../docs/BENCHMARK.md) for the runner, workloads, timing boundaries and metrics.
 
 ```bash
 go test ./test/bench -run '^$' -bench '^BenchmarkCodec' -benchtime=1x -cpu=1
@@ -15,7 +15,7 @@ Synthetic data is deterministic. Use `--input FILE` or `--edf-dir DIR` for real 
 
 用 `go test ./test/bench -run '^$' -bench '^BenchmarkEstimateAccuracy$' -benchtime=1x -cpu=1` 单独检查整数信号的冷启动预估准确性。真实数据和指标定义见[基准指南](../../docs/BENCHMARK.md)。
 
-Run the command above for the separate cold-start integer estimate audit. See the [benchmark guide](../../docs/BENCHMARK.md) for real recordings and metric definitions.
+Run `go test ./test/bench -run '^$' -bench '^BenchmarkEstimateAccuracy$' -benchtime=1x -cpu=1` to audit cold-start estimates. See the [benchmark guide](../../docs/BENCHMARK.md) for real recordings and metric definitions.
 
 用 `BenchmarkScalarEstimate` 测单通道预估耗时，用 `BenchmarkBundleEstimate` 对照联合编码预估与实测大小。命令和指标见[基准指南](../../docs/BENCHMARK.md)。
 

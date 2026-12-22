@@ -4,7 +4,7 @@
 
 This repository implements compression and decompression of EEG samples and events. The public Go API is in `pkg/codec`, and data types and algorithm identifiers are in `pkg/wire`. `cmd/eegdb-codec` builds a read-only C decoder ABI. The library operates on supplied samples and bytes. Database files and network connections are managed by its callers.
 
-INT16 `smallest` 支持新的 AP16 归档帧类型 4 和 5。[格式说明](docs/ARCHITECTURE.md#ap16-archive)
+INT16 `smallest` 支持 AP16 归档帧类型 4 和 5。[格式说明](docs/ARCHITECTURE.md#ap16-archive)
 
 INT16 `smallest` supports AP16 archive frame types 4 and 5. [Format details](docs/ARCHITECTURE.md#ap16-archive)
 
@@ -16,7 +16,7 @@ This project is available under [PolyForm Noncommercial 1.0.0](LICENSE) or a sep
 
 ## Go 快速开始 / Go Quick Start
 
-需要 Go 1.25。为包含原生 WavPack 解码的构建准备 C 编译器并启用 CGO。在新项目目录中安装：
+需要 Go 1.25。为包含原生 WavPack 解码的构建准备 C 编译器并启用 CGO。在空目录执行下面的安装命令。
 
 Go 1.25 is required. Install a C compiler and enable CGO for builds that include native WavPack decoding. Install the module from a new project directory.
 
@@ -61,53 +61,17 @@ func main() {
 
 Run `make codec-shared` from the repository root with Make and a C compiler installed. Shared libraries are written to `bin/`: `libeegdbcodec.so` on Linux, `libeegdbcodec.dylib` on macOS, and `eegdbcodec.dll` on Windows. C callers include [api/eegdb_codec.h](api/eegdb_codec.h) alongside [generated_wire.h](api/generated_wire.h).
 
-<a id="架构设计"></a>
+## 解码条件 / Decoder requirements
 
-## 架构设计 / Architecture
+每个载荷需同时保留实际算法号、数据类型、样本数及载荷版本。`fast`、`balanced` 和 `smallest` 是选型策略，同一策略允许不同块选用不同算法。范围解码以原始块为坐标，使用半开区间 `[start,end)`。多通道载荷还需要通道顺序，引用外部模型的载荷需要模型字典。
 
-```text
-Go 调用方 / C ABI
-  → pkg/codec（公共编码、解码 API）
-    ├── internal/codec/strategy（编码候选与选择）
-    ├── internal/codec/registry（按算法号路由解码）
-    ├── internal/codec/signal（差分、Rice、Gorilla 等）
-    ├── internal/codec/format（FLAC、WavPack）
-    ├── internal/codec/block（LZ4、Zstd 外层压缩）
-    ├── internal/codec/segment（分段和范围读取）
-    ├── internal/codec/multichannel（通道组编码）
-    └── internal/codec/lossy（量化和有损变换）
-  → pkg/wire（数据类型、算法号、事件定义）
-```
+C 解码器使用 `EEGDBCodecVersion()` 检查 ABI 2，使用 `EEGDBCodecPayloadVersion()` 检查载荷版本 1。先用 `EEGDBCodecAlgoSupported` 检查类型和算法，再调用 `EEGDBCodecDecode`。事件编解码使用 Go API。常规验证运行 `go test ./...`。
 
-`pkg/wire` 是编码标识的来源；生成脚本将常量同步到 C。算法实现保留在 `internal/codec`，公共 Go API 不暴露内部包。详见 [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md)。
+Store each payload with its actual algorithm, type, count and payload version. Fast, Balanced and Smallest are selection policies. Individual blocks may choose different algorithms. Range decoders use half-open offsets within the original block. Bundles require channel ordering and referenced models need a dictionary.
 
-`pkg/wire` defines encoding identifiers. Generation scripts synchronize constants to C. Algorithm implementations stay under `internal/codec`, and the public Go API exposes the supported interfaces. See [architecture](docs/ARCHITECTURE.md).
+Check ABI 2 with `EEGDBCodecVersion()` and payload version 1 with `EEGDBCodecPayloadVersion()`. Verify the type and algorithm with `EEGDBCodecAlgoSupported` before calling `EEGDBCodecDecode`. Use Go for events. Run `go test ./...` for verification.
 
-<a id="数据结构与格式"></a>
-
-## 数据结构与格式 / Data structures and formats
-
-编码产出 **payload + 算法号**，解码还需要数据类型和样本数。这些数据本身不是数据库或 `.edb` 文件。信号算法利用采样的时间相关性，部分结果再由 LZ4/Zstd 包裹；FLAC/WavPack 使用自己的格式路径。分段格式保留独立窗口，便于范围读取。多通道 bundle 包含通道描述与共享编码数据；显式共享 Huffman payload 保存模型及帧目录。格式分层见 [docs/LAYERS.md](docs/LAYERS.md)，共享 Huffman 格式见 [docs/SHARED_HUFFMAN.md](docs/SHARED_HUFFMAN.md)。
-
-Encoding returns a **payload and algorithm identifier**. Decoding also requires the data type and sample count. Callers store these values in their database or file container. Signal algorithms exploit temporal correlation, and some payloads receive an outer LZ4/Zstd layer. FLAC and WavPack use their own format paths. Segmented formats keep independent windows for range reads. Multi-channel bundles contain channel descriptors and shared encoded data. Self-contained shared Huffman payloads include the model and frame directory. See [format layers](docs/LAYERS.md) and [shared Huffman](docs/SHARED_HUFFMAN.md).
-
-<a id="代码流程"></a>
-
-## 代码流程 / Code flow
-
-1. **编码：** 调用 `pkg/codec` 类型化 API；`strategy` 根据样本和选项评估候选，必要时比较实际编码大小，返回 payload 与 `wire.Algo`。浮点、有损及多通道模式使用各自的候选路径。<br>**code:** calls `pkg/codec`-typeed API; `strategy` evaluates candidates based on samples and options, comparing the actual size of codes if necessary, returning to payload and `wire.Algo`.
-2. **解码：** 调用方提供 payload、算法号、数据类型和样本数；`registry` 分派实现。若存在块压缩，先拆外层，再由信号或格式解码器还原样本。范围接口只返回请求区间。<br>**Decoding:** Caller provides payload, algorithm number, data type and sample numbers; `registry` assignments are made. If a block compression exists, the outer layer is removed and then the original sample is returned by signal or format decoder. The range interface returns only to the requested area.
-3. **跨语言读取：** C ABI 将输入交给 `pkg/codec` 的只读解码路径，上层语言绑定可通过该 ABI 调用。<br>**Reads across languages:** C ABI will enter a read-only decoded path to `pkg/codec`, where the upper language binding can be called.
-
-## 载荷与 ABI 契约 / Payload and ABI contract
-
-持久化载荷时同时保存算法号、数据类型、样本数以及应用自己的格式版本。算法号由 `pkg/wire` 定义。调用 C 接口时，用 `EEGDBCodecVersion` 检查 ABI 版本，用 `EEGDBCodecPayloadVersion` 核对载荷版本（缺失该符号时拒绝压缩传输），用 `EEGDBCodecAlgoSupported` 检查数据类型与算法组合。未知格式或不支持的组合会返回错误。
-
-Persist the algorithm identifier, data type, sample count and application format version with each payload. `pkg/wire` defines algorithm identifiers. C callers use `EEGDBCodecVersion` to check the ABI version, `EEGDBCodecPayloadVersion` to check the payload format before transfer (reject a missing symbol), and `EEGDBCodecAlgoSupported` to check type/algorithm combinations. Unknown formats and unsupported combinations return errors.
-
-基准入口与输入格式见 [BENCHMARK.md](docs/BENCHMARK.md)，更多资料见 [文档索引](docs/README.md)。
-
-See [BENCHMARK.md](docs/BENCHMARK.md) for benchmark entry points and input formats, and the [documentation index](docs/README.md) for other guides.
+[文档 / Documentation](docs/README.md) · [格式 / Formats](docs/LAYERS.md) · [基准 / Benchmarks](docs/BENCHMARK.md)
 
 ## 动态窗口建议 / Dynamic window recommendations
 

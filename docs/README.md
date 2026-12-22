@@ -1,11 +1,11 @@
-<a id="eegdb-codec-文档"></a>
+# 编解码文档 / Codec documentation
 
-# eegdb-codec 文档 / eegdb-codec documentation
+[Go 示例与 C 解码库 / Go example and C decoder](../README.md)
 
-- [架构与传输适配](ARCHITECTURE.md) · [代码调用链](CODE_CALL_CHAIN.zh-CN.md)<br>[Architecture and transport adapters](ARCHITECTURE.md) · [Code call chains](CODE_CALL_CHAIN.zh-CN.md)
-- [格式分层](LAYERS.md) · [共享 Huffman 格式](SHARED_HUFFMAN.md)<br>[Format layers](LAYERS.md) · [Shared Huffman format](SHARED_HUFFMAN.md)
-- [基准使用与指标](BENCHMARK.md)<br>[Running and interpreting benchmarks](BENCHMARK.md)
+- [编码选择与包职责 / Selection and package roles](ARCHITECTURE.md)
+- [载荷布局、算法号与版本 / Formats, IDs and versions](LAYERS.md)
+- [调用路径与验证 / Call paths and verification](CODE_CALL_CHAIN.zh-CN.md)
+- [共享模型格式 / Shared Huffman formats](SHARED_HUFFMAN.md)
+- [基准场景与指标 / Workloads and metrics](BENCHMARK.md)
 
-Go 示例和 C 解码库构建见 [项目 README](../README.md)。
-
-See the [project README](../README.md) for a Go example and C decoder build instructions.
+[基准入口 / Benchmark suite](../test/bench/README.md) · [C 头文件 / C header](../api/eegdb_codec.h)

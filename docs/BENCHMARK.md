@@ -1,4 +1,4 @@
-# 压缩基准 / Codec benchmarks
+# 编解码基准与复现 / Reproducing codec benchmarks
 
 基准通过 `pkg/codec` 测量无损编码、完整解码、区间解码、自适应流式选择和多通道编码。结果仅包含 codec payload，不包含 EDF 头、注释、SSTable 索引、数据库元数据或网络协议。包内 `*_test.go` 的微基准用于定位算法热点；`test/bench` 是统一的对比入口。
 
@@ -105,3 +105,9 @@ The scalar benchmark times balanced estimation on the full PCM input. The bundle
 `mc-est-B`、`graph-est-B` 是筛选前的预估字节数，`mc-B`、`graph-B` 是实测值，均包含联合编码的通道描述符。`separate-B` 是独立编码的 payload 总和。按算法计算 WAPE 时，用绝对字节误差之和除以实测字节数之和。预估胜出不代表存储层一定会采用该编码。
 
 `mc-est-B` and `graph-est-B` report estimates before pruning. `mc-B` and `graph-B` give measured sizes. All four include bundle channel descriptors. `separate-B` sums independent payloads. Compute WAPE per algorithm by dividing the sum of absolute byte errors by the sum of measured bytes. A predicted saving alone does not determine the storage decision.
+
+## 与存储测量的关系 / Relating results to storage
+
+统计编码结果时同时保留输入类型、点数、策略、实际算法和载荷字节数。存储层的块目录、模型字典、文件索引和 SQLite 开销只能通过完整数据库测量。网络与 Studio 分析耗时单独记录。
+
+Record input type, count, requested policy, selected algorithm and payload length. Measure block directories, model dictionaries, indexes and SQLite overhead using the storage database. Report transport and Studio analysis time separately.
