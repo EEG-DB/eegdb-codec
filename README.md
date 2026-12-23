@@ -4,6 +4,8 @@
 
 This repository implements compression and decompression of EEG samples and events. The public Go API is in `pkg/codec`, and data types and algorithm identifiers are in `pkg/wire`. `cmd/eegdb-codec` builds a read-only C decoder ABI. The library operates on supplied samples and bytes. Database files and network connections are managed by its callers.
 
+Codec has no responsibility for database directories, import lifecycle, identity permissions, annotation revisions or frozen dataset manifests. Storage owns those boundaries and passes typed samples and payload metadata to Codec.
+
 INT16 `smallest` 支持 AP16 归档帧类型 4 和 5。[格式说明](docs/ARCHITECTURE.md#ap16-archive)
 
 INT16 `smallest` supports AP16 archive frame types 4 and 5. [Format details](docs/ARCHITECTURE.md#ap16-archive)
@@ -16,9 +18,9 @@ This project is available under [PolyForm Noncommercial 1.0.0](LICENSE) or a sep
 
 ### 冻结信号 / Frozen signals
 
-Storage 用现有无损 EDB 编码保存冻结副本，再通过读回样本和覆盖区间核对 `eegdb-signal-v1` 指纹。Codec 的载荷和算法号保持不变。缺口和快照引用由 Storage 管理。跨组件验证见 [Storage 冻结往返测试](https://github.com/EEG-DB/eegdb-storage/blob/main/datasets_test.go)。
+Storage 用现有无损 EDB 编码保存冻结副本，再通过读回样本和覆盖区间核对 `eegdb-signal-v1` 指纹。Storage 在冻结文件头与通道目录之间写入 32 字节指纹。该字段计入归档大小，Codec 的载荷和算法号保持不变。缺口和快照引用由 Storage 管理。跨组件验证见 [Storage 冻结往返测试](https://github.com/EEG-DB/eegdb-storage/blob/main/datasets_test.go)。
 
-Storage verifies archived payloads by reconstructing typed samples and spans. Codec retains the same lossless formats. The [end-to-end measurement](https://github.com/EEG-DB/eegdb-studio/blob/main/tests/bench_research.py) includes storage and client overhead.
+Storage verifies archived payloads by reconstructing typed samples and spans. The 32-byte signal ID in the Storage archive sits outside the codec payload. Codec retains the same lossless formats. The [end-to-end measurement](https://github.com/EEG-DB/eegdb-studio/blob/main/tests/bench_research.py) includes storage and client overhead.
 
 ## Go 快速开始 / Go Quick Start
 

@@ -2,6 +2,7 @@
 
 [Go 示例与 C 解码库 / Go example and C decoder](../README.md)
 
+Codec 只负责样本、事件和压缩载荷的编码与解码。数据库目录锁、导入状态、标注版本、人员权限和冻结快照由 Storage、Server 或 Studio 负责。
 - [编码选择与包职责 / Selection and package roles](ARCHITECTURE.md)
 - [载荷布局、算法号与版本 / Formats, IDs and versions](LAYERS.md)
 - [调用路径与验证 / Call paths and verification](CODE_CALL_CHAIN.zh-CN.md)
