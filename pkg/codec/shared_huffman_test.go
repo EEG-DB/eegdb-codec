@@ -17,11 +17,11 @@ func TestSharedHuffmanPublicRoundTripAndCABI(t *testing.T) {
 			values[i] = values[i-1] + int16((r.Intn(32)*2-31)*17)
 		}
 	}
-	options := SharedHuffmanOptions{FrameSamples: 160, SampleRate: 160, SegmentDurationSec: 1, BlockCodec: BlockCodecSmallest}
+	options := SharedHuffmanOptions{FrameSamples: 160, SampleRate: 160, BlockCodec: BlockCodecSmallest}
 	payload, algo, err := EncodeInt16SharedHuffman(values, options)
 	require.NoError(t, err)
 	require.Equal(t, wire.AlgoSharedHuffman, algo)
-	baseline, _, err := EncodeInt16SamplesWithCodec(values, BlockCodecSmallest, 160, 1)
+	baseline, _, err := EncodeInt16SamplesWithCodec(values, BlockCodecSmallest, 160)
 	require.NoError(t, err)
 	require.Less(t, len(payload), len(baseline))
 	got, err := DecodeInt16SamplesRange(payload, algo, len(values), 159, 481)
@@ -50,10 +50,10 @@ func TestSharedHuffmanPublicFallbackAndINT24(t *testing.T) {
 	for i := range values {
 		values[i] = int32(r.Intn(1<<24) - (1 << 23))
 	}
-	options := SharedHuffmanOptions{FrameSamples: 256, SampleRate: 256, SegmentDurationSec: 1, BlockCodec: BlockCodecBalanced}
+	options := SharedHuffmanOptions{FrameSamples: 256, SampleRate: 256, BlockCodec: BlockCodecBalanced}
 	payload, algo, err := EncodeInt24SharedHuffman(values, options)
 	require.NoError(t, err)
-	baseline, _, err := EncodeInt32SamplesWithCodec(values, options.BlockCodec, 256, 1)
+	baseline, _, err := EncodeInt32SamplesWithCodec(values, options.BlockCodec, 256)
 	require.NoError(t, err)
 	require.LessOrEqual(t, len(payload), len(baseline))
 	got, err := DecodeInt32SamplesRange(payload, algo, len(values), 255, 513)
@@ -62,7 +62,7 @@ func TestSharedHuffmanPublicFallbackAndINT24(t *testing.T) {
 	short := []int16{1, 2, 3}
 	p, a, err := EncodeInt16SharedHuffman(short, options)
 	require.NoError(t, err)
-	want, wa, err := EncodeInt16SamplesWithCodec(short, options.BlockCodec, 256, 1)
+	want, wa, err := EncodeInt16SamplesWithCodec(short, options.BlockCodec, 256)
 	require.NoError(t, err)
 	require.Equal(t, wa, a)
 	require.Equal(t, want, p)
@@ -81,7 +81,7 @@ func TestSharedHuffmanKeepsSmallerRankedData(t *testing.T) {
 	for i := range x {
 		x[i] = int16((r.Intn(32) - 16) * 397)
 	}
-	options := SharedHuffmanOptions{FrameSamples: 160, SampleRate: 160, SegmentDurationSec: 1, BlockCodec: BlockCodecSmallest}
+	options := SharedHuffmanOptions{FrameSamples: 160, SampleRate: 160, BlockCodec: BlockCodecSmallest}
 	payload, algo, err := EncodeInt16SharedHuffman(x, options)
 	require.NoError(t, err)
 	require.Equal(t, wire.AlgoColumnar, algo)

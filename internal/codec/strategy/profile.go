@@ -66,7 +66,7 @@ func profileIndexedValuesWithBudget(sampleCount, segmentSamples, maxTransitions,
 	if sampleCount < 2 {
 		return SignalProfile{}
 	}
-	if segmentSamples < 2 {
+	if segmentSamples < 1 {
 		segmentSamples = segment.FallbackSamples
 	}
 	if ricePredictors < 1 {

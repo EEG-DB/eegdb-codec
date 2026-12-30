@@ -91,7 +91,7 @@ func observeInt24Oracle(t *testing.T, testCase oracleCase, metrics *oracleMetric
 	for index, value := range testCase.values {
 		values[index] = int32(value) * 64
 	}
-	segmentSize := segment.SamplesForRate(oracleSampleRate, segment.DefaultDurationSec)
+	segmentSize := segment.FrameSamples(oracleSampleRate)
 	profile := profileValues(values, segmentSize)
 	estimates := estimateInt32Candidates(profile, len(values), segmentSize)
 	lpcSize := estimateLPCPayload(profile, len(values), lpcrice.PartitionCount(values))
@@ -100,7 +100,7 @@ func observeInt24Oracle(t *testing.T, testCase oracleCase, metrics *oracleMetric
 	require.NotEmpty(t, ranked)
 
 	actual := exhaustiveInt24PayloadSizes(t, values, segmentSize)
-	result, err := encodeInt32AdaptiveEstimated(values, oracleSampleRate, segment.DefaultDurationSec, profile, SelectionSmallest, wire.AlgoNone, estimateScales{})
+	result, err := encodeInt32AdaptiveEstimated(values, oracleSampleRate, profile, SelectionSmallest, wire.AlgoNone, estimateScales{})
 	require.NoError(t, err)
 	observeOracleResult(t, testCase.name, estimates, ranked, actual, result, metrics)
 }
@@ -108,7 +108,7 @@ func observeInt24Oracle(t *testing.T, testCase oracleCase, metrics *oracleMetric
 func observeInt16Oracle(t *testing.T, testCase oracleCase, metrics *oracleMetrics) {
 	t.Helper()
 	values := testCase.values
-	segmentSize := segment.SamplesForRate(oracleSampleRate, segment.DefaultDurationSec)
+	segmentSize := segment.FrameSamples(oracleSampleRate)
 	profile := profileValues(values, segmentSize)
 	estimates := estimateInt16Candidates(profile, len(values), segmentSize)
 	lpcSize := estimateLPCPayload(profile, len(values), lpcrice.PartitionCount(values))
@@ -117,7 +117,7 @@ func observeInt16Oracle(t *testing.T, testCase oracleCase, metrics *oracleMetric
 	require.NotEmpty(t, ranked)
 
 	actual := exhaustiveInt16PayloadSizes(t, values, segmentSize)
-	result, err := encodeInt16AdaptiveEstimated(values, oracleSampleRate, segment.DefaultDurationSec, profile, SelectionSmallest, wire.AlgoNone, estimateScales{})
+	result, err := encodeInt16AdaptiveEstimated(values, oracleSampleRate, profile, SelectionSmallest, wire.AlgoNone, estimateScales{})
 	require.NoError(t, err)
 	observeOracleResult(t, testCase.name, estimates, ranked, actual, result, metrics)
 }
@@ -128,7 +128,7 @@ func exhaustiveInt24PayloadSizes(t *testing.T, values []int32, segmentSize int) 
 	require.NoError(t, err)
 	sizes := map[wire.Algo]int{wire.AlgoNone: len(rawPayload)}
 
-	delta, err := deltabp.EncodeSegmentedInt32(values, segmentSize)
+	delta, err := deltabp.Encode(values)
 	require.NoError(t, err)
 	delta, _, err = block.Wrap(delta, wire.AlgoDeltaBitPack, block.BlockCodecSmallest)
 	require.NoError(t, err)
@@ -207,7 +207,7 @@ func exhaustiveInt16PayloadSizes(t *testing.T, values []int16, segmentSize int) 
 	t.Helper()
 	sizes := map[wire.Algo]int{wire.AlgoNone: len(raw.EncodeInt16(values))}
 
-	delta, err := deltabp.EncodeSegmentedInt16(values, segmentSize)
+	delta, err := deltabp.Encode(values)
 	require.NoError(t, err)
 	delta, _, err = block.Wrap(delta, wire.AlgoDeltaBitPack, block.BlockCodecSmallest)
 	require.NoError(t, err)

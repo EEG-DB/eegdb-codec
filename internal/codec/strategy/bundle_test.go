@@ -170,7 +170,7 @@ func TestSmallestGraphExplorationAndReuse(t *testing.T) {
 		}
 	}
 	const budget = 12 * 2400 * 2
-	s := NewAdaptiveSelector(1, block.BlockCodecSmallest)
+	s := NewAdaptiveSelector(block.BlockCodecSmallest)
 	first, err := s.ExploreBundleInt16(ids, x, 160, budget)
 	require.NoError(t, err)
 	require.Equal(t, wire.AlgoGraphRice, first.Algo)
@@ -193,7 +193,7 @@ func TestArchiveInt24JointGraphAndReuse(t *testing.T) {
 		x[2][i] = x[0][i] - x[1][i] + 1000000
 	}
 	const budget = 3 * 3 * n
-	s := NewAdaptiveSelector(1, block.BlockCodecSmallest)
+	s := NewAdaptiveSelector(block.BlockCodecSmallest)
 	first, err := s.ExploreBundleInt32(ids, x, 256, budget)
 	require.NoError(t, err)
 	require.Equal(t, wire.AlgoGraphRice, first.Algo)
@@ -216,7 +216,7 @@ func TestArchiveSavingsDoNotPruneGraphTrialOrExceedBudget(t *testing.T) {
 		profiles[i] = profileValues(x, 160)
 		profiles[i].archiveSavings = 1200
 	}
-	selector := NewAdaptiveSelector(1, block.BlockCodecSmallest)
+	selector := NewAdaptiveSelector(block.BlockCodecSmallest)
 	const budget = 1000
 	got, err := selector.SelectBundleInt16WithProfiles(ids, channels, profiles, 160, budget, true)
 	require.NoError(t, err)

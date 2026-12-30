@@ -1,6 +1,6 @@
 // Package wire 定义 EEGDB 线协议常量与事件类型。
 //
-// 本包是 Go / C ABI 的唯一真源：算法 ID、数据类型、默认分段时长等
+// 本包是 Go / C ABI 的唯一真源：算法 ID、数据类型等
 // 都在这里维护。修改后请执行 `make gen`，以同步生成：
 // //   - api/generated_wire.h
 //   - api/eegdb_codec.h

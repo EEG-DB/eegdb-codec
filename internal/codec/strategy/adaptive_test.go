@@ -9,7 +9,7 @@ import (
 )
 
 func TestAdaptiveSelectorReusesStableWinnerAndDetectsDrift(t *testing.T) {
-	selector := NewAdaptiveSelector(1, block.BlockCodecSmallest)
+	selector := NewAdaptiveSelector(block.BlockCodecSmallest)
 	stable := make([]int16, 2048)
 	for i := range stable {
 		stable[i] = int16(i / 8)
@@ -45,7 +45,7 @@ func TestAdaptiveSelectorReusesStableWinnerAndDetectsDrift(t *testing.T) {
 }
 
 func TestAdaptiveSelectorReplansWhenCachedAlgorithmIsNotEligible(t *testing.T) {
-	selector := NewAdaptiveSelector(1, block.BlockCodecSmallest)
+	selector := NewAdaptiveSelector(block.BlockCodecSmallest)
 	values := []int16{123}
 	key := chunkKey(9, wire.DataTypeADC_RAW_INT16, len(values), 256)
 	selector.chunks[key] = adaptiveChoice{
@@ -62,7 +62,7 @@ func TestAdaptiveSelectorReplansWhenCachedAlgorithmIsNotEligible(t *testing.T) {
 }
 
 func TestAdaptiveChunkChoiceIncludesShapeAndRate(t *testing.T) {
-	selector := NewAdaptiveSelector(1, block.BlockCodecSmallest)
+	selector := NewAdaptiveSelector(block.BlockCodecSmallest)
 	values := make([]int16, 1024)
 	for i := range values {
 		values[i] = int16(i / 8)
@@ -80,7 +80,7 @@ func TestAdaptiveChunkChoiceIncludesShapeAndRate(t *testing.T) {
 }
 
 func TestAdaptiveChunkChoiceCacheIsBounded(t *testing.T) {
-	selector := NewAdaptiveSelector(1, block.BlockCodecSmallest)
+	selector := NewAdaptiveSelector(block.BlockCodecSmallest)
 	for i := 1; i <= maxChunkChoices+32; i++ {
 		key := chunkKey(uint64(i), wire.DataTypeADC_RAW_INT16, 1, 256)
 		selector.observeChunk(key, SignalProfile{}, wire.AlgoNone, wire.AlgoNone, false, 2, 2, 4, EncodingPlan{})
@@ -89,7 +89,7 @@ func TestAdaptiveChunkChoiceCacheIsBounded(t *testing.T) {
 }
 
 func TestAdaptiveBundleChoiceCacheIsBounded(t *testing.T) {
-	selector := NewAdaptiveSelector(1, block.BlockCodecSmallest)
+	selector := NewAdaptiveSelector(block.BlockCodecSmallest)
 	for i := 1; i <= maxBundleChoices+32; i++ {
 		key := bundleChoiceKey{dataType: wire.DataTypeADC_RAW_INT16, count: 2, samples: i, channelHash: uint64(i)}
 		selector.observeBundle(key, SignalProfile{}, wire.AlgoNone, false, 0, 100)
@@ -99,7 +99,7 @@ func TestAdaptiveBundleChoiceCacheIsBounded(t *testing.T) {
 
 func TestCachedPCMUsesRawSafetyBaseline(t *testing.T) {
 	values := []int16{3, 1, 4, 1}
-	payload, algo := enforceInt16Baselines(values, 256, 1, make([]byte, 100), wire.AlgoFLAC)
+	payload, algo := enforceInt16Baselines(values, make([]byte, 100), wire.AlgoFLAC)
 	require.Equal(t, wire.AlgoNone, algo)
 	require.Len(t, payload, len(values)*2)
 }
@@ -115,7 +115,7 @@ func TestBundleProfileDetectsCrossChannelSimilarity(t *testing.T) {
 }
 
 func TestAdaptiveBundleExploresThenReusesWinner(t *testing.T) {
-	selector := NewAdaptiveSelector(1, block.BlockCodecSmallest)
+	selector := NewAdaptiveSelector(block.BlockCodecSmallest)
 	ids, channels := correlatedInt16Bundle(4, 4096)
 
 	_, decided, err := selector.TryCachedBundleInt16(ids, channels, 500, int(^uint(0)>>1))
@@ -140,7 +140,7 @@ func TestAdaptiveBundleExploresThenReusesWinner(t *testing.T) {
 }
 
 func TestAdaptiveBundleCachesSeparateWinnerWhenSpaceBudgetIsTooSmall(t *testing.T) {
-	selector := NewAdaptiveSelector(1, block.BlockCodecSmallest)
+	selector := NewAdaptiveSelector(block.BlockCodecSmallest)
 	ids, channels := correlatedInt16Bundle(4, 1024)
 
 	result, err := selector.ExploreBundleInt16(ids, channels, 250, 1)
@@ -158,7 +158,7 @@ func TestAdaptiveBundleCachesSeparateWinnerWhenSpaceBudgetIsTooSmall(t *testing.
 }
 
 func TestAdaptiveBundleReplansCachedWinnerAgainstCurrentBudget(t *testing.T) {
-	selector := NewAdaptiveSelector(1, block.BlockCodecSmallest)
+	selector := NewAdaptiveSelector(block.BlockCodecSmallest)
 	ids, channels := correlatedInt16Bundle(4, 2048)
 	first, err := selector.ExploreBundleInt16(ids, channels, 500, int(^uint(0)>>1))
 	require.NoError(t, err)
@@ -171,7 +171,7 @@ func TestAdaptiveBundleReplansCachedWinnerAgainstCurrentBudget(t *testing.T) {
 }
 
 func TestAdaptiveBundleInvalidatesNegativeCacheWhenBudgetDrifts(t *testing.T) {
-	selector := NewAdaptiveSelector(1, block.BlockCodecSmallest)
+	selector := NewAdaptiveSelector(block.BlockCodecSmallest)
 	ids, channels := correlatedInt16Bundle(4, 1024)
 	_, err := selector.ExploreBundleInt16(ids, channels, 250, 100)
 	require.NoError(t, err)
@@ -182,7 +182,7 @@ func TestAdaptiveBundleInvalidatesNegativeCacheWhenBudgetDrifts(t *testing.T) {
 }
 
 func TestAdaptiveBundleReplansFromInvalidCachedCodec(t *testing.T) {
-	selector := NewAdaptiveSelector(1, block.BlockCodecSmallest)
+	selector := NewAdaptiveSelector(block.BlockCodecSmallest)
 	ids, channels := correlatedInt16Bundle(3, 2048)
 	key := bundleKey(wire.DataTypeADC_RAW_INT16, ids, len(channels[0]), 1000)
 	selector.bundles[key] = adaptiveChoice{algo: wire.Algo(255), profile: profileBundle(channels), uses: 1}
@@ -196,7 +196,7 @@ func TestAdaptiveBundleReplansFromInvalidCachedCodec(t *testing.T) {
 }
 
 func TestAdaptiveBundleAuditsCachedChoicePeriodically(t *testing.T) {
-	selector := NewAdaptiveSelector(1, block.BlockCodecSmallest)
+	selector := NewAdaptiveSelector(block.BlockCodecSmallest)
 	ids, channels := correlatedInt16Bundle(2, 1024)
 	key := bundleKey(wire.DataTypeADC_RAW_INT16, ids, len(channels[0]), 200)
 	selector.bundles[key] = adaptiveChoice{algo: wire.AlgoMultiChannelRice, profile: profileBundle(channels), uses: 31, nextAudit: 31}
@@ -223,7 +223,7 @@ func TestBalancedChunkAuditIntervalIsCappedAndJittered(t *testing.T) {
 }
 
 func TestAdaptiveChunkStoresDynamicAuditDeadline(t *testing.T) {
-	selector := NewAdaptiveSelector(1, block.BlockCodecSmallest)
+	selector := NewAdaptiveSelector(block.BlockCodecSmallest)
 	values := make([]int16, 2048)
 	for i := range values {
 		values[i] = int16(i / 8)
@@ -251,7 +251,7 @@ func correlatedInt16Bundle(channelCount, sampleCount int) ([]uint16, [][]int16) 
 }
 
 func TestSelectorTrialIsIndependent(t *testing.T) {
-	s := NewAdaptiveSelector(1, block.BlockCodecBalanced)
+	s := NewAdaptiveSelector(block.BlockCodecBalanced)
 	s.chunks[chunkChoiceKey{}] = adaptiveChoice{uses: 3}
 	s.bundles[bundleChoiceKey{}] = adaptiveChoice{uses: 4}
 	trial := s.Clone()
@@ -266,7 +266,7 @@ func TestSelectorTrialIsIndependent(t *testing.T) {
 
 func TestJointSelectionMatchesSplitCacheAndExploration(t *testing.T) {
 	ids, x := correlatedInt16Bundle(5, 1000)
-	old, next := NewAdaptiveSelector(1, block.BlockCodecBalanced), NewAdaptiveSelector(1, block.BlockCodecBalanced)
+	old, next := NewAdaptiveSelector(block.BlockCodecBalanced), NewAdaptiveSelector(block.BlockCodecBalanced)
 	for i, budget := range []int{9000, 9000, 9000, 200, 9000, 9000} {
 		audit := i == 2
 		if i == 4 {

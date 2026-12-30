@@ -158,7 +158,7 @@ func main() {
         codec.BlockCodecBalanced,
         codec.BlockCodecSmallest,
     } {
-        data, id, err := codec.EncodeInt16SamplesWithCodec(samples, policy, 256, 1)
+        data, id, err := codec.EncodeInt16SamplesWithCodec(samples, policy, 256)
         if err != nil {
             log.Fatal(err)
         }
@@ -207,7 +207,7 @@ Report encoding, full decoding, range decoding and heap allocations separately. 
 
 | Task | Entry point | Keep available |
 | --- | --- | --- |
-| Integer block | `EncodeInt16SamplesWithCodec` | Rate, segment duration and policy |
+| Integer block | `EncodeInt16SamplesWithCodec` | Rate and policy |
 | Streaming | `NewAdaptiveSelector` | Stable channel keys |
 | Range read | `DecodeInt16SamplesRange` | Original count and local bounds |
 | Repeated SHF1 reads | `NewSharedHuffmanReader` | Validated model and directory |

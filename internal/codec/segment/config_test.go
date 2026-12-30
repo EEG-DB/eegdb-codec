@@ -7,10 +7,8 @@ import (
 	"github.com/stretchr/testify/assert"
 )
 
-func TestSamplesForRate(t *testing.T) {
-	assert.Equal(t, 250, segment.SamplesForRate(250, 1))
-	assert.Equal(t, 512, segment.SamplesForRate(512, 1))
-	assert.Equal(t, 250, segment.SamplesForRate(0, 0.5))
-	assert.Equal(t, 125, segment.SamplesForRate(250, 0.5))
-	assert.Equal(t, 250, segment.SamplesForRate(250, 0))
+func TestFrameSamples(t *testing.T) {
+	assert.Equal(t, 250, segment.FrameSamples(0))
+	assert.Equal(t, 512, segment.FrameSamples(512))
+	assert.Equal(t, 256, segment.FrameSamples(255.5))
 }

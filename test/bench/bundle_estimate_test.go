@@ -48,7 +48,7 @@ func auditCohorts[T int16 | int32](b *testing.B, data []input, mc func([][]T, []
 				x := make([][]T, len(group))
 				profiles := make([]strategy.SignalProfile, len(x))
 				ids := make([]uint16, len(x))
-				s := strategy.NewAdaptiveSelector(1, block.BlockCodecBalanced)
+				s := strategy.NewAdaptiveSelector(block.BlockCodecBalanced)
 				separate := 0
 				for i, v := range group {
 					start := (k.count - n) / 2
@@ -115,7 +115,7 @@ func benchScalar[T int16 | int32](b *testing.B, in input, v []T) {
 	b.Run(in.name, func(b *testing.B) {
 		b.ReportAllocs()
 		for b.Loop() {
-			codec.EstimateBalancedPCM(v, in.rate, 1)
+			codec.EstimateBalancedPCM(v, in.rate)
 		}
 	})
 }

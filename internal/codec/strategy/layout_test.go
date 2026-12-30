@@ -12,7 +12,7 @@ func TestDeltaEstimateUsesWireLayout(t *testing.T) {
 		for i := range samples {
 			samples[i] = int32(i)
 		}
-		data, err := deltabp.EncodeSegmentedInt32(samples, test.size)
+		data, err := deltabp.Uniform(samples, test.size)
 		if err != nil {
 			t.Fatal(err)
 		}

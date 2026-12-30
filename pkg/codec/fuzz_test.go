@@ -24,7 +24,7 @@ func FuzzDecodeInt16SamplesRange(f *testing.F) {
 		wire.AlgoWavPack,
 		wire.AlgoAdaptivePCM,
 	} {
-		payload, encodedAlgo, err := EncodeInt16SamplesPreferred(samples, algo, 256, wire.DefaultSegmentDurationSec)
+		payload, encodedAlgo, err := EncodeInt16SamplesPreferred(samples, algo, 256)
 		if err != nil {
 			f.Fatalf("seed %s: %v", algo, err)
 		}
@@ -60,7 +60,7 @@ func FuzzDecodeInt24SamplesRange(f *testing.F) {
 		wire.AlgoWavPack,
 		wire.AlgoAdaptivePCM,
 	} {
-		payload, encodedAlgo, err := EncodeInt32SamplesPreferred(samples, algo, 256, wire.DefaultSegmentDurationSec)
+		payload, encodedAlgo, err := EncodeInt32SamplesPreferred(samples, algo, 256)
 		if err != nil {
 			f.Fatalf("seed %s: %v", algo, err)
 		}

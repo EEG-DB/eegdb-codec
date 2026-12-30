@@ -8,7 +8,7 @@ import (
 )
 
 func TestBestUsesRawForTinyPCMChunks(t *testing.T) {
-	encoded16, algo16, err := EncodeInt16SamplesWithCodec([]int16{123}, BlockCodecSmallest, 256, wire.DefaultSegmentDurationSec)
+	encoded16, algo16, err := EncodeInt16SamplesWithCodec([]int16{123}, BlockCodecSmallest, 256)
 	if err != nil {
 		t.Fatalf("encode int16: %v", err)
 	}
@@ -20,7 +20,7 @@ func TestBestUsesRawForTinyPCMChunks(t *testing.T) {
 		t.Fatalf("decode raw int16 = %v, %v", decoded16, err)
 	}
 
-	encoded24, algo24, err := EncodeInt32SamplesWithCodec([]int32{-123456}, BlockCodecSmallest, 256, wire.DefaultSegmentDurationSec)
+	encoded24, algo24, err := EncodeInt32SamplesWithCodec([]int32{-123456}, BlockCodecSmallest, 256)
 	if err != nil {
 		t.Fatalf("encode int24: %v", err)
 	}

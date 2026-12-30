@@ -14,15 +14,15 @@ func TestSegmentShiftAndRanges(t *testing.T) {
 		x[i] = int16(16*(i%37-18) - 3)
 		y[i] = int32(256*(i%41-20) + 37)
 	}
-	data, err := EncodeSegmentedInt16(x, 256)
+	data, err := Uniform(x, 256)
 	require.NoError(t, err)
 	require.NotZero(t, data[14]&shiftedDelta)
 	require.Equal(t, byte(4), data[15])
-	require.Equal(t, len(data), SegmentedSize(x, 256))
+	require.Equal(t, len(data), analyze(x, 256, 1, nil))
 	got, err := DecodeSegmentedInt16Range(data, len(x), 155, 511)
 	require.NoError(t, err)
 	require.Equal(t, x[155:511], got)
-	rejected, err := EncodeSegmentedInt16IfSmaller(x, 256, len(data))
+	rejected, err := EncodeIfSmaller(x, Analyze(x, nil))
 	require.NoError(t, err)
 	require.Nil(t, rejected)
 	for _, bad := range []byte{0, 16, 255} {
@@ -31,11 +31,16 @@ func TestSegmentShiftAndRanges(t *testing.T) {
 		require.Error(t, err)
 	}
 	var plan Plan[int32]
-	size := Analyze(y, 1024, &plan)
+	size := Analyze(y, &plan)
 	data, err = plan.Encode()
 	require.NoError(t, err)
 	require.Len(t, data, size)
-	require.Equal(t, byte(8), data[5])
+	// An adaptive plan can put the first seed after the EDBS header.
+	offset := 0
+	if plan.Segmented() {
+		offset = 12
+	}
+	require.Equal(t, byte(8), data[offset+5])
 	out, err := DecodeSegmentedInt32Range(data, len(y), 3, 502)
 	require.NoError(t, err)
 	require.Equal(t, y[3:502], out)
@@ -74,30 +79,29 @@ func TestPlanMatchesSegmentedEncoding(t *testing.T) {
 		x[i] = int16(-i / 2)
 		y[i] = int32(x[i]) << 12
 	}
-	for _, n := range []int{0, 8, 256, 513, 1000} {
+	for _, n := range []int{1, 8, 255, 256, 511, 512, 513} {
 		var a Plan[int16]
 		var b Plan[int32]
-		expected, err := EncodeSegmentedInt16(x, n)
+		expected, err := Encode(x[:n])
 		require.NoError(t, err)
-		require.Equal(t, len(expected), Analyze(x, n, &a))
-		require.Equal(t, a.Size(), SegmentedSize(x, n))
+		require.Equal(t, len(expected), Analyze(x[:n], &a))
+		require.Equal(t, a.Size(), Analyze(x[:n], nil))
 		actual, err := a.Encode()
 		require.NoError(t, err)
 		require.Equal(t, expected, actual)
-		got16, err := DecodeSegmentedInt16Range(actual, len(x), 7, 511)
+		got16, err := DecodeSegmentedInt16(actual, n)
 		require.NoError(t, err)
-		require.Equal(t, x[7:511], got16)
-
-		expected, err = EncodeSegmentedInt32(y, n)
+		require.Equal(t, x[:n], got16)
+		expected, err = Encode(y[:n])
 		require.NoError(t, err)
-		require.Equal(t, len(expected), Analyze(y, n, &b))
-		require.Equal(t, b.Size(), SegmentedSize(y, n))
+		require.Equal(t, len(expected), Analyze(y[:n], &b))
+		require.Equal(t, b.Size(), Analyze(y[:n], nil))
 		actual, err = b.Encode()
 		require.NoError(t, err)
 		require.Equal(t, expected, actual)
-		got24, err := DecodeSegmentedInt32Range(actual, len(y), 7, 511)
+		got24, err := DecodeSegmentedInt32(actual, n)
 		require.NoError(t, err)
-		require.Equal(t, y[7:511], got24)
+		require.Equal(t, y[:n], got24)
 	}
 }
 
@@ -126,5 +130,81 @@ func TestUnpackWindowAllWidthsAndTails(t *testing.T) {
 			_, err := DeltaBitPackDecompressInt32(frame[:len(frame)-1], n)
 			require.Error(t, err)
 		}
+	}
+}
+
+func TestVariableSegmentsIsolateBurst(t *testing.T) {
+	x := make([]int16, 1024)
+	for i := range x {
+		x[i] = int16(i)
+	}
+	for i := 448; i < 512; i++ {
+		x[i] = int16(i * 17201)
+	}
+	for _, depth := range []int{8, 32} {
+		var p Plan[int16]
+		analyze(x, 512/depth, depth, &p)
+		require.True(t, p.Segmented())
+		data, err := p.Encode()
+		require.NoError(t, err)
+		require.Len(t, data, p.Size())
+		uniform, err := Uniform(x, 512)
+		require.NoError(t, err)
+		require.Less(t, len(data), len(uniform))
+		got, err := DecodeSegmentedInt16Range(data, len(x), 421, 558)
+		require.NoError(t, err)
+		require.Equal(t, x[421:558], got)
+	}
+}
+
+func TestAdaptivePlanCost(t *testing.T) {
+	// On short inputs every edge is eligible. Rescan independently to
+	// check header costs, seed resets, shifts and byte rounding.
+	for _, n := range []int{1, 2, 17, 32, 63, 125, 251, 511, 512} {
+		x := make([]int32, n)
+		for i := range x {
+			x[i] = int32((i*i%911)-455) << 8
+		}
+		var p Plan[int32]
+		Analyze(x, &p)
+		costs := make([]int, len(p.path))
+		costs[0] = 8
+		for i := 1; i < len(p.path); i++ {
+			end := p.boundary(i)
+			costs[i] = math.MaxInt
+			for j := i - 1; j >= 0; j-- {
+				values := x[p.boundary(j):end]
+				size := segmentLayout(values).size(len(values), 5)
+				if j != 0 || end != len(x) {
+					size += 4 + costs[j]
+				}
+				costs[i] = min(costs[i], size)
+			}
+		}
+		require.Equal(t, costs[len(costs)-1], p.Size())
+	}
+}
+
+func TestExtendLongRunsAroundBurst(t *testing.T) {
+	// Both plateaus exceed the search history and the former 4s cap at 256 Hz.
+	x := make([]int32, 16387)
+	for i := 8192; i < 8256; i++ {
+		x[i] = int32(i*17201) << 8
+	}
+	for _, budget := range []struct{ stride, depth int }{{64, 8}, {16, maxLookback}} {
+		var p Plan[int32]
+		analyze(x, budget.stride, budget.depth, &p)
+		last := len(p.path) - 1
+		require.True(t, p.Segmented())
+		require.Greater(t, p.boundary(last)-p.boundary(last-int(p.path[last].tiles)), 4*256)
+		data, err := p.Encode()
+		require.NoError(t, err)
+		require.Len(t, data, p.Size())
+		fixed, err := Uniform(x, 4*256)
+		require.NoError(t, err)
+		require.Less(t, len(data), len(fixed))
+		got, err := DecodeSegmentedInt32Range(data, len(x), 8187, 8301)
+		require.NoError(t, err)
+		require.Equal(t, x[8187:8301], got)
 	}
 }

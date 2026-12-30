@@ -60,10 +60,14 @@ const shiftedDelta = 0x80
 
 func segmentLayout[T ~int16 | ~int32](samples []T) deltaLayout {
 	combined, raw := deltaStats(samples)
+	return layoutFromStats(len(samples), combined, raw)
+}
+
+func layoutFromStats(n int, combined, raw uint64) deltaLayout {
 	width := bits.Len64(combined)
 	if raw != 0 && raw&1 == 0 {
 		shift := bits.TrailingZeros64(raw)
-		if deltaBlobSize(len(samples), 1, uint(width-shift)) < deltaBlobSize(len(samples), 0, uint(width)) {
+		if deltaBlobSize(n, 1, uint(width-shift)) < deltaBlobSize(n, 0, uint(width)) {
 			return deltaLayout{byte(width - shift), byte(shift)}
 		}
 	}

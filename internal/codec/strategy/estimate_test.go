@@ -203,7 +203,7 @@ func TestBalancedShortDeltaTrialsUsePackedByteBudget(t *testing.T) {
 	estimates := applyPCMPolicyEstimates(estimateInt16Candidates(profile, len(values), len(values)), profile, len(values), len(values), 2, SelectionBalanced)
 	require.Less(t, estimateBytesFor(estimates, wire.AlgoDeltaBitPack), estimateDeltaSignalPayload(profile, len(values), len(values), 2))
 
-	delta, err := deltabp.EncodeSegmentedInt16(values, len(values))
+	delta, err := deltabp.Encode(values)
 	require.NoError(t, err)
 	payload, algo, err := wrapAdaptiveDelta(delta, SelectionBalanced, profile)
 	require.NoError(t, err)

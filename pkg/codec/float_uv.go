@@ -26,28 +26,28 @@ func IntegerizeFloat32Lossy(samples []float32, maxAbsError float64) (float64, fl
 func IntegerizeFloat64Lossy(samples []float64, maxAbsError float64) (float64, float64, int, []int16, []int32, error) {
 	return lossy.IntegerizeFloat64Lossy(samples, maxAbsError)
 }
-func EncodeFloat32IntegerizedExact(samples []float32, step, offset float64, codec BlockCodec, rate, segmentDurationSec float64) ([]byte, wire.Algo, error) {
-	payload, algo, err := lossy.EncodeFloat32IntegerizedExact(samples, step, offset, internalBlockCodec(codec), rate, segmentDurationSec)
+func EncodeFloat32IntegerizedExact(samples []float32, step, offset float64, codec BlockCodec, rate float64) ([]byte, wire.Algo, error) {
+	payload, algo, err := lossy.EncodeFloat32IntegerizedExact(samples, step, offset, internalBlockCodec(codec), rate)
 	return payload, wire.Algo(algo), err
 }
-func EncodeFloat64IntegerizedExact(samples []float64, step, offset float64, codec BlockCodec, rate, segmentDurationSec float64) ([]byte, wire.Algo, error) {
-	payload, algo, err := lossy.EncodeFloat64IntegerizedExact(samples, step, offset, internalBlockCodec(codec), rate, segmentDurationSec)
+func EncodeFloat64IntegerizedExact(samples []float64, step, offset float64, codec BlockCodec, rate float64) ([]byte, wire.Algo, error) {
+	payload, algo, err := lossy.EncodeFloat64IntegerizedExact(samples, step, offset, internalBlockCodec(codec), rate)
 	return payload, wire.Algo(algo), err
 }
-func EncodeFloat32IntegerizedLossy(samples []float32, maxAbsError float64, codec BlockCodec, rate, segmentDurationSec float64) ([]byte, wire.Algo, error) {
-	payload, algo, err := lossy.EncodeFloat32IntegerizedLossy(samples, maxAbsError, internalBlockCodec(codec), rate, segmentDurationSec)
+func EncodeFloat32IntegerizedLossy(samples []float32, maxAbsError float64, codec BlockCodec, rate float64) ([]byte, wire.Algo, error) {
+	payload, algo, err := lossy.EncodeFloat32IntegerizedLossy(samples, maxAbsError, internalBlockCodec(codec), rate)
 	return payload, wire.Algo(algo), err
 }
-func EncodeFloat64IntegerizedLossy(samples []float64, maxAbsError float64, codec BlockCodec, rate, segmentDurationSec float64) ([]byte, wire.Algo, error) {
-	payload, algo, err := lossy.EncodeFloat64IntegerizedLossy(samples, maxAbsError, internalBlockCodec(codec), rate, segmentDurationSec)
+func EncodeFloat64IntegerizedLossy(samples []float64, maxAbsError float64, codec BlockCodec, rate float64) ([]byte, wire.Algo, error) {
+	payload, algo, err := lossy.EncodeFloat64IntegerizedLossy(samples, maxAbsError, internalBlockCodec(codec), rate)
 	return payload, wire.Algo(algo), err
 }
-func EncodeFloat32Quantized(samples []float32, step float64, codec BlockCodec, rate, segmentDurationSec float64) ([]byte, wire.Algo, error) {
-	payload, algo, err := lossy.EncodeFloat32Quantized(samples, step, internalBlockCodec(codec), rate, segmentDurationSec)
+func EncodeFloat32Quantized(samples []float32, step float64, codec BlockCodec, rate float64) ([]byte, wire.Algo, error) {
+	payload, algo, err := lossy.EncodeFloat32Quantized(samples, step, internalBlockCodec(codec), rate)
 	return payload, wire.Algo(algo), err
 }
-func EncodeFloat64Quantized(samples []float64, step float64, codec BlockCodec, rate, segmentDurationSec float64) ([]byte, wire.Algo, error) {
-	payload, algo, err := lossy.EncodeFloat64Quantized(samples, step, internalBlockCodec(codec), rate, segmentDurationSec)
+func EncodeFloat64Quantized(samples []float64, step float64, codec BlockCodec, rate float64) ([]byte, wire.Algo, error) {
+	payload, algo, err := lossy.EncodeFloat64Quantized(samples, step, internalBlockCodec(codec), rate)
 	return payload, wire.Algo(algo), err
 }
 func DecodeFloat32Quantized(payload []byte, count int) ([]float32, error) {

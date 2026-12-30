@@ -26,19 +26,19 @@ type EstimateAudit struct {
 
 // AuditEstimates runs the production planner and selector, then independently
 // encodes every admitted candidate. No calibration or cache crosses windows.
-func AuditEstimates[T int16 | int32](x []T, rate, seconds float64, mode SelectionMode) (EstimateAudit, error) {
+func AuditEstimates[T int16 | int32](x []T, rate float64, mode SelectionMode) (EstimateAudit, error) {
 	var a EstimateAudit
 	if len(x) == 0 {
 		return a, fmt.Errorf("empty PCM window")
 	}
 	start := time.Now()
-	size := segment.SamplesForRate(rate, seconds)
+	size := segment.FrameSamples(rate)
 	var plans []estimatedPCMPlan
 	switch v := any(x).(type) {
 	case []int16:
-		plans = int16Plans(v, rate, seconds, profileValuesForMode(v, size, 2, mode), mode, estimateScales{})
+		plans = int16Plans(v, rate, profileValuesForMode(v, size, 2, mode), mode, estimateScales{})
 	case []int32:
-		plans = int32Plans(v, rate, seconds, profileValuesForMode(v, size, 3, mode), mode, estimateScales{})
+		plans = int32Plans(v, rate, profileValuesForMode(v, size, 3, mode), mode, estimateScales{})
 	}
 	a.Planning = time.Since(start)
 	a.Candidates = make([]CandidateMeasurement, len(plans))

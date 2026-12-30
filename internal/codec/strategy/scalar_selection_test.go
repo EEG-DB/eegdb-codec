@@ -14,14 +14,14 @@ func TestRawCacheReturnsOriginalBuffer(t *testing.T) {
 	p16 := raw.EncodeInt16(v16)
 	p24, err := raw.EncodeInt24(v24)
 	require.NoError(t, err)
-	x, _ := enforceInt16Baselines(v16, 256, 1, p16, wire.AlgoNone)
-	y, _ := enforceInt32Baselines(v24, 256, 1, p24, wire.AlgoNone)
+	x, _ := enforceInt16Baselines(v16, p16, wire.AlgoNone)
+	y, _ := enforceInt32Baselines(v24, p24, wire.AlgoNone)
 	require.Same(t, &x[0], &p16[0])
 	require.Same(t, &y[0], &p24[0])
 }
 
 func TestDiscreteCacheReplansDenseWaveform(t *testing.T) {
-	s := NewAdaptiveSelector(1, block.BlockCodecBalanced)
+	s := NewAdaptiveSelector(block.BlockCodecBalanced)
 	x := make([]int16, 2048)
 	y := make([]int32, len(x))
 	for i := range x {

@@ -70,8 +70,8 @@ func (e WindowEvidence) RecommendBoundary(accumulated, target int) bool {
 // algorithm family before the balanced speed tradeoff. int32 represents signed
 // INT24. The estimate excludes storage headers, bundles and stream history.
 // Empty input returns AlgoNone and zero bytes.
-func EstimateBalancedPCM[T int16 | int32](samples []T, sampleRate, segmentDurationSec float64) (wire.Algo, int) {
-	return strategy.EstimateBalancedPCM(samples, sampleRate, segmentDurationSec)
+func EstimateBalancedPCM[T int16 | int32](samples []T, sampleRate float64) (wire.Algo, int) {
+	return strategy.EstimateBalancedPCM(samples, sampleRate)
 }
 
 // ReferenceGain estimates bits per sample saved by fitting a reference to

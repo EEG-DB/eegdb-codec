@@ -158,7 +158,7 @@ func main() {
         codec.BlockCodecBalanced,
         codec.BlockCodecSmallest,
     } {
-        data, id, err := codec.EncodeInt16SamplesWithCodec(samples, policy, 256, 1)
+        data, id, err := codec.EncodeInt16SamplesWithCodec(samples, policy, 256)
         if err != nil {
             log.Fatal(err)
         }
@@ -207,7 +207,7 @@ go test ./test/bench -run '^$' -bench '^BenchmarkCodec' -benchtime=1x -cpu=1
 
 | 任务 | 入口 | 调用时保留 |
 | --- | --- | --- |
-| 单块整数编码 | `EncodeInt16SamplesWithCodec` | 采样率、分段秒数与策略 |
+| 单块整数编码 | `EncodeInt16SamplesWithCodec` | 采样率与策略 |
 | 连续编码 | `NewAdaptiveSelector` | 稳定的通道键 |
 | 范围读取 | `DecodeInt16SamplesRange` | 原始点数和块内边界 |
 | 多次读取 SHF1 | `NewSharedHuffmanReader` | 经验证的模型与帧目录 |

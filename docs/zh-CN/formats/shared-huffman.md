@@ -20,7 +20,6 @@
 options := codec.SharedHuffmanOptions{
     FrameSamples: 160, // maximum one-second decode span at 160 Hz
     SampleRate: 160,
-    SegmentDurationSec: 1,
     BlockCodec: codec.BlockCodecSmallest,
 }
 payload, algo, err := codec.EncodeInt16SharedHuffman(samples, options)

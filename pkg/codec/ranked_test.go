@@ -22,19 +22,19 @@ func TestRankedPCMSelectionAndRange(t *testing.T) {
 		y[i] = int32(v + 7700000)
 	}
 	for _, mode := range []BlockCodec{BlockCodecBalanced, BlockCodecSmallest} {
-		a, algo, err := EncodeInt16SamplesWithCodec(x, mode, 256, 1)
+		a, algo, err := EncodeInt16SamplesWithCodec(x, mode, 256)
 		require.NoError(t, err)
 		require.Equal(t, wire.AlgoColumnar, algo)
 		require.Equal(t, []byte{1, 4}, a[:2])
-		b, algo24, err := EncodeInt32SamplesWithCodec(y, mode, 256, 1)
+		b, algo24, err := EncodeInt32SamplesWithCodec(y, mode, 256)
 		require.NoError(t, err)
 		require.Equal(t, wire.AlgoColumnar, algo24)
 		require.Equal(t, []byte{1, 4}, b[:2])
-		a2, preferred, err := EncodeInt16SamplesPreferred(x, algo, 256, 1)
+		a2, preferred, err := EncodeInt16SamplesPreferred(x, algo, 256)
 		require.NoError(t, err)
 		require.Equal(t, algo, preferred)
 		require.Equal(t, a, a2)
-		b2, preferred, err := EncodeInt32SamplesPreferred(y, algo24, 256, 1)
+		b2, preferred, err := EncodeInt32SamplesPreferred(y, algo24, 256)
 		require.NoError(t, err)
 		require.Equal(t, algo24, preferred)
 		require.Equal(t, b, b2)
@@ -48,7 +48,7 @@ func TestRankedPCMSelectionAndRange(t *testing.T) {
 		}
 		_, err = DecodeInt16SamplesRange(b, algo24, len(y), 1, 17)
 		require.Error(t, err)
-		selector := NewAdaptiveSelector(1, mode)
+		selector := NewAdaptiveSelector(mode)
 		for j := 0; j < 3; j++ {
 			enc, err := selector.EncodeInt16(10, x, 256)
 			require.NoError(t, err)

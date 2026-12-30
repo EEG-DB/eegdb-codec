@@ -126,7 +126,7 @@ func estimatePCMCandidates(buf *pcmCandidates, profile SignalProfile, sampleCoun
 	if sampleCount < 2 {
 		return estimates
 	}
-	if segmentSamples < 2 {
+	if segmentSamples < 1 {
 		segmentSamples = segment.FallbackSamples
 	}
 
@@ -175,7 +175,7 @@ func estimateDeltaSignalPayload(profile SignalProfile, sampleCount, segmentSampl
 	effectiveBits := int(profile.segmentDeltaMeanBits)
 	effectiveBits += maxInt(0, int(profile.segmentDeltaP90Bits)-effectiveBits) / 4
 	effectiveBits = minInt(effectiveBits, sampleBytes*8+1)
-	if segmentSamples < 2 {
+	if segmentSamples < 1 {
 		segmentSamples = segment.FallbackSamples
 	}
 	// INT24 Delta stores the seed as an int32. Every segment starts

@@ -13,10 +13,10 @@ import (
 // limited to 1,048,576 samples. Chunks shorter than four frames use the baseline.
 // Store the returned algorithm identifier and payload together.
 type SharedHuffmanOptions struct {
-	FrameSamples       int
-	SampleRate         float64
-	SegmentDurationSec float64
-	BlockCodec         BlockCodec
+	FrameSamples int
+	SampleRate   float64
+
+	BlockCodec BlockCodec
 }
 
 // SharedHuffmanModel is a validated, persistable difference model for a
@@ -87,11 +87,11 @@ func EncodeInt24SharedHuffmanReferenced(samples []int32, options SharedHuffmanOp
 // EncodeInt16SharedHuffman returns the smaller of a full SHF1 payload (model,
 // directory and checksum included) and the ordinary codec policy's payload.
 func EncodeInt16SharedHuffman(samples []int16, options SharedHuffmanOptions) ([]byte, wire.Algo, error) {
-	return strategy.EncodeSharedHuffmanInt16(samples, options.FrameSamples, options.SampleRate, options.SegmentDurationSec, internalBlockCodec(options.BlockCodec))
+	return strategy.EncodeSharedHuffmanInt16(samples, options.FrameSamples, options.SampleRate, internalBlockCodec(options.BlockCodec))
 }
 
 func EncodeInt24SharedHuffman(samples []int32, options SharedHuffmanOptions) ([]byte, wire.Algo, error) {
-	return strategy.EncodeSharedHuffmanInt24(samples, options.FrameSamples, options.SampleRate, options.SegmentDurationSec, internalBlockCodec(options.BlockCodec))
+	return strategy.EncodeSharedHuffmanInt24(samples, options.FrameSamples, options.SampleRate, internalBlockCodec(options.BlockCodec))
 }
 
 // SharedHuffmanReader owns an immutable copy of a validated SHF1 payload and

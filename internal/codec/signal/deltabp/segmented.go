@@ -4,78 +4,25 @@ import (
 	"encoding/binary"
 	"fmt"
 
-	"github.com/EEG-DB/eegdb-codec/internal/codec/block"
 	"github.com/EEG-DB/eegdb-codec/internal/codec/segment"
 )
 
-// Segmented delta+bitpack 线格式（algo 0x01，采样数超过段长时）：
+// Segmented delta+bitpack 线格式（algo 0x01，选择多段时）：
 //
 //	magic "EDBS" | u32 segment_count | 重复: u32 num_samples | deltabp_blob
 //
 // 短窗避免单个大跳变把整块的 bit-width 撑宽。
-func EncodeSegmentedInt16(samples []int16, segmentSize int) ([]byte, error) {
-	return encodeSegmented(samples, segmentSize, 3, 0)
+func Encode[T int16 | int32](samples []T) ([]byte, error) {
+	return EncodeIfSmaller(samples, 0)
 }
 
-func EncodeSegmentedInt16IfSmaller(samples []int16, segmentSize, maxBytes int) ([]byte, error) {
-	return encodeSegmented(samples, segmentSize, 3, maxBytes)
-}
-
-func encodeSegmented[T ~int16 | ~int32](samples []T, segmentSize, headerSize, maxBytes int) ([]byte, error) {
-	if len(samples) == 0 {
-		return nil, fmt.Errorf("empty samples")
+// EncodeIfSmaller skips packing if the plan cannot beat a positive budget.
+func EncodeIfSmaller[T int16 | int32](samples []T, maxBytes int) ([]byte, error) {
+	var p Plan[T]
+	if size := Analyze(samples, &p); maxBytes > 0 && size >= maxBytes {
+		return nil, nil
 	}
-	if segmentSize <= 1 {
-		segmentSize = segment.FallbackSamples
-	}
-	limit := block.DeltaLimit(len(samples), headerSize == 3)
-	if len(samples) <= segmentSize {
-		layout := segmentLayout(samples)
-		if maxBytes > 0 && layout.size(len(samples), headerSize) >= maxBytes {
-			return nil, nil
-		}
-		if layout.size(len(samples), headerSize) > limit {
-			return nil, fmt.Errorf("delta payload exceeds %d bytes", limit)
-		}
-		return appendDeltaSegment(nil, samples, headerSize, layout), nil
-	}
-
-	segments := (len(samples)-1)/segmentSize + 1
-	var localWidths [32]deltaLayout
-	widths := localWidths[:0]
-	if segments > len(localWidths) {
-		widths = make([]deltaLayout, 0, segments)
-	}
-	size := 8
-	for start := 0; start < len(samples); {
-		end := min(start+segmentSize, len(samples))
-		layout := segmentLayout(samples[start:end])
-		widths = append(widths, layout)
-		size += 4 + layout.size(end-start, headerSize)
-		if size > limit {
-			return nil, fmt.Errorf("segmented delta payload exceeds %d bytes", limit)
-		}
-		if maxBytes > 0 && size >= maxBytes {
-			return nil, nil
-		}
-		start = end
-	}
-
-	return packSegments(samples, segmentSize, headerSize, size, widths), nil
-}
-
-func packSegments[T ~int16 | ~int32](samples []T, segmentSize, headerSize, size int, widths []deltaLayout) []byte {
-	out := make([]byte, 0, size)
-	out = append(out, segment.Magic...)
-	out = binary.LittleEndian.AppendUint32(out, uint32(len(widths)))
-	start := 0
-	for _, width := range widths {
-		end := min(start+segmentSize, len(samples))
-		out = binary.LittleEndian.AppendUint32(out, uint32(end-start))
-		out = appendDeltaSegment(out, samples[start:end], headerSize, width)
-		start = end
-	}
-	return out
+	return p.Encode()
 }
 
 func DecodeSegmentedInt16(data []byte, numSamples int) ([]int16, error) {
@@ -84,14 +31,6 @@ func DecodeSegmentedInt16(data []byte, numSamples int) ([]int16, error) {
 
 func DecodeSegmentedInt16Range(data []byte, numSamples, start, end int) ([]int16, error) {
 	return decodeRange[int16](data, numSamples, start, end, 3, 17)
-}
-
-func EncodeSegmentedInt32(samples []int32, segmentSize int) ([]byte, error) {
-	return encodeSegmented(samples, segmentSize, 5, 0)
-}
-
-func EncodeSegmentedInt32IfSmaller(samples []int32, segmentSize, maxBytes int) ([]byte, error) {
-	return encodeSegmented(samples, segmentSize, 5, maxBytes)
 }
 
 func DecodeSegmentedInt32(data []byte, numSamples int) ([]int32, error) {
@@ -174,73 +113,6 @@ func decodeRange[T int16 | int32](data []byte, total, start, end, header int, ma
 		return nil, fmt.Errorf("delta framing mismatch: decoded %d of %d samples, %d trailing bytes", pos, total, len(data))
 	}
 	return out, nil
-}
-
-// Plan retains exact segment widths for one candidate, never across chunks.
-// Source samples must stay unchanged until Encode returns.
-type Plan[T int16 | int32] struct {
-	samples                   []T
-	segmentSize, header, size int
-	widths                    []deltaLayout
-}
-
-func (p Plan[T]) Size() int { return p.size }
-
-func (p Plan[T]) Encode() ([]byte, error) {
-	if p.size == 0 {
-		return nil, fmt.Errorf("empty delta plan")
-	}
-	if limit := block.DeltaLimit(len(p.samples), p.header == 3); p.size > limit {
-		return nil, fmt.Errorf("delta payload exceeds %d bytes", limit)
-	}
-	if len(p.widths) == 1 {
-		return appendDeltaSegment(nil, p.samples, p.header, p.widths[0]), nil
-	}
-	return packSegments(p.samples, p.segmentSize, p.header, p.size, p.widths), nil
-}
-
-// SegmentedSize counts the unwrapped payload without retaining a plan.
-func SegmentedSize[T int16 | int32](x []T, segmentSize int) int {
-	return Analyze(x, segmentSize, nil)
-}
-
-// Analyze optionally retains the segment widths so the planner can encode
-// its selected candidate without repeating the width scan.
-func Analyze[T int16 | int32](x []T, segmentSize int, plan *Plan[T]) int {
-	if plan != nil {
-		*plan = Plan[T]{}
-	}
-	if len(x) == 0 {
-		return 0
-	}
-	if segmentSize <= 1 {
-		segmentSize = segment.FallbackSamples
-	}
-	header := 3
-	if _, ok := any(x).([]int32); ok {
-		header = 5
-	}
-	count := 1 + (len(x)-1)/segmentSize
-	if plan != nil {
-		*plan = Plan[T]{samples: x, segmentSize: segmentSize, header: header, widths: make([]deltaLayout, count)}
-	}
-	total := 0
-	if count > 1 {
-		total = 8 + 4*count
-	}
-	for i := 0; len(x) > 0; i++ {
-		n := min(segmentSize, len(x))
-		layout := segmentLayout(x[:n])
-		total += layout.size(n, header)
-		if plan != nil {
-			plan.widths[i] = layout
-		}
-		x = x[n:]
-	}
-	if plan != nil {
-		plan.size = total
-	}
-	return total
 }
 
 // DecodeFrameInto reconstructs a range from a single unsegmented AP frame.

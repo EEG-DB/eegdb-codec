@@ -4,7 +4,7 @@
 
 Run `go test ./pkg/codec -run TestHalfOpenPCMRange` to check range boundaries.
 
-Start in pcm.go with `EncodeInt16Samples` or supply a policy, rate and segment duration through the WithCodec variant. INT24 uses an int32 container. Strategy compares candidates and returns the selected identifier for decoder dispatch.
+Start in pcm.go with `EncodeInt16Samples` or supply a policy and sample rate through the WithCodec variant. INT24 uses an int32 container. Strategy compares candidates and returns the selected identifier for decoder dispatch.
 
 Adaptive selectors retain decisions by stream key. Bundle evaluation can try cached choices before exploring alternatives. Persist channel IDs and ordering. INT64 attempts delta-of-delta Simple8b with a raw fallback. Floating-point XOR and events have separate entry points.
 

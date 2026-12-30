@@ -111,10 +111,10 @@ func TestDecodeRawRANS(t *testing.T) {
 		a[i] = int16(i%113 - 56)
 		b[i] = -7700000 + int32(101*a[i])
 	}
-	data16, algo, err := EncodeInt16SamplesPreferred(a, wire.AlgoRANS, 256, 1)
+	data16, algo, err := EncodeInt16SamplesPreferred(a, wire.AlgoRANS, 256)
 	require.NoError(t, err)
 	require.Equal(t, wire.AlgoRANS, algo)
-	data24, algo, err := EncodeInt32SamplesPreferred(b, wire.AlgoRANS, 256, 1)
+	data24, algo, err := EncodeInt32SamplesPreferred(b, wire.AlgoRANS, 256)
 	require.NoError(t, err)
 	require.Equal(t, wire.AlgoRANS, algo)
 	require.NotEmpty(t, data16)

@@ -10,7 +10,7 @@ func TestHalfOpenPCMRange(t *testing.T) {
 	src := synthInt16(256)
 	for _, alg := range []wire.Algo{wire.AlgoFLAC, wire.AlgoWavPack, wire.AlgoDeltaBitPack, wire.AlgoPredictiveRice} {
 		t.Run(alg.String(), func(t *testing.T) {
-			payload, algo, err := EncodeInt16SamplesPreferred(src, alg, 256, 1)
+			payload, algo, err := EncodeInt16SamplesPreferred(src, alg, 256)
 			require.NoError(t, err)
 			require.Equal(t, alg, algo)
 			checkPCMRange(t, src, func(start, end int) ([]int16, error) {

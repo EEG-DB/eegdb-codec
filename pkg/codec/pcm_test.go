@@ -4,7 +4,6 @@ import (
 	"math"
 	"testing"
 
-	"github.com/EEG-DB/eegdb-codec/internal/codec/segment"
 	"github.com/EEG-DB/eegdb-codec/internal/codec/signal/deltabp"
 	"github.com/EEG-DB/eegdb-codec/internal/codec/signal/rice"
 	"github.com/EEG-DB/eegdb-codec/pkg/wire"
@@ -62,7 +61,6 @@ func TestEncodeInt32SamplesLZ4RoundTrip(t *testing.T) {
 }
 
 func TestSine512LZ4SmallerThanDeltaOnly(t *testing.T) {
-	// Use >1 segment window so segmented delta+bitpack does not add EDBS overhead here.
 	samples := make([]int16, 2048)
 	for i := range samples {
 		t := float64(i) / 2048.0
@@ -85,7 +83,7 @@ func TestDecodeInt16SamplesRangeWrapped(t *testing.T) {
 	for i := range samples {
 		samples[i] = int16(i * 2)
 	}
-	payload, algo, err := EncodeInt16SamplesWithCodec(samples, BlockCodecLZ4, 512, wire.DefaultSegmentDurationSec)
+	payload, algo, err := EncodeInt16SamplesWithCodec(samples, BlockCodecLZ4, 512)
 	require.NoError(t, err)
 
 	got, err := DecodeInt16SamplesRange(payload, algo, len(samples), 100, 200)
@@ -101,11 +99,11 @@ func TestBestIncludesPredictiveRiceCandidate(t *testing.T) {
 
 	ricePayload, err := rice.EncodePredictiveRiceInt16(samples)
 	require.NoError(t, err)
-	deltaPayload, err := deltabp.EncodeSegmentedInt16(samples, segment.SamplesForRate(512, segment.DefaultDurationSec))
+	deltaPayload, err := deltabp.Encode(samples)
 	require.NoError(t, err)
 	assert.Less(t, len(ricePayload), len(deltaPayload))
 
-	payload, algo, err := EncodeInt16SamplesWithCodec(samples, BlockCodecSmallest, 512, wire.DefaultSegmentDurationSec)
+	payload, algo, err := EncodeInt16SamplesWithCodec(samples, BlockCodecSmallest, 512)
 	require.NoError(t, err)
 	assert.Contains(t, []wire.Algo{wire.AlgoPredictiveRice, wire.AlgoLZ4, wire.AlgoZstd, wire.AlgoFLAC, wire.AlgoWavPack, wire.AlgoLPCRice}, algo)
 

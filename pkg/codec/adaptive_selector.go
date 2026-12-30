@@ -9,11 +9,11 @@ import (
 // concurrent use; a storage writer should own one selector instance.
 type AdaptiveSelector struct{ inner *strategy.AdaptiveSelector }
 
-func NewAdaptiveSelector(segmentDurationSec float64, mode BlockCodec) *AdaptiveSelector {
+func NewAdaptiveSelector(mode BlockCodec) *AdaptiveSelector {
 	if !IsAdaptiveBlockCodec(mode) {
 		panic("adaptive selector requires fast, balanced, or smallest mode")
 	}
-	return &AdaptiveSelector{inner: strategy.NewAdaptiveSelector(segmentDurationSec, internalBlockCodec(mode))}
+	return &AdaptiveSelector{inner: strategy.NewAdaptiveSelector(internalBlockCodec(mode))}
 }
 
 type AdaptiveEncoding struct {

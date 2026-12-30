@@ -6,14 +6,14 @@ import (
 	"testing"
 )
 
-func TestTwoSampleDeltaSegmentsRoundTrip(t *testing.T) {
+func TestLongDeltaChunksRoundTrip(t *testing.T) {
 	for _, n := range []int{1<<20 - 2, 1 << 20, 1<<20 + 1, 1100000} {
 		v := make([]int16, n)
 		for i := range v {
 			v[i] = int16(i%2*65535 - 32768)
 		}
 		for _, mode := range []BlockCodec{BlockCodecLZ4, BlockCodecZstd} {
-			payload, algo, err := EncodeInt16SamplesWithCodec(v, mode, 2, 1)
+			payload, algo, err := EncodeInt16SamplesWithCodec(v, mode, 2)
 			require.NoError(t, err)
 			full, err := DecodeInt16Samples(payload, algo, n)
 			require.NoError(t, err)

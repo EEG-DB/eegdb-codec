@@ -94,7 +94,7 @@ func TestEstimatedSelectorRecognizesSmoothEEG(t *testing.T) {
 		values[i] = int16(base + float64((i*17)%13-6))
 	}
 
-	result, err := encodeInt16AdaptiveDetailed(values, 256, 1)
+	result, err := encodeInt16AdaptiveDetailed(values, 256)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -114,7 +114,7 @@ func TestEstimatedPlanValidatesLargePredictionError(t *testing.T) {
 			values[i] = int32(30000-i) * 64
 		}
 	}
-	segmentSize := segment.SamplesForRate(512, segment.DefaultDurationSec)
+	segmentSize := segment.FrameSamples(512)
 	profile := profileValues(values, segmentSize)
 	estimates := estimateInt32Candidates(profile, len(values), segmentSize)
 	ranked := rankPayloadEstimates(estimates, SelectionSmallest, wire.AlgoNone)
@@ -122,7 +122,7 @@ func TestEstimatedPlanValidatesLargePredictionError(t *testing.T) {
 		t.Fatalf("estimated first = %s", ranked[0].algo)
 	}
 
-	result, err := encodeInt32AdaptiveEstimated(values, 512, segment.DefaultDurationSec, profile, SelectionSmallest, wire.AlgoNone, estimateScales{})
+	result, err := encodeInt32AdaptiveEstimated(values, 512, profile, SelectionSmallest, wire.AlgoNone, estimateScales{})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -248,7 +248,7 @@ func TestBalancedKeepsSmoothPeriodicDeltaWrapper(t *testing.T) {
 	for i := range x {
 		x[i] = int16(4000 * math.Sin(2*math.Pi*10*float64(i)/512))
 	}
-	audit, err := AuditEstimates(x, 512, 1, SelectionBalanced)
+	audit, err := AuditEstimates(x, 512, SelectionBalanced)
 	require.NoError(t, err)
 	require.Equal(t, wire.AlgoDeltaBitPack, audit.Selected)
 	for _, c := range audit.Candidates {

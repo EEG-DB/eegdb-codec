@@ -10,14 +10,14 @@ import (
 
 // EncodeSharedHuffmanInt16 compares complete self-contained payloads. The
 // baseline is the same ordinary codec policy used by the caller.
-func EncodeSharedHuffmanInt16(samples []int16, frameSamples int, rate, segmentSeconds float64, mode block.BlockCodec) ([]byte, wire.Algo, error) {
+func EncodeSharedHuffmanInt16(samples []int16, frameSamples int, rate float64, mode block.BlockCodec) ([]byte, wire.Algo, error) {
 	if !block.ValidBlockCodec(mode) {
 		return nil, 0, fmt.Errorf("invalid shared Huffman baseline codec")
 	}
 	if len(samples) < 1 || len(samples) > sharedhuffman.MaxSamples || frameSamples < 1 || frameSamples > sharedhuffman.MaxFrameSamples {
 		return nil, 0, fmt.Errorf("invalid shared Huffman input shape")
 	}
-	baseline, algo, err := EncodeInt16(samples, mode, rate, segmentSeconds)
+	baseline, algo, err := EncodeInt16(samples, mode, rate)
 	if err != nil {
 		return nil, 0, err
 	}
@@ -35,14 +35,14 @@ func EncodeSharedHuffmanInt16(samples []int16, frameSamples int, rate, segmentSe
 	return baseline, algo, nil
 }
 
-func EncodeSharedHuffmanInt24(samples []int32, frameSamples int, rate, segmentSeconds float64, mode block.BlockCodec) ([]byte, wire.Algo, error) {
+func EncodeSharedHuffmanInt24(samples []int32, frameSamples int, rate float64, mode block.BlockCodec) ([]byte, wire.Algo, error) {
 	if !block.ValidBlockCodec(mode) {
 		return nil, 0, fmt.Errorf("invalid shared Huffman baseline codec")
 	}
 	if len(samples) < 1 || len(samples) > sharedhuffman.MaxSamples || frameSamples < 1 || frameSamples > sharedhuffman.MaxFrameSamples {
 		return nil, 0, fmt.Errorf("invalid shared Huffman input shape")
 	}
-	baseline, algo, err := EncodeInt32(samples, mode, rate, segmentSeconds)
+	baseline, algo, err := EncodeInt32(samples, mode, rate)
 	if err != nil {
 		return nil, 0, err
 	}

@@ -2,8 +2,6 @@ package codec
 
 import (
 	"testing"
-
-	"github.com/EEG-DB/eegdb-codec/pkg/wire"
 )
 
 var benchmarkBestPayload []byte
@@ -21,7 +19,7 @@ func BenchmarkBestInt16Estimated(b *testing.B) {
 	b.SetBytes(int64(len(values) * 2))
 	b.ReportAllocs()
 	for iteration := 0; iteration < b.N; iteration++ {
-		payload, _, err := EncodeInt16SamplesWithCodec(values, BlockCodecSmallest, 512, wire.DefaultSegmentDurationSec)
+		payload, _, err := EncodeInt16SamplesWithCodec(values, BlockCodecSmallest, 512)
 		if err != nil {
 			b.Fatal(err)
 		}
@@ -31,7 +29,7 @@ func BenchmarkBestInt16Estimated(b *testing.B) {
 
 func BenchmarkBestInt16AdaptiveStable(b *testing.B) {
 	values := benchmarkEEGInt16()
-	selector := NewAdaptiveSelector(wire.DefaultSegmentDurationSec, BlockCodecSmallest)
+	selector := NewAdaptiveSelector(BlockCodecSmallest)
 	if _, err := selector.EncodeInt16(1, values, 512); err != nil {
 		b.Fatal(err)
 	}

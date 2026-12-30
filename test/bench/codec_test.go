@@ -41,14 +41,14 @@ func BenchmarkCodec(b *testing.B) {
 							b.Fatal(err)
 						}
 					}
-					opts := codec.SharedHuffmanOptions{FrameSamples: int(in.rate), SampleRate: in.rate, SegmentDurationSec: 1, BlockCodec: mode}
+					opts := codec.SharedHuffmanOptions{FrameSamples: int(in.rate), SampleRate: in.rate, BlockCodec: mode}
 					switch values := in.values.(type) {
 					case []int16:
 						encode := func() ([]byte, wire.Algo, error) {
 							if name == "shared-huffman" {
 								return codec.EncodeInt16SharedHuffman(values, opts)
 							}
-							return codec.EncodeInt16SamplesWithCodec(values, mode, in.rate, 1)
+							return codec.EncodeInt16SamplesWithCodec(values, mode, in.rate)
 						}
 						runCodec(b, values, in.width, in.rate, encode, codec.DecodeInt16SamplesRange)
 					case []int32:
@@ -56,16 +56,16 @@ func BenchmarkCodec(b *testing.B) {
 							if name == "shared-huffman" {
 								return codec.EncodeInt24SharedHuffman(values, opts)
 							}
-							return codec.EncodeInt32SamplesWithCodec(values, mode, in.rate, 1)
+							return codec.EncodeInt32SamplesWithCodec(values, mode, in.rate)
 						}
 						runCodec(b, values, in.width, in.rate, encode, codec.DecodeInt32SamplesRange)
 					case []float32:
 						runCodec(b, values, in.width, in.rate, func() ([]byte, wire.Algo, error) {
-							return codec.EncodeFloat32SamplesAuto(values, codec.FloatEncodingOptions{BlockCodec: mode, SampleRate: in.rate, SegmentDurationSec: 1})
+							return codec.EncodeFloat32SamplesAuto(values, codec.FloatEncodingOptions{BlockCodec: mode, SampleRate: in.rate})
 						}, codec.DecodeFloat32SamplesRange)
 					case []float64:
 						runCodec(b, values, in.width, in.rate, func() ([]byte, wire.Algo, error) {
-							return codec.EncodeFloat64SamplesAuto(values, codec.FloatEncodingOptions{BlockCodec: mode, SampleRate: in.rate, SegmentDurationSec: 1})
+							return codec.EncodeFloat64SamplesAuto(values, codec.FloatEncodingOptions{BlockCodec: mode, SampleRate: in.rate})
 						}, codec.DecodeFloat64SamplesRange)
 					}
 				})
@@ -326,7 +326,7 @@ func BenchmarkCodecStream(b *testing.B) {
 			for _, mode := range []codec.BlockCodec{codec.BlockCodecFast, codec.BlockCodecBalanced, codec.BlockCodecSmallest} {
 				b.Run(mode.String(), func(b *testing.B) {
 					run := func(verify bool) (int, int, int, error) {
-						selector := codec.NewAdaptiveSelector(1, mode)
+						selector := codec.NewAdaptiveSelector(mode)
 						bytes, reused, chunks := 0, 0, 0
 						step := max(1, int(math.Round(in.rate)))
 						var n int

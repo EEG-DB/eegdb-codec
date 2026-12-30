@@ -63,7 +63,7 @@ python3 scripts/estimate_accuracy.py --edf-dir ../open-data --output /tmp/codec-
   --jobs 4 --validation 'S005|chb01|SC400'
 ```
 
-The runner recursively reads EDF/BDF files. It samples full 1, 10 and 30 second windows at the start, middle and end of each integer channel, deduplicating equal starts per duration. Windows may overlap. Each window starts a fresh balanced selection with one-second segments. Every candidate admitted by the production filters is encoded and verified sample by sample. The minimum covers only those candidates and excludes bundles, storage layout and history reuse. Delta sizes include any secondary wrapper.
+The runner recursively reads EDF/BDF files. It samples full 1, 10 and 30 second windows at the start, middle and end of each integer channel, deduplicating equal starts per duration. Windows may overlap. Each window starts a fresh balanced selection with automatic Delta segmentation. Every candidate admitted by the production filters is encoded and verified sample by sample. The minimum covers only those candidates and excludes bundles, storage layout and history reuse. Delta sizes include any secondary wrapper.
 
 The optional `--validation` regex labels relative paths without fitting any parameters. Split by subject to keep recordings together. A new output directory holds hashes, logs, per-window JSONL, `summary.csv` by dataset, folder, file, duration and split, and `families.csv` by candidate family. The standalone Go command uses synthetic data. Its elapsed time includes exhaustive trials and verification.
 

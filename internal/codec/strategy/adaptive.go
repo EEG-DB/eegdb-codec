@@ -49,11 +49,11 @@ type bundleChoiceKey struct {
 // Stable, non-drifted streams reuse the observed winner until their audit
 // deadline, while raw and lightweight Delta baselines guard the fast path.
 type AdaptiveSelector struct {
-	chunks             map[chunkChoiceKey]adaptiveChoice
-	bundles            map[bundleChoiceKey]adaptiveChoice
-	segmentDurationSec float64
-	clock              uint64
-	mode               SelectionMode
+	chunks  map[chunkChoiceKey]adaptiveChoice
+	bundles map[bundleChoiceKey]adaptiveChoice
+
+	clock uint64
+	mode  SelectionMode
 }
 
 // AdaptiveEncoding is one atomic selector decision and encoding result.
@@ -68,8 +68,8 @@ type AdaptiveEncoding struct {
 	RunnerUpBytes  int
 }
 
-func NewAdaptiveSelector(segmentDurationSec float64, codec block.BlockCodec) *AdaptiveSelector {
-	return &AdaptiveSelector{chunks: make(map[chunkChoiceKey]adaptiveChoice), bundles: make(map[bundleChoiceKey]adaptiveChoice), segmentDurationSec: segmentDurationSec, mode: selectionMode(codec)}
+func NewAdaptiveSelector(codec block.BlockCodec) *AdaptiveSelector {
+	return &AdaptiveSelector{chunks: make(map[chunkChoiceKey]adaptiveChoice), bundles: make(map[bundleChoiceKey]adaptiveChoice), mode: selectionMode(codec)}
 }
 
 func (s *AdaptiveSelector) preferredChunk(key chunkChoiceKey, profile SignalProfile) (adaptiveChoice, bool) {
@@ -115,13 +115,13 @@ func (s *AdaptiveSelector) observeChunk(key chunkChoiceKey, profile SignalProfil
 // EncodeInt16 selects, encodes, and records a winner as one operation.
 func (s *AdaptiveSelector) EncodeInt16(streamKey uint64, samples []int16, sampleRate float64) (AdaptiveEncoding, error) {
 	key := chunkKey(streamKey, wire.DataTypeADC_RAW_INT16, len(samples), sampleRate)
-	segmentSamples := segment.SamplesForRate(sampleRate, s.segmentDurationSec)
+	segmentSamples := segment.FrameSamples(sampleRate)
 	profile := profileValuesForMode(samples, segmentSamples, 2, s.mode)
 	choice, reuse := s.preferredChunk(key, profile)
 	if reuse {
-		payload, algo, encodingPlan, err := encodeInt16PreferredWithPlan(samples, choice.algo, sampleRate, s.segmentDurationSec, choice.encodingPlan)
+		payload, algo, encodingPlan, err := encodeInt16PreferredWithPlan(samples, choice.algo, sampleRate, choice.encodingPlan)
 		if err == nil {
-			payload, algo = enforceInt16Baselines(samples, sampleRate, s.segmentDurationSec, payload, algo)
+			payload, algo = enforceInt16Baselines(samples, payload, algo)
 			reused := algo == choice.algo
 			s.observeChunk(key, profile, algo, choice.algo, reused, len(payload), 0, choice.lastReferenceBytes, encodingPlan)
 			before := len(payload)
@@ -130,7 +130,7 @@ func (s *AdaptiveSelector) EncodeInt16(streamKey uint64, samples []int16, sample
 			return AdaptiveEncoding{Payload: payload, Algo: algo, Reused: reused, Profile: profile, PlannedAlgo: choice.algo}, nil
 		}
 	}
-	result, err := encodeAdaptivePCM16(samples, sampleRate, s.segmentDurationSec, profile, choice.algo, choice.estimateScales, s.mode)
+	result, err := encodeAdaptivePCM16(samples, sampleRate, profile, choice.algo, choice.estimateScales, s.mode)
 	if err != nil {
 		return AdaptiveEncoding{}, err
 	}
@@ -144,20 +144,20 @@ func (s *AdaptiveSelector) EncodeInt16(streamKey uint64, samples []int16, sample
 // EncodeInt32 is the INT24-host equivalent of EncodeInt16.
 func (s *AdaptiveSelector) EncodeInt32(streamKey uint64, samples []int32, sampleRate float64) (AdaptiveEncoding, error) {
 	key := chunkKey(streamKey, wire.DataTypeADC_RAW_INT24, len(samples), sampleRate)
-	segmentSamples := segment.SamplesForRate(sampleRate, s.segmentDurationSec)
+	segmentSamples := segment.FrameSamples(sampleRate)
 	profile := profileValuesForMode(samples, segmentSamples, 3, s.mode)
 	choice, reuse := s.preferredChunk(key, profile)
 	if reuse {
-		payload, algo, encodingPlan, err := encodeInt32PreferredWithPlan(samples, choice.algo, sampleRate, s.segmentDurationSec, choice.encodingPlan)
+		payload, algo, encodingPlan, err := encodeInt32PreferredWithPlan(samples, choice.algo, sampleRate, choice.encodingPlan)
 		if err == nil {
-			payload, algo = enforceInt32Baselines(samples, sampleRate, s.segmentDurationSec, payload, algo)
+			payload, algo = enforceInt32Baselines(samples, payload, algo)
 			reused := algo == choice.algo
 			s.observeChunk(key, profile, algo, choice.algo, reused, len(payload), 0, choice.lastReferenceBytes, encodingPlan)
 			payload, algo = refineResidual(samples, s.mode, payload, algo)
 			return AdaptiveEncoding{Payload: payload, Algo: algo, Reused: reused, Profile: profile, PlannedAlgo: choice.algo}, nil
 		}
 	}
-	result, err := encodeAdaptivePCM32(samples, sampleRate, s.segmentDurationSec, profile, choice.algo, choice.estimateScales, s.mode)
+	result, err := encodeAdaptivePCM32(samples, sampleRate, profile, choice.algo, choice.estimateScales, s.mode)
 	if err != nil {
 		return AdaptiveEncoding{}, err
 	}
@@ -189,12 +189,12 @@ func (s *AdaptiveSelector) ExploreBundleInt32WithProfiles(ids []uint16, channels
 	return s.exploreBundleInt32(ids, channels, profileBundleFromProfilesWithSearch(channels, profiles, graphSearchForMode(s.mode)), sampleRate, maxEncodedBytes)
 }
 
-func encodeAdaptivePCM16(samples []int16, sampleRate, segmentDurationSec float64, profile SignalProfile, preferred wire.Algo, scales estimateScales, policy SelectionMode) (adaptivePCMResult, error) {
-	return encodeInt16AdaptiveEstimated(samples, sampleRate, segmentDurationSec, profile, policy, preferred, scales)
+func encodeAdaptivePCM16(samples []int16, sampleRate float64, profile SignalProfile, preferred wire.Algo, scales estimateScales, policy SelectionMode) (adaptivePCMResult, error) {
+	return encodeInt16AdaptiveEstimated(samples, sampleRate, profile, policy, preferred, scales)
 }
 
-func encodeAdaptivePCM32(samples []int32, sampleRate, segmentDurationSec float64, profile SignalProfile, preferred wire.Algo, scales estimateScales, policy SelectionMode) (adaptivePCMResult, error) {
-	return encodeInt32AdaptiveEstimated(samples, sampleRate, segmentDurationSec, profile, policy, preferred, scales)
+func encodeAdaptivePCM32(samples []int32, sampleRate float64, profile SignalProfile, preferred wire.Algo, scales estimateScales, policy SelectionMode) (adaptivePCMResult, error) {
+	return encodeInt32AdaptiveEstimated(samples, sampleRate, profile, policy, preferred, scales)
 }
 
 func observeEstimateScale(scales estimateScales, algo wire.Algo, actualBytes, estimatedBytes int) estimateScales {
@@ -230,7 +230,7 @@ func (s *AdaptiveSelector) evictOldestChunkChoice() {
 	}
 }
 
-func enforceInt16Baselines(samples []int16, sampleRate, segmentDurationSec float64, payload []byte, algo wire.Algo) ([]byte, wire.Algo) {
+func enforceInt16Baselines(samples []int16, payload []byte, algo wire.Algo) ([]byte, wire.Algo) {
 	if algo == wire.AlgoNone {
 		return payload, algo
 	}
@@ -238,15 +238,14 @@ func enforceInt16Baselines(samples []int16, sampleRate, segmentDurationSec float
 		payload, algo = raw.EncodeInt16(samples), wire.AlgoNone
 	}
 	if algo != wire.AlgoNone && algo != wire.AlgoDeltaBitPack && algo != wire.AlgoLZ4 && algo != wire.AlgoZstd {
-		segmentSamples := segment.SamplesForRate(sampleRate, segmentDurationSec)
-		if delta, err := deltabp.EncodeSegmentedInt16IfSmaller(samples, segmentSamples, len(payload)); err == nil && delta != nil {
+		if delta, err := deltabp.EncodeIfSmaller(samples, len(payload)); err == nil && delta != nil {
 			payload, algo = delta, wire.AlgoDeltaBitPack
 		}
 	}
 	return payload, algo
 }
 
-func enforceInt32Baselines(samples []int32, sampleRate, segmentDurationSec float64, payload []byte, algo wire.Algo) ([]byte, wire.Algo) {
+func enforceInt32Baselines(samples []int32, payload []byte, algo wire.Algo) ([]byte, wire.Algo) {
 	if algo == wire.AlgoNone {
 		return payload, algo
 	}
@@ -256,8 +255,7 @@ func enforceInt32Baselines(samples []int32, sampleRate, segmentDurationSec float
 		}
 	}
 	if algo != wire.AlgoNone && algo != wire.AlgoDeltaBitPack && algo != wire.AlgoLZ4 && algo != wire.AlgoZstd {
-		segmentSamples := segment.SamplesForRate(sampleRate, segmentDurationSec)
-		if delta, err := deltabp.EncodeSegmentedInt32IfSmaller(samples, segmentSamples, len(payload)); err == nil && delta != nil {
+		if delta, err := deltabp.EncodeIfSmaller(samples, len(payload)); err == nil && delta != nil {
 			payload, algo = delta, wire.AlgoDeltaBitPack
 		}
 	}

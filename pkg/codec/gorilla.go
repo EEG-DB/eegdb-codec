@@ -17,12 +17,12 @@ import (
 // chunk. Scale/Offset normally come from channel metadata. MaxAbsError enables
 // lossy integerization when it is positive.
 type FloatEncodingOptions struct {
-	BlockCodec         BlockCodec
-	SampleRate         float64
-	SegmentDurationSec float64
-	Scale              float64
-	Offset             float64
-	MaxAbsError        float64
+	BlockCodec BlockCodec
+	SampleRate float64
+
+	Scale       float64
+	Offset      float64
+	MaxAbsError float64
 }
 
 // EncodeFloat32Samples 用 Gorilla XOR 压缩 float32，默认使用 Balanced 块压缩。
@@ -32,7 +32,7 @@ func EncodeFloat32Samples(samples []float32) (payload []byte, algo wire.Algo, er
 
 // EncodeFloat32SamplesWithCodec：信号层 Gorilla → 可选 LZ4/Zstd 包裹。
 func EncodeFloat32SamplesWithCodec(samples []float32, blockCodec BlockCodec) (payload []byte, algo wire.Algo, err error) {
-	return EncodeFloat32SamplesAuto(samples, FloatEncodingOptions{BlockCodec: blockCodec, SegmentDurationSec: wire.DefaultSegmentDurationSec})
+	return EncodeFloat32SamplesAuto(samples, FloatEncodingOptions{BlockCodec: blockCodec})
 }
 
 // EncodeFloat32SamplesAuto compares every valid affine integerization with the
@@ -41,18 +41,15 @@ func EncodeFloat32SamplesAuto(samples []float32, options FloatEncodingOptions) (
 	if len(samples) == 0 {
 		return nil, 0, fmt.Errorf("empty float32 samples")
 	}
-	if options.SegmentDurationSec <= 0 {
-		options.SegmentDurationSec = wire.DefaultSegmentDurationSec
-	}
 	candidates := make([]floatEncodingCandidate, 0, 3)
 	if options.MaxAbsError > 0 {
-		integerized, integerAlgo, integerErr := lossy.EncodeFloat32IntegerizedLossy(samples, options.MaxAbsError, internalBlockCodec(options.BlockCodec), options.SampleRate, options.SegmentDurationSec)
+		integerized, integerAlgo, integerErr := lossy.EncodeFloat32IntegerizedLossy(samples, options.MaxAbsError, internalBlockCodec(options.BlockCodec), options.SampleRate)
 		if integerErr == nil {
 			candidates = append(candidates, floatEncodingCandidate{payload: integerized, algo: wire.Algo(integerAlgo)})
 		}
 	} else if IsAdaptiveBlockCodec(options.BlockCodec) {
 		for _, mapping := range exactFloatMappings(options.Scale, options.Offset) {
-			integerized, integerAlgo, integerErr := lossy.EncodeFloat32IntegerizedExact(samples, mapping.step, mapping.offset, internalBlockCodec(options.BlockCodec), options.SampleRate, options.SegmentDurationSec)
+			integerized, integerAlgo, integerErr := lossy.EncodeFloat32IntegerizedExact(samples, mapping.step, mapping.offset, internalBlockCodec(options.BlockCodec), options.SampleRate)
 			if integerErr == nil {
 				candidates = append(candidates, floatEncodingCandidate{payload: integerized, algo: wire.Algo(integerAlgo)})
 			}
@@ -99,7 +96,7 @@ func EncodeFloat64Samples(samples []float64) (payload []byte, algo wire.Algo, er
 
 // EncodeFloat64SamplesWithCodec：信号层 Gorilla → 可选 LZ4/Zstd 包裹。
 func EncodeFloat64SamplesWithCodec(samples []float64, blockCodec BlockCodec) (payload []byte, algo wire.Algo, err error) {
-	return EncodeFloat64SamplesAuto(samples, FloatEncodingOptions{BlockCodec: blockCodec, SegmentDurationSec: wire.DefaultSegmentDurationSec})
+	return EncodeFloat64SamplesAuto(samples, FloatEncodingOptions{BlockCodec: blockCodec})
 }
 
 // EncodeFloat64SamplesAuto is the FLOAT64 counterpart of EncodeFloat32SamplesAuto.
@@ -107,18 +104,15 @@ func EncodeFloat64SamplesAuto(samples []float64, options FloatEncodingOptions) (
 	if len(samples) == 0 {
 		return nil, 0, fmt.Errorf("empty float64 samples")
 	}
-	if options.SegmentDurationSec <= 0 {
-		options.SegmentDurationSec = wire.DefaultSegmentDurationSec
-	}
 	candidates := make([]floatEncodingCandidate, 0, 3)
 	if options.MaxAbsError > 0 {
-		integerized, integerAlgo, integerErr := lossy.EncodeFloat64IntegerizedLossy(samples, options.MaxAbsError, internalBlockCodec(options.BlockCodec), options.SampleRate, options.SegmentDurationSec)
+		integerized, integerAlgo, integerErr := lossy.EncodeFloat64IntegerizedLossy(samples, options.MaxAbsError, internalBlockCodec(options.BlockCodec), options.SampleRate)
 		if integerErr == nil {
 			candidates = append(candidates, floatEncodingCandidate{payload: integerized, algo: wire.Algo(integerAlgo)})
 		}
 	} else if IsAdaptiveBlockCodec(options.BlockCodec) {
 		for _, mapping := range exactFloatMappings(options.Scale, options.Offset) {
-			integerized, integerAlgo, integerErr := lossy.EncodeFloat64IntegerizedExact(samples, mapping.step, mapping.offset, internalBlockCodec(options.BlockCodec), options.SampleRate, options.SegmentDurationSec)
+			integerized, integerAlgo, integerErr := lossy.EncodeFloat64IntegerizedExact(samples, mapping.step, mapping.offset, internalBlockCodec(options.BlockCodec), options.SampleRate)
 			if integerErr == nil {
 				candidates = append(candidates, floatEncodingCandidate{payload: integerized, algo: wire.Algo(integerAlgo)})
 			}

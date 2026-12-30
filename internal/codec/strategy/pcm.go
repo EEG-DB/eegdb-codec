@@ -51,22 +51,22 @@ type EncodingPlan struct {
 	lpc *lpcrice.Plan
 }
 
-func encodeInt16Adaptive(samples []int16, sampleRate, segmentDurationSec float64) ([]byte, wire.Algo, error) {
-	result, err := encodeInt16AdaptiveDetailed(samples, sampleRate, segmentDurationSec)
+func encodeInt16Adaptive(samples []int16, sampleRate float64) ([]byte, wire.Algo, error) {
+	result, err := encodeInt16AdaptiveDetailed(samples, sampleRate)
 	return result.payload, result.algo, err
 }
 
-func encodeInt16AdaptiveDetailed(samples []int16, sampleRate, segmentDurationSec float64) (adaptivePCMResult, error) {
-	return encodeInt16AdaptiveEstimated(samples, sampleRate, segmentDurationSec, profileValues(samples, segment.SamplesForRate(sampleRate, segmentDurationSec)), SelectionSmallest, wire.AlgoNone, estimateScales{})
+func encodeInt16AdaptiveDetailed(samples []int16, sampleRate float64) (adaptivePCMResult, error) {
+	return encodeInt16AdaptiveEstimated(samples, sampleRate, profileValues(samples, segment.FrameSamples(sampleRate)), SelectionSmallest, wire.AlgoNone, estimateScales{})
 }
 
-func encodeInt32Adaptive(samples []int32, sampleRate, segmentDurationSec float64) ([]byte, wire.Algo, error) {
-	result, err := encodeInt32AdaptiveDetailed(samples, sampleRate, segmentDurationSec)
+func encodeInt32Adaptive(samples []int32, sampleRate float64) ([]byte, wire.Algo, error) {
+	result, err := encodeInt32AdaptiveDetailed(samples, sampleRate)
 	return result.payload, result.algo, err
 }
 
-func encodeInt32AdaptiveDetailed(samples []int32, sampleRate, segmentDurationSec float64) (adaptivePCMResult, error) {
-	return encodeInt32AdaptiveEstimated(samples, sampleRate, segmentDurationSec, profileValues(samples, segment.SamplesForRate(sampleRate, segmentDurationSec)), SelectionSmallest, wire.AlgoNone, estimateScales{})
+func encodeInt32AdaptiveDetailed(samples []int32, sampleRate float64) (adaptivePCMResult, error) {
+	return encodeInt32AdaptiveEstimated(samples, sampleRate, profileValues(samples, segment.FrameSamples(sampleRate)), SelectionSmallest, wire.AlgoNone, estimateScales{})
 }
 
 type estimatedPCMPlan struct {
@@ -85,8 +85,8 @@ type encodedPCMPlan struct {
 	baseEstimate int
 }
 
-func encodeInt16AdaptiveEstimated(samples []int16, sampleRate, segmentDurationSec float64, profile SignalProfile, policy SelectionMode, preferred wire.Algo, scales estimateScales) (adaptivePCMResult, error) {
-	plans := int16Plans(samples, sampleRate, segmentDurationSec, profile, policy, scales)
+func encodeInt16AdaptiveEstimated(samples []int16, sampleRate float64, profile SignalProfile, policy SelectionMode, preferred wire.Algo, scales estimateScales) (adaptivePCMResult, error) {
+	plans := int16Plans(samples, sampleRate, profile, policy, scales)
 	result, err := encodeEstimatedPCMPlans(plans, policy, preferred)
 	if err == nil && policy != SelectionFast {
 		result = considerDiscrete(samples, result)
@@ -94,8 +94,8 @@ func encodeInt16AdaptiveEstimated(samples []int16, sampleRate, segmentDurationSe
 	return result, err
 }
 
-func int16Plans(samples []int16, sampleRate, segmentDurationSec float64, profile SignalProfile, policy SelectionMode, scales estimateScales) []estimatedPCMPlan {
-	segmentSize := segment.SamplesForRate(sampleRate, segmentDurationSec)
+func int16Plans(samples []int16, sampleRate float64, profile SignalProfile, policy SelectionMode, scales estimateScales) []estimatedPCMPlan {
+	segmentSize := segment.FrameSamples(sampleRate)
 	var prepared deltabp.Plan[int16]
 	estimates := pcmEstimates(new(pcmCandidates), samples, segmentSize, 2, profile, policy, scales, &prepared)
 	plans := make([]estimatedPCMPlan, 0, len(estimates))
@@ -106,7 +106,7 @@ func int16Plans(samples []int16, sampleRate, segmentDurationSec float64, profile
 			plan.encode = func() ([]byte, wire.Algo, error) { return raw.EncodeInt16(samples), wire.AlgoNone, nil }
 		case wire.AlgoDeltaBitPack:
 			plan.weakWrap = policy == SelectionSmallest && !compressibleDelta(profile)
-			plan.encode = deltaEncoder(prepared, samples, segmentSize, policy, profile, deltabp.EncodeSegmentedInt16)
+			plan.encode = deltaEncoder(prepared, samples, policy, profile)
 		case wire.AlgoPredictiveRice:
 			plan.encode = func() ([]byte, wire.Algo, error) {
 				payload, err := rice.EncodePredictiveRiceInt16(samples)
@@ -143,8 +143,8 @@ func int16Plans(samples []int16, sampleRate, segmentDurationSec float64, profile
 	return plans
 }
 
-func encodeInt32AdaptiveEstimated(samples []int32, sampleRate, segmentDurationSec float64, profile SignalProfile, policy SelectionMode, preferred wire.Algo, scales estimateScales) (adaptivePCMResult, error) {
-	plans := int32Plans(samples, sampleRate, segmentDurationSec, profile, policy, scales)
+func encodeInt32AdaptiveEstimated(samples []int32, sampleRate float64, profile SignalProfile, policy SelectionMode, preferred wire.Algo, scales estimateScales) (adaptivePCMResult, error) {
+	plans := int32Plans(samples, sampleRate, profile, policy, scales)
 	result, err := encodeEstimatedPCMPlans(plans, policy, preferred)
 	if err == nil && policy != SelectionFast {
 		result = considerDiscrete(samples, result)
@@ -152,8 +152,8 @@ func encodeInt32AdaptiveEstimated(samples []int32, sampleRate, segmentDurationSe
 	return result, err
 }
 
-func int32Plans(samples []int32, sampleRate, segmentDurationSec float64, profile SignalProfile, policy SelectionMode, scales estimateScales) []estimatedPCMPlan {
-	segmentSize := segment.SamplesForRate(sampleRate, segmentDurationSec)
+func int32Plans(samples []int32, sampleRate float64, profile SignalProfile, policy SelectionMode, scales estimateScales) []estimatedPCMPlan {
+	segmentSize := segment.FrameSamples(sampleRate)
 	var prepared deltabp.Plan[int32]
 	estimates := pcmEstimates(new(pcmCandidates), samples, segmentSize, 3, profile, policy, scales, &prepared)
 	plans := make([]estimatedPCMPlan, 0, len(estimates))
@@ -167,7 +167,7 @@ func int32Plans(samples []int32, sampleRate, segmentDurationSec float64, profile
 			}
 		case wire.AlgoDeltaBitPack:
 			plan.weakWrap = policy == SelectionSmallest && !compressibleDelta(profile)
-			plan.encode = deltaEncoder(prepared, samples, segmentSize, policy, profile, deltabp.EncodeSegmentedInt32)
+			plan.encode = deltaEncoder(prepared, samples, policy, profile)
 		case wire.AlgoPredictiveRice:
 			plan.encode = func() ([]byte, wire.Algo, error) {
 				payload, err := rice.EncodePredictiveRiceInt32(samples)
@@ -209,14 +209,16 @@ func int32Plans(samples []int32, sampleRate, segmentDurationSec float64, profile
 	return plans
 }
 
-func deltaEncoder[T int16 | int32](plan deltabp.Plan[T], samples []T, segmentSize int, mode SelectionMode, profile SignalProfile, encode func([]T, int) ([]byte, error)) func() ([]byte, wire.Algo, error) {
+func deltaEncoder[T int16 | int32](plan deltabp.Plan[T], samples []T, mode SelectionMode, profile SignalProfile) func() ([]byte, wire.Algo, error) {
 	return func() ([]byte, wire.Algo, error) {
 		var payload []byte
 		var err error
 		if plan.Size() > 0 {
 			payload, err = plan.Encode()
+		} else if mode == SelectionFast {
+			payload, err = deltabp.EncodeFast(samples)
 		} else {
-			payload, err = encode(samples, segmentSize)
+			payload, err = deltabp.Encode(samples)
 		}
 		if err != nil {
 			return nil, 0, err
@@ -446,7 +448,7 @@ func cachedDiscrete[T int16 | int32](samples []T) ([]byte, wire.Algo, EncodingPl
 	return nil, 0, EncodingPlan{}, fmt.Errorf("discrete coding no longer competitive")
 }
 
-func encodeInt16PreferredWithPlan(samples []int16, preferred wire.Algo, sampleRate, segmentDurationSec float64, plan EncodingPlan) ([]byte, wire.Algo, EncodingPlan, error) {
+func encodeInt16PreferredWithPlan(samples []int16, preferred wire.Algo, sampleRate float64, plan EncodingPlan) ([]byte, wire.Algo, EncodingPlan, error) {
 	if preferred == wire.AlgoColumnar {
 		return cachedDiscrete(samples)
 	}
@@ -456,11 +458,11 @@ func encodeInt16PreferredWithPlan(samples []int16, preferred wire.Algo, sampleRa
 			return prepared.Encode(), wire.AlgoLPCRice, EncodingPlan{lpc: prepared.Plan()}, nil
 		}
 	}
-	payload, algo, err := EncodeInt16Preferred(samples, preferred, sampleRate, segmentDurationSec)
+	payload, algo, err := EncodeInt16Preferred(samples, preferred, sampleRate)
 	return payload, algo, EncodingPlan{}, err
 }
 
-func encodeInt32PreferredWithPlan(samples []int32, preferred wire.Algo, sampleRate, segmentDurationSec float64, plan EncodingPlan) ([]byte, wire.Algo, EncodingPlan, error) {
+func encodeInt32PreferredWithPlan(samples []int32, preferred wire.Algo, sampleRate float64, plan EncodingPlan) ([]byte, wire.Algo, EncodingPlan, error) {
 	if preferred == wire.AlgoColumnar {
 		return cachedDiscrete(samples)
 	}
@@ -470,14 +472,14 @@ func encodeInt32PreferredWithPlan(samples []int32, preferred wire.Algo, sampleRa
 			return prepared.Encode(), wire.AlgoLPCRice, EncodingPlan{lpc: prepared.Plan()}, nil
 		}
 	}
-	payload, algo, err := EncodeInt32Preferred(samples, preferred, sampleRate, segmentDurationSec)
+	payload, algo, err := EncodeInt32Preferred(samples, preferred, sampleRate)
 	return payload, algo, EncodingPlan{}, err
 }
 
 // EncodeInt16Preferred forces a previously selected algorithm. New storage
 // writers should use AdaptiveSelector so profile drift and periodic audits can
 // invalidate a cached winner safely.
-func EncodeInt16Preferred(samples []int16, preferred wire.Algo, sampleRate, segmentDurationSec float64) ([]byte, wire.Algo, error) {
+func EncodeInt16Preferred(samples []int16, preferred wire.Algo, sampleRate float64) ([]byte, wire.Algo, error) {
 	switch preferred {
 	case wire.AlgoRANS:
 		if data := rans.EncodeIfSmaller(samples, 0); data != nil {
@@ -499,17 +501,17 @@ func EncodeInt16Preferred(samples []int16, preferred wire.Algo, sampleRate, segm
 		for i, v := range samples {
 			values[i] = int32(v)
 		}
-		payload, err := sharedhuffman.Encode(values, 16, segment.SamplesForRate(sampleRate, segmentDurationSec))
+		payload, err := sharedhuffman.Encode(values, 16, segment.FrameSamples(sampleRate))
 		return payload, wire.AlgoSharedHuffman, err
 	case wire.AlgoNone:
 		return raw.EncodeInt16(samples), wire.AlgoNone, nil
 	case wire.AlgoDeltaBitPack:
-		payload, err := deltabp.EncodeSegmentedInt16(samples, segment.SamplesForRate(sampleRate, segmentDurationSec))
+		payload, err := deltabp.Encode(samples)
 		return payload, wire.AlgoDeltaBitPack, err
 	case wire.AlgoLZ4:
-		return EncodeInt16(samples, block.BlockCodecLZ4, sampleRate, segmentDurationSec)
+		return EncodeInt16(samples, block.BlockCodecLZ4, sampleRate)
 	case wire.AlgoZstd:
-		return EncodeInt16(samples, block.BlockCodecZstd, sampleRate, segmentDurationSec)
+		return EncodeInt16(samples, block.BlockCodecZstd, sampleRate)
 	case wire.AlgoPredictiveRice:
 		payload, err := rice.EncodePredictiveRiceInt16(samples)
 		return payload, wire.AlgoPredictiveRice, err
@@ -523,7 +525,7 @@ func EncodeInt16Preferred(samples []int16, preferred wire.Algo, sampleRate, segm
 		payload, err := wavpack.EncodeInt16(samples, sampleRate)
 		return payload, wire.AlgoWavPack, err
 	case wire.AlgoAdaptivePCM:
-		payload, err := adaptivepcm.EncodeInt16(samples, segment.SamplesForRate(sampleRate, segmentDurationSec))
+		payload, err := adaptivepcm.EncodeInt16(samples, segment.FrameSamples(sampleRate))
 		return payload, wire.AlgoAdaptivePCM, err
 	default:
 		return nil, 0, fmt.Errorf("unsupported preferred int16 algorithm %s", preferred)
@@ -531,7 +533,7 @@ func EncodeInt16Preferred(samples []int16, preferred wire.Algo, sampleRate, segm
 }
 
 // EncodeInt32Preferred is the INT24-host equivalent of EncodeInt16Preferred.
-func EncodeInt32Preferred(samples []int32, preferred wire.Algo, sampleRate, segmentDurationSec float64) ([]byte, wire.Algo, error) {
+func EncodeInt32Preferred(samples []int32, preferred wire.Algo, sampleRate float64) ([]byte, wire.Algo, error) {
 	switch preferred {
 	case wire.AlgoRANS:
 		if data := rans.EncodeIfSmaller(samples, 0); data != nil {
@@ -545,18 +547,18 @@ func EncodeInt32Preferred(samples []int32, preferred wire.Algo, sampleRate, segm
 		payload, err := raw.EncodeInt24(samples)
 		return payload, wire.AlgoNone, err
 	case wire.AlgoSharedHuffman:
-		payload, err := sharedhuffman.Encode(samples, 24, segment.SamplesForRate(sampleRate, segmentDurationSec))
+		payload, err := sharedhuffman.Encode(samples, 24, segment.FrameSamples(sampleRate))
 		return payload, wire.AlgoSharedHuffman, err
 	case wire.AlgoNone:
 		payload, err := raw.EncodeInt24(samples)
 		return payload, wire.AlgoNone, err
 	case wire.AlgoDeltaBitPack:
-		payload, err := deltabp.EncodeSegmentedInt32(samples, segment.SamplesForRate(sampleRate, segmentDurationSec))
+		payload, err := deltabp.Encode(samples)
 		return payload, wire.AlgoDeltaBitPack, err
 	case wire.AlgoLZ4:
-		return EncodeInt32(samples, block.BlockCodecLZ4, sampleRate, segmentDurationSec)
+		return EncodeInt32(samples, block.BlockCodecLZ4, sampleRate)
 	case wire.AlgoZstd:
-		return EncodeInt32(samples, block.BlockCodecZstd, sampleRate, segmentDurationSec)
+		return EncodeInt32(samples, block.BlockCodecZstd, sampleRate)
 	case wire.AlgoPredictiveRice:
 		payload, err := rice.EncodePredictiveRiceInt32(samples)
 		return payload, wire.AlgoPredictiveRice, err
@@ -570,7 +572,7 @@ func EncodeInt32Preferred(samples []int32, preferred wire.Algo, sampleRate, segm
 		payload, err := wavpack.EncodeInt24(samples, sampleRate)
 		return payload, wire.AlgoWavPack, err
 	case wire.AlgoAdaptivePCM:
-		payload, err := adaptivepcm.EncodeInt32(samples, segment.SamplesForRate(sampleRate, segmentDurationSec))
+		payload, err := adaptivepcm.EncodeInt32(samples, segment.FrameSamples(sampleRate))
 		return payload, wire.AlgoAdaptivePCM, err
 	case wire.AlgoFrameBitPack:
 		payload, err := framebp.FrameBitPackCompressInt32(samples)
@@ -625,6 +627,34 @@ func maxInt(a, b int) int {
 	return b
 }
 
+func encodeWrappedDelta[T int16 | int32](samples []T, frameSamples int, codec block.BlockCodec) ([]byte, wire.Algo, error) {
+	if codec == block.BlockCodecLZ4 {
+		data, err := deltabp.EncodeFast(samples)
+		if err != nil {
+			return nil, 0, err
+		}
+		return block.Wrap(data, wire.AlgoDeltaBitPack, codec)
+	}
+	var plan deltabp.Plan[T]
+	deltabp.Analyze(samples, &plan)
+	data, err := plan.Encode()
+	if err != nil {
+		return nil, 0, err
+	}
+	payload, algo, err := block.Wrap(data, wire.AlgoDeltaBitPack, codec)
+	if err != nil || codec != block.BlockCodecZstd || !plan.Segmented() {
+		return payload, algo, err
+	}
+	// A shorter bit stream may compress worse if it breaks repeated patterns.
+	uniform, err := deltabp.Uniform(samples, frameSamples)
+	if err == nil {
+		if alt, a, e := block.Wrap(uniform, wire.AlgoDeltaBitPack, codec); e == nil && len(alt) < len(payload) {
+			return alt, a, nil
+		}
+	}
+	return payload, algo, nil
+}
+
 // EncodeInt16 在启用的 int16 PCM 候选中选择 payload 最短的一种。
 //
 // 调用链：
@@ -633,11 +663,11 @@ func maxInt(a, b int) int {
 // - BlockCodecFLAC/WavPack: 直接走对应格式编码
 //
 // 返回的 wire.Algo 是最终解码路由号，调用方必须和 payload 一起保存。
-func EncodeInt16(samples []int16, blockCodec block.BlockCodec, sampleRate, segmentDurationSec float64) ([]byte, wire.Algo, error) {
+func EncodeInt16(samples []int16, blockCodec block.BlockCodec, sampleRate float64) ([]byte, wire.Algo, error) {
 	if block.IsAdaptive(blockCodec) {
 		mode := selectionMode(blockCodec)
-		profile := profileValuesForMode(samples, segment.SamplesForRate(sampleRate, segmentDurationSec), 2, mode)
-		result, err := encodeInt16AdaptiveEstimated(samples, sampleRate, segmentDurationSec, profile, mode, wire.AlgoNone, estimateScales{})
+		profile := profileValuesForMode(samples, segment.FrameSamples(sampleRate), 2, mode)
+		result, err := encodeInt16AdaptiveEstimated(samples, sampleRate, profile, mode, wire.AlgoNone, estimateScales{})
 		if err != nil {
 			return nil, 0, err
 		}
@@ -647,16 +677,7 @@ func EncodeInt16(samples []int16, blockCodec block.BlockCodec, sampleRate, segme
 	var candidates []pcmCandidate
 
 	if blockCodec != block.BlockCodecFLAC && blockCodec != block.BlockCodecWavPack {
-		segmentSize := segment.SamplesForRate(sampleRate, segmentDurationSec)
-		delta, err := deltabp.EncodeSegmentedInt16(samples, segmentSize)
-		if err != nil {
-			return nil, 0, err
-		}
-		p, a, err := block.Wrap(delta, wire.AlgoDeltaBitPack, blockCodec)
-		if err != nil {
-			return nil, 0, err
-		}
-		candidates = append(candidates, pcmCandidate{payload: p, algo: a})
+		return encodeWrappedDelta(samples, segment.FrameSamples(sampleRate), blockCodec)
 	}
 
 	if blockCodec == block.BlockCodecFLAC {
@@ -675,11 +696,11 @@ func EncodeInt16(samples []int16, blockCodec block.BlockCodec, sampleRate, segme
 
 // EncodeInt32 在启用的 int32 候选中选择 payload 最短的一种。
 // EEGDB 的 INT24 在线协议和 SSTable 中用 int32 承载，编码策略与 int16 类似。
-func EncodeInt32(samples []int32, blockCodec block.BlockCodec, sampleRate, segmentDurationSec float64) ([]byte, wire.Algo, error) {
+func EncodeInt32(samples []int32, blockCodec block.BlockCodec, sampleRate float64) ([]byte, wire.Algo, error) {
 	if block.IsAdaptive(blockCodec) {
 		mode := selectionMode(blockCodec)
-		profile := profileValuesForMode(samples, segment.SamplesForRate(sampleRate, segmentDurationSec), 3, mode)
-		result, err := encodeInt32AdaptiveEstimated(samples, sampleRate, segmentDurationSec, profile, mode, wire.AlgoNone, estimateScales{})
+		profile := profileValuesForMode(samples, segment.FrameSamples(sampleRate), 3, mode)
+		result, err := encodeInt32AdaptiveEstimated(samples, sampleRate, profile, mode, wire.AlgoNone, estimateScales{})
 		if err != nil {
 			return nil, 0, err
 		}
@@ -689,16 +710,7 @@ func EncodeInt32(samples []int32, blockCodec block.BlockCodec, sampleRate, segme
 	var candidates []pcmCandidate
 
 	if blockCodec != block.BlockCodecFLAC && blockCodec != block.BlockCodecWavPack {
-		segmentSize := segment.SamplesForRate(sampleRate, segmentDurationSec)
-		delta, err := deltabp.EncodeSegmentedInt32(samples, segmentSize)
-		if err != nil {
-			return nil, 0, err
-		}
-		p, a, err := block.Wrap(delta, wire.AlgoDeltaBitPack, blockCodec)
-		if err != nil {
-			return nil, 0, err
-		}
-		candidates = append(candidates, pcmCandidate{payload: p, algo: a})
+		return encodeWrappedDelta(samples, segment.FrameSamples(sampleRate), blockCodec)
 	}
 
 	if blockCodec == block.BlockCodecFLAC {

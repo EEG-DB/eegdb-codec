@@ -14,7 +14,7 @@ func TestSegmentedInt16RoundTrip(t *testing.T) {
 	for i := 1; i < len(samples); i++ {
 		samples[i] = samples[i-1] + int16((i%5)-2)
 	}
-	enc, err := EncodeSegmentedInt16(samples, 250)
+	enc, err := Uniform(samples, 250)
 	require.NoError(t, err)
 	assert.True(t, segment.IsDeltaPayload(enc))
 
@@ -28,7 +28,7 @@ func TestSegmentedInt32RoundTrip(t *testing.T) {
 	for i := range samples {
 		samples[i] = int32(i * 3)
 	}
-	enc, err := EncodeSegmentedInt32(samples, 250)
+	enc, err := Uniform(samples, 250)
 	require.NoError(t, err)
 	assert.True(t, segment.IsDeltaPayload(enc))
 
@@ -43,7 +43,7 @@ func TestSegmentedInt16RangeDecodeSkipsSegments(t *testing.T) {
 	for i := range samples {
 		samples[i] = int16(i)
 	}
-	enc, err := EncodeSegmentedInt16(samples, seg)
+	enc, err := Uniform(samples, seg)
 	require.NoError(t, err)
 
 	full, err := DecodeSegmentedInt16Range(enc, len(samples), 0, len(samples))
@@ -68,19 +68,19 @@ func TestSegmentedSizeCountsPaddingAndINT24Warmups(t *testing.T) {
 	x := []int16{0, 0, 0, 1, 2, 3, 32767, -32768, 1, 1, 1}
 	y := []int32{-8388608, 8388607, 3, 4, 3, 3, 3, 1, 1}
 	for _, n := range []int{0, 1, 2, 3, 4, 9, 11, 12} {
-		b, err := EncodeSegmentedInt16(x, n)
+		b, err := Uniform(x, n)
 		require.NoError(t, err)
-		require.Equal(t, len(b), SegmentedSize(x, n))
-		b, err = EncodeSegmentedInt32(y, n)
+		require.Equal(t, len(b), analyze(x, n, 1, nil))
+		b, err = Uniform(y, n)
 		require.NoError(t, err)
-		require.Equal(t, len(b), SegmentedSize(y, n))
+		require.Equal(t, len(b), analyze(y, n, 1, nil))
 	}
 }
 
 func TestSegmentCountsAndTrailingData(t *testing.T) {
-	a, err := EncodeSegmentedInt16([]int16{1, 2, 3, 4, 5, 6, 7, 8}, 4)
+	a, err := Uniform([]int16{1, 2, 3, 4, 5, 6, 7, 8}, 4)
 	require.NoError(t, err)
-	b, err := EncodeSegmentedInt32([]int32{1, 2, 3, 4, 5, 6, 7, 8}, 4)
+	b, err := Uniform([]int32{1, 2, 3, 4, 5, 6, 7, 8}, 4)
 	require.NoError(t, err)
 	for _, n := range []int{7, 9} {
 		_, err = DecodeSegmentedInt16(a, n)
@@ -98,7 +98,7 @@ func TestSegmentCountsAndTrailingData(t *testing.T) {
 func TestDeltaRangeAcrossWideSeeds(t *testing.T) {
 	x := []int32{-1 << 31, 1<<31 - 1, -9, 0, 1, 1, 1, -3, 1 << 30, 17, 19}
 	for _, size := range []int{3, 5, len(x)} {
-		b, err := EncodeSegmentedInt32(x, size)
+		b, err := Uniform(x, size)
 		require.NoError(t, err)
 		for i := range x {
 			for j := i + 1; j <= len(x); j++ {

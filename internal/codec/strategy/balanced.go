@@ -11,13 +11,13 @@ const maxExactDeltaSamples = 16384
 
 // Refine only admitted candidates. This keeps the cold comparison set stable
 // and keeps the additional work off the cache-hit path.
-func refinePCMEstimates[T int16 | int32](samples []T, segmentSize, partitions int, p SignalProfile, estimates []payloadEstimate, delta *deltabp.Plan[T]) {
+func refinePCMEstimates[T int16 | int32](samples []T, partitions int, p SignalProfile, estimates []payloadEstimate, delta *deltabp.Plan[T]) {
 	n := len(samples)
 	for i, e := range estimates {
 		switch e.algo {
 		case wire.AlgoDeltaBitPack:
 			if n <= maxExactDeltaSamples {
-				size := deltabp.Analyze(samples, segmentSize, delta)
+				size := deltabp.Analyze(samples, delta)
 				estimates[i].exact = !balancedDeltaMayBenefit(p, size)
 				// Smooth deltas need not repeat byte patterns. Preserve the
 				// discount for repeated deltas or very low curvature.
@@ -47,7 +47,7 @@ func pcmEstimates[T int16 | int32](buf *pcmCandidates, x []T, segmentSize, width
 	if mode != SelectionFast && len(x) >= minPredictiveSamples {
 		parts := lpcrice.PartitionCount(x)
 		estimates = appendIfCompetitive(estimates, wire.AlgoLPCRice, estimateLPCPayload(p, len(x), parts), len(x)*width, 1050)
-		refinePCMEstimates(x, segmentSize, parts, p, estimates, delta)
+		refinePCMEstimates(x, parts, p, estimates, delta)
 	}
 	if scales == (estimateScales{}) {
 		return filterEstimatesForMode(estimates, mode)
@@ -57,7 +57,7 @@ func pcmEstimates[T int16 | int32](buf *pcmCandidates, x []T, segmentSize, width
 
 // EstimateBalancedPCM returns the smallest predicted cold payload among
 // admitted families, without allocating encoder plans or encoding the data.
-func EstimateBalancedPCM[T int16 | int32](x []T, rate, seconds float64) (wire.Algo, int) {
+func EstimateBalancedPCM[T int16 | int32](x []T, rate float64) (wire.Algo, int) {
 	if len(x) == 0 {
 		return wire.AlgoNone, 0
 	}
@@ -65,7 +65,7 @@ func EstimateBalancedPCM[T int16 | int32](x []T, rate, seconds float64) (wire.Al
 	if _, ok := any(x).([]int32); ok {
 		width = 3
 	}
-	size := segment.SamplesForRate(rate, seconds)
+	size := segment.FrameSamples(rate)
 	p := profileValuesForMode(x, size, width, SelectionBalanced)
 	estimates := pcmEstimates(new(pcmCandidates), x, size, width, p, SelectionBalanced, estimateScales{}, nil)
 	best := estimates[0]

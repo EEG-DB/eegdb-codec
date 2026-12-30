@@ -109,7 +109,7 @@ func auditChannel[T int16 | int32](b *testing.B, in input, x []T, decode func([]
 			}
 			last = start
 			samples := x[start : start+n]
-			a, err := strategy.AuditEstimates(samples, in.rate, 1, strategy.SelectionBalanced)
+			a, err := strategy.AuditEstimates(samples, in.rate, strategy.SelectionBalanced)
 			if err != nil {
 				b.Fatalf("%s start=%d n=%d: %v", in.name, start, n, err)
 			}
@@ -151,14 +151,14 @@ func TestAuditMatchesColdSelector(t *testing.T) {
 	for _, in := range inputs(t) {
 		switch x := in.values.(type) {
 		case []int16:
-			s := codec.NewAdaptiveSelector(1, codec.BlockCodecBalanced)
+			s := codec.NewAdaptiveSelector(codec.BlockCodecBalanced)
 			selected, err := s.EncodeInt16(0, x, in.rate)
 			if err != nil {
 				t.Fatal(err)
 			}
 			compareCold(t, x, in.rate, selected)
 		case []int32:
-			s := codec.NewAdaptiveSelector(1, codec.BlockCodecBalanced)
+			s := codec.NewAdaptiveSelector(codec.BlockCodecBalanced)
 			selected, err := s.EncodeInt24(0, x, in.rate)
 			if err != nil {
 				t.Fatal(err)
@@ -169,11 +169,11 @@ func TestAuditMatchesColdSelector(t *testing.T) {
 }
 
 func compareCold[T int16 | int32](t *testing.T, x []T, rate float64, winner codec.AdaptiveEncoding) {
-	a, err := strategy.AuditEstimates(x, rate, 1, strategy.SelectionBalanced)
+	a, err := strategy.AuditEstimates(x, rate, strategy.SelectionBalanced)
 	if err != nil {
 		t.Fatal(err)
 	}
-	family, size := codec.EstimateBalancedPCM(x, rate, 1)
+	family, size := codec.EstimateBalancedPCM(x, rate)
 	best := a.Candidates[0]
 	for _, c := range a.Candidates[1:] {
 		if c.Estimated < best.Estimated {

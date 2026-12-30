@@ -263,7 +263,7 @@ func integerizeLossy(samples []float64, maxAbsError float64, storedPrecision fun
 	return 0, 0, nil, false, fmt.Errorf("uvq: samples cannot be integerized within maximum absolute error %v and int24 range", maxAbsError)
 }
 
-func EncodeFloat32IntegerizedExact(samples []float32, step, offset float64, blockCodec block.BlockCodec, sampleRate, segmentDurationSec float64) ([]byte, uint8, error) {
+func EncodeFloat32IntegerizedExact(samples []float32, step, offset float64, blockCodec block.BlockCodec, sampleRate float64) ([]byte, uint8, error) {
 	if len(samples) == 0 {
 		return nil, 0, fmt.Errorf("uvq: empty samples")
 	}
@@ -271,10 +271,10 @@ func EncodeFloat32IntegerizedExact(samples []float32, step, offset float64, bloc
 	if err != nil {
 		return nil, 0, err
 	}
-	return encodeIntegerizedInts(bits, i16, i32, step, offset, uvqFlagExact, blockCodec, sampleRate, segmentDurationSec)
+	return encodeIntegerizedInts(bits, i16, i32, step, offset, uvqFlagExact, blockCodec, sampleRate)
 }
 
-func EncodeFloat64IntegerizedExact(samples []float64, step, offset float64, blockCodec block.BlockCodec, sampleRate, segmentDurationSec float64) ([]byte, uint8, error) {
+func EncodeFloat64IntegerizedExact(samples []float64, step, offset float64, blockCodec block.BlockCodec, sampleRate float64) ([]byte, uint8, error) {
 	if len(samples) == 0 {
 		return nil, 0, fmt.Errorf("uvq: empty samples")
 	}
@@ -282,27 +282,27 @@ func EncodeFloat64IntegerizedExact(samples []float64, step, offset float64, bloc
 	if err != nil {
 		return nil, 0, err
 	}
-	return encodeIntegerizedInts(bits, i16, i32, step, offset, uvqFlagExact, blockCodec, sampleRate, segmentDurationSec)
+	return encodeIntegerizedInts(bits, i16, i32, step, offset, uvqFlagExact, blockCodec, sampleRate)
 }
 
-func EncodeFloat32IntegerizedLossy(samples []float32, maxAbsError float64, blockCodec block.BlockCodec, sampleRate, segmentDurationSec float64) ([]byte, uint8, error) {
+func EncodeFloat32IntegerizedLossy(samples []float32, maxAbsError float64, blockCodec block.BlockCodec, sampleRate float64) ([]byte, uint8, error) {
 	step, offset, bits, i16, i32, err := IntegerizeFloat32Lossy(samples, maxAbsError)
 	if err != nil {
 		return nil, 0, err
 	}
-	return encodeIntegerizedInts(bits, i16, i32, step, offset, 0, blockCodec, sampleRate, segmentDurationSec)
+	return encodeIntegerizedInts(bits, i16, i32, step, offset, 0, blockCodec, sampleRate)
 }
 
-func EncodeFloat64IntegerizedLossy(samples []float64, maxAbsError float64, blockCodec block.BlockCodec, sampleRate, segmentDurationSec float64) ([]byte, uint8, error) {
+func EncodeFloat64IntegerizedLossy(samples []float64, maxAbsError float64, blockCodec block.BlockCodec, sampleRate float64) ([]byte, uint8, error) {
 	step, offset, bits, i16, i32, err := IntegerizeFloat64Lossy(samples, maxAbsError)
 	if err != nil {
 		return nil, 0, err
 	}
-	return encodeIntegerizedInts(bits, i16, i32, step, offset, 0, blockCodec, sampleRate, segmentDurationSec)
+	return encodeIntegerizedInts(bits, i16, i32, step, offset, 0, blockCodec, sampleRate)
 }
 
 // EncodeFloat32Quantized lossily compresses float32 by fixed-step quantize to int16/int24 PCM codecs.
-func EncodeFloat32Quantized(samples []float32, stepPhys float64, blockCodec block.BlockCodec, sampleRate, segmentDurationSec float64) ([]byte, uint8, error) {
+func EncodeFloat32Quantized(samples []float32, stepPhys float64, blockCodec block.BlockCodec, sampleRate float64) ([]byte, uint8, error) {
 	if len(samples) == 0 {
 		return nil, 0, fmt.Errorf("uvq: empty samples")
 	}
@@ -310,12 +310,12 @@ func EncodeFloat32Quantized(samples []float32, stepPhys float64, blockCodec bloc
 	if err != nil {
 		return nil, 0, err
 	}
-	return encodeIntegerizedInts(bits, i16, i32, stepPhys, 0, 0, blockCodec, sampleRate, segmentDurationSec)
+	return encodeIntegerizedInts(bits, i16, i32, stepPhys, 0, 0, blockCodec, sampleRate)
 }
 
 // EncodeFloat64Quantized lossily compresses FLOAT64 using the same portable
 // UVQ2 payload. The destination data type determines reconstruction precision.
-func EncodeFloat64Quantized(samples []float64, stepPhys float64, blockCodec block.BlockCodec, sampleRate, segmentDurationSec float64) ([]byte, uint8, error) {
+func EncodeFloat64Quantized(samples []float64, stepPhys float64, blockCodec block.BlockCodec, sampleRate float64) ([]byte, uint8, error) {
 	if len(samples) == 0 {
 		return nil, 0, fmt.Errorf("uvq: empty samples")
 	}
@@ -323,17 +323,17 @@ func EncodeFloat64Quantized(samples []float64, stepPhys float64, blockCodec bloc
 	if err != nil {
 		return nil, 0, err
 	}
-	return encodeIntegerizedInts(bits, i16, i32, stepPhys, 0, 0, blockCodec, sampleRate, segmentDurationSec)
+	return encodeIntegerizedInts(bits, i16, i32, stepPhys, 0, 0, blockCodec, sampleRate)
 }
 
-func encodeIntegerizedInts(bits int, i16 []int16, i32 []int32, stepPhys, offset float64, flags byte, blockCodec block.BlockCodec, sampleRate, segmentDurationSec float64) ([]byte, uint8, error) {
+func encodeIntegerizedInts(bits int, i16 []int16, i32 []int32, stepPhys, offset float64, flags byte, blockCodec block.BlockCodec, sampleRate float64) ([]byte, uint8, error) {
 	var inner []byte
 	var innerAlgo wire.Algo
 	var err error
 	if bits == 16 {
-		inner, innerAlgo, err = strategy.EncodeInt16(i16, blockCodec, sampleRate, segmentDurationSec)
+		inner, innerAlgo, err = strategy.EncodeInt16(i16, blockCodec, sampleRate)
 	} else {
-		inner, innerAlgo, err = strategy.EncodeInt32(i32, blockCodec, sampleRate, segmentDurationSec)
+		inner, innerAlgo, err = strategy.EncodeInt32(i32, blockCodec, sampleRate)
 	}
 	if err != nil {
 		return nil, 0, err
