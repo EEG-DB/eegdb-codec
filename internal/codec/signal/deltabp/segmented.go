@@ -63,10 +63,33 @@ func DecodeSegmentedInt32Range(data []byte, numSamples, start, end int) ([]int32
 // Validate the complete framing even on short reads. Only intersecting
 // segments need delta reconstruction. Segment padding rounds up to bytes.
 func decodeRange[T int16 | int32](data []byte, total, start, end, header int, maxWidth byte) ([]T, error) {
+	return scan[T](data, total, start, end, header, maxWidth, nil, nil)
+}
+
+func NewDirectory(data []byte, n int, is24 bool) (segment.Directory, error) {
+	var d segment.Directory
+	header, width := 3, byte(17)
+	if is24 {
+		header, width = 5, 33
+	}
+	_, err := scan[int32](data, n, 0, 0, header, width, nil, &d)
+	return d, err
+}
+
+func ReadIndexed[T int16 | int32](data []byte, n, start, end int, d segment.Directory) ([]T, error) {
+	header, width := 3, byte(17)
+	if _, ok := any(T(0)).(int32); ok {
+		header, width = 5, 33
+	}
+	return scan[T](data, n, start, end, header, width, d, nil)
+}
+
+func scan[T int16 | int32](data []byte, total, start, end, header int, maxWidth byte, dir segment.Directory, build *segment.Directory) ([]T, error) {
+	original := data
 	if start < 0 || start > end || end > total {
 		return nil, fmt.Errorf("invalid sample range [%d:%d) for %d samples", start, end, total)
 	}
-	if start == end && (total > 0 || len(data) == 0) {
+	if build == nil && start == end && (total > 0 || len(data) == 0) {
 		return nil, nil
 	}
 	segmented := segment.IsDeltaPayload(data)
@@ -80,7 +103,18 @@ func decodeRange[T int16 | int32](data []byte, total, start, end, header int, ma
 	}
 	var out []T
 	pos := 0
-	for i := 0; i < count; i++ {
+	stride := segment.DirectoryStride(count)
+	first := 0
+	if len(dir) > 0 {
+		first = dir.Find(start)
+		pos = dir[first].Sample
+		data = original[dir[first].Offset:]
+	}
+	for i := first * stride; i < count; i++ {
+		if build != nil && i%stride == 0 {
+			*build = append(*build, segment.Boundary{Sample: pos, Offset: len(original) - len(data)})
+		}
+
 		n := total
 		if segmented {
 			if len(data) < 4 {
@@ -127,6 +161,9 @@ func decodeRange[T int16 | int32](data []byte, total, start, end, header int, ma
 		}
 		data = data[size:]
 		pos += n
+		if len(dir) > 0 && pos >= end {
+			return out, nil
+		}
 	}
 	if pos != total || len(data) != 0 || len(out) != end-start {
 		return nil, fmt.Errorf("delta framing mismatch: decoded %d of %d samples, %d trailing bytes", pos, total, len(data))

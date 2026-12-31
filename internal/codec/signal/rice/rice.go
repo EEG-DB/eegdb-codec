@@ -787,6 +787,19 @@ func partitionCostFromSum(values []uint64, sum uint64, maxK uint8, limit uint64)
 
 // ReadCode decodes a unary quotient and k low bits from this partition.
 func (br *BitReader) ReadCode(k uint8) (uint64, error) {
+	// Most unary prefixes and remainders fit in the buffered word.
+	zeros := uint8(bits.TrailingZeros64(br.word))
+	if zeros < br.n && k < br.n-zeros {
+		rem := br.word >> (zeros + 1)
+		used := zeros + 1 + k
+		br.word >>= used
+		br.n -= used
+		return uint64(zeros)<<k | rem&((uint64(1)<<k)-1), nil
+	}
+	return br.readAcrossWords(k)
+}
+
+func (br *BitReader) readAcrossWords(k uint8) (uint64, error) {
 	var q uint64
 	for br.word == 0 {
 		q += uint64(br.n)
@@ -853,19 +866,34 @@ func (r *BitReader) refill() bool {
 // Competition retains the exact best layout while the analyzer reuses its
 // scratch for the next candidate. Only the winner emits a bitstream.
 type Competition struct {
+	penalty  int
 	analyzer riceAnalyzer
 	best     riceEncodingPlan
 }
 
-func (c *Competition) Reset() { c.best.size = 0 }
+func (c *Competition) Reset() { c.best.size, c.penalty = 0, 0 }
 
 func (c *Competition) Consider(samples []int32) (bool, error) {
-	plan, err := c.analyzer.prepareLimited(samples, 31, c.best.size)
+	return c.ConsiderWithPenalty(samples, 0)
+}
+
+// ConsiderWithPenalty prices extra decode work in bytes without changing
+// the winning payload or the size passed to the bit writer.
+func (c *Competition) ConsiderWithPenalty(samples []int32, penalty int) (bool, error) {
+	limit := 0
+	if c.best.size != 0 {
+		limit = c.best.size + c.penalty - penalty
+		if limit <= 0 {
+			return false, nil
+		}
+	}
+	plan, err := c.analyzer.prepareLimited(samples, 31, limit)
 	if err != nil || plan.size == 0 {
 		return false, err
 	}
 	plan.partitions = append(c.best.partitions[:0], plan.partitions...)
 	c.best = plan
+	c.penalty = penalty
 	return true, nil
 }
 

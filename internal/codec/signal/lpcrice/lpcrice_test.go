@@ -694,3 +694,33 @@ func TestAutocorrelationPreservesLagOrder(t *testing.T) {
 		}
 	}
 }
+
+func TestResidualsMatchScalarPrediction(t *testing.T) {
+	rng := rand.New(rand.NewSource(123))
+	x := make([]int32, 2048)
+	for i := range x {
+		x[i] = int32(rng.Uint32())
+	}
+	copy(x, []int32{math.MinInt32, math.MaxInt32, -1, 1, 0})
+	for _, bias := range []int32{0, math.MinInt32, math.MaxInt32} {
+		centered := centerSamples(x, bias, nil)
+		for order := 1; order <= 12; order++ {
+			c := make([]int16, order)
+			for j := range c {
+				c[j] = int16(rng.Uint32())
+			}
+			if order == 1 {
+				c[0] = 1 << (lpcCoefficientShift - 1)
+			}
+			got := make([]uint64, len(x)-order)
+			fillResiduals(got, centered, c)
+			for i, v := range got {
+				j := i + order
+				want := zigZagEncode(int64(x[j]) - predict(x, j, bias, c))
+				if v != want {
+					t.Fatalf("bias=%d order=%d sample=%d got %d want %d", bias, order, j, v, want)
+				}
+			}
+		}
+	}
+}

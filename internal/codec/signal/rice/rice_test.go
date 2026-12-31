@@ -698,3 +698,23 @@ func TestDecodeInt32RangeIntoReusesCapacity(t *testing.T) {
 	require.Equal(t, x, full)
 	require.Equal(t, x[200:712], got)
 }
+
+func TestCompetitionPricesReadDependencies(t *testing.T) {
+	var c Competition
+	x := make([]int32, 512)
+	for i := range x {
+		x[i] = int32(i % 7)
+	}
+	ok, err := c.ConsiderWithPenalty(x, 4)
+	require.NoError(t, err)
+	require.True(t, ok)
+	ok, err = c.ConsiderWithPenalty(x, 8)
+	require.NoError(t, err)
+	require.False(t, ok)
+	ok, err = c.Consider(x)
+	require.NoError(t, err)
+	require.True(t, ok)
+	got, err := DecodePredictiveRiceInt32Range(c.Encode(x), len(x), 0, len(x))
+	require.NoError(t, err)
+	require.Equal(t, x, got)
+}

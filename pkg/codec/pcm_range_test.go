@@ -4,6 +4,8 @@ import (
 	"testing"
 
 	"github.com/EEG-DB/eegdb-codec/internal/codec/signal/columnar"
+	"github.com/EEG-DB/eegdb-codec/internal/codec/signal/deltabp"
+	"github.com/EEG-DB/eegdb-codec/internal/codec/signal/lpcrice"
 	"github.com/EEG-DB/eegdb-codec/internal/codec/signal/rice"
 	"github.com/EEG-DB/eegdb-codec/pkg/wire"
 	"github.com/stretchr/testify/require"
@@ -20,7 +22,19 @@ func TestPCMRangeIndex(t *testing.T) {
 	require.NoError(t, e)
 	b, e := rice.EncodePredictiveRiceInt32(y)
 	require.NoError(t, e)
-	for _, method := range []wire.Algo{wire.AlgoPredictiveRice, wire.AlgoColumnar} {
+	for _, method := range []wire.Algo{wire.AlgoPredictiveRice, wire.AlgoColumnar, wire.AlgoLPCRice, wire.AlgoDeltaBitPack} {
+		if method == wire.AlgoLPCRice {
+			a, e = lpcrice.EncodeInt16(x)
+			require.NoError(t, e)
+			b, e = lpcrice.EncodeInt32(y)
+			require.NoError(t, e)
+		}
+		if method == wire.AlgoDeltaBitPack {
+			a, e = deltabp.Uniform(x, 256)
+			require.NoError(t, e)
+			b, e = deltabp.Uniform(y, 256)
+			require.NoError(t, e)
+		}
 		if method == wire.AlgoColumnar {
 			a = columnar.RankedIfSmaller(x, 2*len(x))
 			b = columnar.RankedIfSmaller(y, 3*len(y))
@@ -68,4 +82,48 @@ func TestStoredBundleCRCIsReservedForMaintenance(t *testing.T) {
 	require.Equal(t, y[20:320], got[0])
 	_, err = ReadStoredRice[int16](data[:9], wire.AlgoMultiChannelRice, []int{1}, 20, 320)
 	require.Error(t, err)
+}
+
+// Measure steady-state seeks independently of the one-time directory build.
+func BenchmarkPCMDirectory(b *testing.B) {
+	x := make([]int32, 60000)
+	for i := range x {
+		x[i] = int32((i*31 + i*i%97) % 32767)
+	}
+	for _, method := range []wire.Algo{wire.AlgoLPCRice, wire.AlgoDeltaBitPack} {
+		var data []byte
+		var err error
+		if method == wire.AlgoLPCRice {
+			data, err = lpcrice.EncodeInt32(x)
+		} else {
+			data, err = deltabp.Uniform(x, 64)
+		}
+		require.NoError(b, err)
+		idx, err := NewPCMRangeIndex(data, wire.DataTypeADC_RAW_INT24, method, len(x))
+		require.NoError(b, err)
+		require.NotNil(b, idx)
+		for _, indexed := range []bool{false, true} {
+			name := "scan"
+			if indexed {
+				name = "indexed"
+			}
+			b.Run(method.String()+"/"+name, func(b *testing.B) {
+				b.ReportAllocs()
+				i := 0
+				for b.Loop() {
+					i = (i + 997) % (len(x) - 256)
+					var got []int32
+					var e error
+					if indexed {
+						got, e = idx.ReadInt24(i, i+256)
+					} else {
+						got, e = DecodeInt32SamplesRange(data, method, len(x), i, i+256)
+					}
+					if e != nil || len(got) != 256 || got[255] != x[i+255] {
+						b.Fatal("bad range", e)
+					}
+				}
+			})
+		}
+	}
 }

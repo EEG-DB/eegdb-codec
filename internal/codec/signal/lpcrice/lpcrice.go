@@ -7,6 +7,7 @@ import (
 	"slices"
 	"sync"
 
+	"github.com/EEG-DB/eegdb-codec/internal/codec/segment"
 	"github.com/EEG-DB/eegdb-codec/internal/codec/signal/rice"
 )
 
@@ -360,10 +361,10 @@ func prepareWithPlan[T int16 | int32](samples []T, maxK uint8, plan *Plan) (*Pre
 		if buffers != nil {
 			model, scratch = buffers.model[:], buffers.baseline[:]
 		}
-		candidate := makeCandidateCentered(part, centered, bias, coefficients, maxK, model)
+		candidate := makeCandidateCentered(centered, bias, coefficients, maxK, model)
 		// A unity first-order model is already the baseline.
 		if len(coefficients) != 1 || coefficients[0] != 1<<lpcCoefficientShift {
-			baseline := makeCandidateCentered(part, centered, bias, []int16{1 << lpcCoefficientShift}, maxK, scratch)
+			baseline := makeCandidateCentered(centered, bias, []int16{1 << lpcCoefficientShift}, maxK, scratch)
 			if baseline.order*6+int((baseline.bitCost+7)/8) < candidate.order*6+int((candidate.bitCost+7)/8) {
 				scratch, candidate = candidate.residuals, baseline
 			} else {
@@ -497,7 +498,7 @@ func choosePartitionWithScratch(samples []int32, maxK uint8, scratch *[]uint64) 
 	bias := partitionMean(samples)
 	var centeredBuffer [lpcRiceLargePartitionSize]int64
 	centered := centerSamples(samples, bias, centeredBuffer[:])
-	best := makeCandidateCentered(samples, centered, bias, []int16{1 << lpcCoefficientShift}, maxK, nil)
+	best := makeCandidateCentered(centered, bias, []int16{1 << lpcCoefficientShift}, maxK, nil)
 	maxOrder := min(lpcOrders[len(lpcOrders)-1], len(samples)-1)
 	autocorrelation := partitionAutocorrelationCentered(centered, maxOrder)
 	var recursion coefficientRecursion
@@ -512,7 +513,7 @@ func choosePartitionWithScratch(samples []int32, maxK uint8, scratch *[]uint64) 
 		if !ok {
 			continue // Quantization failure at this order need not invalidate later orders.
 		}
-		candidate := makeCandidateCentered(samples, centered, bias, coefficients, maxK, *scratch)
+		candidate := makeCandidateCentered(centered, bias, coefficients, maxK, *scratch)
 		bestBytes := best.order*6 + int((best.bitCost+7)/8)
 		candidateBytes := candidate.order*6 + int((candidate.bitCost+7)/8)
 		if candidateBytes < bestBytes {
@@ -531,21 +532,18 @@ func makeCandidate(samples []int32, bias int32, coefficients []int16, maxK uint8
 
 func makeCandidateInto(samples []int32, bias int32, coefficients []int16, maxK uint8, residuals []uint64) partitionEncoding {
 	var buffer [lpcRiceLargePartitionSize]int64
-	return makeCandidateCentered(samples, centerSamples(samples, bias, buffer[:]), bias, coefficients, maxK, residuals)
+	return makeCandidateCentered(centerSamples(samples, bias, buffer[:]), bias, coefficients, maxK, residuals)
 }
 
-func makeCandidateCentered[T int16 | int32](samples []T, centered []int64, bias int32, coefficients []int16, maxK uint8, residuals []uint64) partitionEncoding {
+func makeCandidateCentered(centered []int64, bias int32, coefficients []int16, maxK uint8, residuals []uint64) partitionEncoding {
 	order := len(coefficients)
-	count := len(samples) - order
+	count := len(centered) - order
 	if cap(residuals) < count {
-		residuals = make([]uint64, 0, count)
+		residuals = make([]uint64, count)
 	} else {
-		residuals = residuals[:0]
+		residuals = residuals[:count]
 	}
-	for i := order; i < len(samples); i++ {
-		prediction := predictCentered(centered, i, bias, coefficients)
-		residuals = append(residuals, zigZagEncode(int64(samples[i])-prediction))
-	}
+	fillResiduals(residuals, centered, coefficients)
 	k, bitCost := chooseKAndBitCost(residuals, maxK)
 	return partitionEncoding{
 		order:        order,
@@ -555,6 +553,76 @@ func makeCandidateCentered[T int16 | int32](samples []T, centered []int64, bias 
 		residuals:    residuals,
 		bitCost:      bitCost,
 	}
+}
+
+// Both samples and predictors are relative to the same bias. Dispatch once
+// per partition so the inner dot products have a constant length.
+func fillResiduals(dst []uint64, x []int64, c []int16) {
+	switch len(c) {
+	case 1:
+		for i := range dst {
+			_ = x[i+1]
+			sum := int64(c[0]) * x[i]
+			dst[i] = zigZagEncode(x[i+1] - roundPrediction(sum))
+		}
+	case 2:
+		for i := range dst {
+			_ = x[i+2]
+			sum := int64(c[0])*x[i+1] +
+				int64(c[1])*x[i]
+			dst[i] = zigZagEncode(x[i+2] - roundPrediction(sum))
+		}
+	case 4:
+		for i := range dst {
+			_ = x[i+4]
+			sum := int64(c[0])*x[i+3] +
+				int64(c[1])*x[i+2] +
+				int64(c[2])*x[i+1] +
+				int64(c[3])*x[i]
+			dst[i] = zigZagEncode(x[i+4] - roundPrediction(sum))
+		}
+	case 8:
+		for i := range dst {
+			_ = x[i+8]
+			sum := int64(c[0])*x[i+7] +
+				int64(c[1])*x[i+6] +
+				int64(c[2])*x[i+5] +
+				int64(c[3])*x[i+4] +
+				int64(c[4])*x[i+3] +
+				int64(c[5])*x[i+2] +
+				int64(c[6])*x[i+1] +
+				int64(c[7])*x[i]
+			dst[i] = zigZagEncode(x[i+8] - roundPrediction(sum))
+		}
+	case 12:
+		for i := range dst {
+			_ = x[i+12]
+			sum := int64(c[0])*x[i+11] +
+				int64(c[1])*x[i+10] +
+				int64(c[2])*x[i+9] +
+				int64(c[3])*x[i+8] +
+				int64(c[4])*x[i+7] +
+				int64(c[5])*x[i+6] +
+				int64(c[6])*x[i+5] +
+				int64(c[7])*x[i+4] +
+				int64(c[8])*x[i+3] +
+				int64(c[9])*x[i+2] +
+				int64(c[10])*x[i+1] +
+				int64(c[11])*x[i]
+			dst[i] = zigZagEncode(x[i+12] - roundPrediction(sum))
+		}
+	default:
+		for i := range dst {
+			j := i + len(c)
+			dst[i] = zigZagEncode(x[j] - predictCentered(x, j, 0, c))
+		}
+	}
+}
+
+// Arithmetic right shift rounds down. Subtract one for negative sums
+// so ties round away from zero, matching the decoder.
+func roundPrediction(sum int64) int64 {
+	return (sum + (1 << (lpcCoefficientShift - 1)) + (sum >> 63)) >> lpcCoefficientShift
 }
 
 func partitionMean[T int16 | int32](samples []T) int32 {
@@ -676,20 +744,64 @@ func predict(samples []int32, index int, bias int32, coefficients []int16) int64
 }
 
 func predictCentered(centered []int64, index int, bias int32, coefficients []int16) int64 {
+	h := centered[index-len(coefficients) : index]
 	var sum int64
-	for j, coefficient := range coefficients {
-		sum += int64(coefficient) * centered[index-1-j]
+	switch len(coefficients) {
+	case 1:
+		sum = int64(coefficients[0]) * h[0]
+	case 2:
+		sum = int64(coefficients[0])*h[1] +
+			int64(coefficients[1])*h[0]
+	case 4:
+		sum = int64(coefficients[0])*h[3] +
+			int64(coefficients[1])*h[2] +
+			int64(coefficients[2])*h[1] +
+			int64(coefficients[3])*h[0]
+	case 8:
+		sum = int64(coefficients[0])*h[7] +
+			int64(coefficients[1])*h[6] +
+			int64(coefficients[2])*h[5] +
+			int64(coefficients[3])*h[4] +
+			int64(coefficients[4])*h[3] +
+			int64(coefficients[5])*h[2] +
+			int64(coefficients[6])*h[1] +
+			int64(coefficients[7])*h[0]
+	case 12:
+		sum = int64(coefficients[0])*h[11] +
+			int64(coefficients[1])*h[10] +
+			int64(coefficients[2])*h[9] +
+			int64(coefficients[3])*h[8] +
+			int64(coefficients[4])*h[7] +
+			int64(coefficients[5])*h[6] +
+			int64(coefficients[6])*h[5] +
+			int64(coefficients[7])*h[4] +
+			int64(coefficients[8])*h[3] +
+			int64(coefficients[9])*h[2] +
+			int64(coefficients[10])*h[1] +
+			int64(coefficients[11])*h[0]
+	default:
+		for j, c := range coefficients {
+			sum += int64(c) * h[len(h)-1-j]
+		}
 	}
-	half := int64(1 << (lpcCoefficientShift - 1))
-	if sum >= 0 {
-		sum = (sum + half) >> lpcCoefficientShift
-	} else {
-		sum = -((-sum + half) >> lpcCoefficientShift)
-	}
-	return int64(bias) + sum
+	return int64(bias) + roundPrediction(sum)
 }
 
 func decodeRange[T int16 | int32](payload []byte, numSamples, start, end int) ([]T, error) {
+	return scan[T](payload, numSamples, start, end, nil, nil)
+}
+
+func NewDirectory(data []byte, n int) (segment.Directory, error) {
+	var d segment.Directory
+	_, err := scan[int32](data, n, 0, 0, nil, &d)
+	return d, err
+}
+
+func ReadIndexed[T int16 | int32](data []byte, n, start, end int, d segment.Directory) ([]T, error) {
+	return scan[T](data, n, start, end, d, nil)
+}
+
+func scan[T int16 | int32](payload []byte, numSamples, start, end int, dir segment.Directory, build *segment.Directory) ([]T, error) {
 	if start < 0 || end > numSamples || start > end {
 		return nil, fmt.Errorf("invalid sample range [%d:%d) for %d samples", start, end, numSamples)
 	}
@@ -712,7 +824,20 @@ func decodeRange[T int16 | int32](payload []byte, numSamples, start, end int) ([
 
 	out := make([]T, 0, end-start)
 	offset, sample := lpcHeaderSize, 0
-	for partition := 0; partition < parts; partition++ {
+	stride := segment.DirectoryStride(parts)
+	first := 0
+	if len(dir) > 0 {
+		if start == end {
+			return out, nil
+		}
+		first = dir.Find(start)
+		offset, sample = dir[first].Offset, dir[first].Sample
+	}
+	for partition := first * stride; partition < parts; partition++ {
+		if build != nil && partition%stride == 0 {
+			*build = append(*build, segment.Boundary{Sample: sample, Offset: offset})
+		}
+
 		if offset+lpcPartitionHeader > len(payload) {
 			return nil, fmt.Errorf("LPC-Rice partition header truncated")
 		}
@@ -779,6 +904,9 @@ func decodeRange[T int16 | int32](payload []byte, numSamples, start, end int) ([
 		}
 		offset += byteLen
 		sample = partitionEnd
+		if len(dir) > 0 && sample >= end {
+			return out, nil
+		}
 	}
 	if offset != len(payload) || sample != numSamples || len(out) != end-start {
 		return nil, fmt.Errorf("LPC-Rice payload length or sample count mismatch")

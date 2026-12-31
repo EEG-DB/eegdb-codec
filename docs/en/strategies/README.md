@@ -10,4 +10,4 @@ For admitted Delta candidates up to 16,384 samples, balanced refines segment wid
 
 After ranked encoding saves about 25% or more over the scalar candidate twice in a row, the adaptive selector can skip up to seven consecutive scalar trials. It resumes comparison early if the profile changes materially or ranked size drifts by more than about 12.5%.
 
-`NewPCMRangeIndex` indexes partitions in supported Rice and Columnar streams. It borrows the compressed bytes. Keep them immutable and valid for the lifetime of the index. The caller owns the returned samples.
+`NewPCMRangeIndex` indexes partitions in DeltaBitPack, LPC-Rice, Predictive Rice and Ranked Columnar streams. It borrows the compressed bytes. Keep them immutable and valid for the lifetime of the index. The caller owns the returned samples.

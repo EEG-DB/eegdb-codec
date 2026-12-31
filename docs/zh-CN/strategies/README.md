@@ -10,4 +10,4 @@ balanced 对至多 16,384 点的入围 Delta 候选细化分段位宽和字节�
 
 自适应选择器在排名编码连续两次比标量候选节省至少约 25% 后，最多连续 7 次跳过标量试编码。信号特征发生明显变化或排名编码体积偏离基准超过约 12.5% 时，提前恢复比较。
 
-`NewPCMRangeIndex` 为支持的 Rice 和 Columnar 数据建立分区索引。索引借用压缩字节，使用期间应保持输入只读且有效。返回的样本由调用方持有。
+`NewPCMRangeIndex` 为DeltaBitPack、LPC-Rice、Predictive Rice 和 Ranked Columnar 数据建立分区索引。索引借用压缩字节，使用期间应保持输入只读且有效。返回的样本由调用方持有。

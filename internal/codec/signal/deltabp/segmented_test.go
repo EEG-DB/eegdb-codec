@@ -110,3 +110,20 @@ func TestDeltaRangeAcrossWideSeeds(t *testing.T) {
 		}
 	}
 }
+
+func TestSparseDirectoryTail(t *testing.T) {
+	const n = 65539
+	samples := make([]int16, n)
+	for i := range samples {
+		samples[i] = int16(i * 97)
+	}
+	data, err := Uniform(samples, 1)
+	require.NoError(t, err)
+	dir, err := NewDirectory(data, n, false)
+	require.NoError(t, err)
+	require.LessOrEqual(t, len(dir), 65536)
+	require.Greater(t, len(dir), 1)
+	got, err := ReadIndexed[int16](data, n, n-6, n, dir)
+	require.NoError(t, err)
+	require.Equal(t, samples[n-6:], got)
+}

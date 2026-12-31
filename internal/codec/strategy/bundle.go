@@ -35,6 +35,9 @@ func graphSearchForMode(mode SelectionMode) multichannel.GraphSearch {
 	if mode == SelectionSmallest {
 		return multichannel.ArchiveGraph
 	}
+	if mode == SelectionBalanced {
+		return multichannel.RangeGraph
+	}
 	return multichannel.StandardGraph
 }
 

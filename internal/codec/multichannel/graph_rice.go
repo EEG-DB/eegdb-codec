@@ -60,6 +60,7 @@ type GraphSearch uint8
 const (
 	StandardGraph GraphSearch = iota
 	ArchiveGraph
+	RangeGraph
 )
 
 func (search GraphSearch) FrameSamples(rate float64) int {
@@ -170,7 +171,7 @@ func (enc *graphEncoder) appendFrame(dst []byte, channels [][]int32, channelIDs 
 	enc.winner = frameSlice(enc.winner, n)
 	residual, winner := enc.residual, enc.winner
 	archive := search == ArchiveGraph && nCh >= 3 && n >= 64
-	if archive {
+	if archive || search == RangeGraph {
 		enc.dependencies = frameSlice(enc.dependencies, nCh)
 	}
 	for ch := 0; ch < nCh; ch++ {
@@ -194,7 +195,13 @@ func (enc *graphEncoder) appendFrame(dst []byte, channels [][]int32, channelIDs 
 					residual[i] = src[i] - GraphScaleSample(ref[i], coeff)
 				}
 			}
-			improved, err := cost.Consider(residual)
+			// A random single-channel read must reconstruct every ancestor.
+			// Charge one bit per 16 samples for each additional stream.
+			penalty := 0
+			if search == RangeGraph {
+				penalty = enc.dependencies[parent].count() * ((n + 127) / 128)
+			}
+			improved, err := cost.ConsiderWithPenalty(residual, penalty)
 			if err != nil {
 				return err
 			}
@@ -209,7 +216,7 @@ func (enc *graphEncoder) appendFrame(dst []byte, channels [][]int32, channelIDs 
 
 		// Always try channel 0 as a global reference.
 		tryParentCoefficients := func(parent int) error {
-			if archive && enc.dependencies[parent].count() >= graphMaxDependencies {
+			if (archive || search == RangeGraph) && enc.dependencies[parent].count() >= graphMaxDependencies {
 				return nil
 			}
 			coeff, alternate := GraphFits(channels[ch], channels[parent], search)
@@ -260,11 +267,13 @@ func (enc *graphEncoder) appendFrame(dst []byte, channels [][]int32, channelIDs 
 		pos := len(dst)
 		dst = cost.AppendTo(dst, bestSamples)
 		size := uint32(len(dst) - pos)
-		if archive {
+		if archive || search == RangeGraph {
 			enc.dependencies[ch] = ownDependency(ch)
 			if bestParent != grrbNoParent {
 				enc.dependencies[ch] = enc.dependencies[ch].merge(enc.dependencies[bestParent])
 			}
+		}
+		if archive {
 			if size > math.MaxUint16 {
 				return nil, fmt.Errorf("grrb: archive stream exceeds size limit")
 			}
