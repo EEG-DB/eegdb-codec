@@ -727,15 +727,27 @@ func EncodeInt32(samples []int32, blockCodec block.BlockCodec, sampleRate float6
 	return pickSmallestCandidate(candidates)
 }
 
-// Keep the scalar selector history tied to its original candidates. An archive
-// challenger must also beat the measured winner on every cache hit.
+// Run the full archive competition on cold selections and periodic audits.
 func archiveInt16(samples []int16, mode SelectionMode, payload []byte, algo wire.Algo) ([]byte, wire.Algo) {
-	if mode == SelectionSmallest {
-		if smaller := adaptivepcm.ArchiveInt16IfSmaller(samples, len(payload)); smaller != nil {
-			payload, algo = smaller, wire.AlgoAdaptivePCM
+	if mode != SelectionSmallest {
+		return refineResidual(samples, mode, payload, algo)
+	}
+	// Price ordered levels first. A strong dictionary bounds every
+	// subsequent archive frame. Preserve the archive winner on a tie.
+	limit := len(payload)
+	if ranked := columnar.RankedIfSmaller(samples, limit); ranked != nil {
+		payload, algo = ranked, wire.AlgoColumnar
+		limit = len(ranked) + 1
+	}
+	if smaller := adaptivepcm.ArchiveInt16IfSmaller(samples, limit); smaller != nil {
+		payload, algo = smaller, wire.AlgoAdaptivePCM
+	}
+	if len(payload) > 20 {
+		if smaller := rans.EncodeIfSmaller(samples, len(payload)); smaller != nil {
+			return smaller, wire.AlgoRANS
 		}
 	}
-	return refineResidual(samples, mode, payload, algo)
+	return payload, algo
 }
 
 // Compete with the actual scalar winner, including on a selector cache hit.

@@ -237,6 +237,10 @@ func flacChannelsForCount(n int) frame.Channels {
 
 // ParseMCFB parses and validates an MCFB blob.
 func ParseMCFB(data []byte) (MCFBHeader, error) {
+	return parseMCFB(data, true)
+}
+
+func parseMCFB(data []byte, verify bool) (MCFBHeader, error) {
 	if len(data) < mcfbHeaderFixedSize+8 {
 		return MCFBHeader{}, fmt.Errorf("mcfb: too short")
 	}
@@ -259,7 +263,7 @@ func ParseMCFB(data []byte) (MCFBHeader, error) {
 	flacSize := int(binary.LittleEndian.Uint32(data[flacSizeOff : flacSizeOff+4]))
 	hdrCRCOff := flacSizeOff + 4
 	wantHdrCRC := binary.LittleEndian.Uint32(data[hdrCRCOff : hdrCRCOff+4])
-	if crc32.ChecksumIEEE(data[0:hdrCRCOff]) != wantHdrCRC {
+	if verify && crc32.ChecksumIEEE(data[0:hdrCRCOff]) != wantHdrCRC {
 		return MCFBHeader{}, fmt.Errorf("mcfb: header CRC mismatch")
 	}
 	rate := binary.LittleEndian.Uint32(data[8:12])
@@ -274,7 +278,7 @@ func ParseMCFB(data []byte) (MCFBHeader, error) {
 	}
 	flacData := data[hdrLen : hdrLen+flacSize]
 	wantBundleCRC := binary.LittleEndian.Uint32(data[total-4 : total])
-	if crc32.ChecksumIEEE(data[0:total-4]) != wantBundleCRC {
+	if verify && crc32.ChecksumIEEE(data[0:total-4]) != wantBundleCRC {
 		return MCFBHeader{}, fmt.Errorf("mcfb: bundle CRC mismatch")
 	}
 	return MCFBHeader{
@@ -288,7 +292,7 @@ func ParseMCFB(data []byte) (MCFBHeader, error) {
 
 // DecodeMCFBInt16Channel decodes one channel from an MCFB blob.
 func DecodeMCFBInt16Channel(mcfb []byte, channelIndex int, sampleStart, sampleEnd int) ([]int16, error) {
-	raw, err := decodeMCFBChannel(mcfb, channelIndex, sampleStart, sampleEnd, 16)
+	raw, err := DecodeMCFBChannel(mcfb, channelIndex, sampleStart, sampleEnd, 16, true)
 	if err != nil {
 		return nil, err
 	}
@@ -297,11 +301,11 @@ func DecodeMCFBInt16Channel(mcfb []byte, channelIndex int, sampleStart, sampleEn
 
 // DecodeMCFBInt24Channel decodes one channel from an MCFB blob.
 func DecodeMCFBInt24Channel(mcfb []byte, channelIndex int, sampleStart, sampleEnd int) ([]int32, error) {
-	return decodeMCFBChannel(mcfb, channelIndex, sampleStart, sampleEnd, 24)
+	return DecodeMCFBChannel(mcfb, channelIndex, sampleStart, sampleEnd, 24, true)
 }
 
-func decodeMCFBChannel(mcfb []byte, channelIndex int, sampleStart, sampleEnd int, bits uint8) ([]int32, error) {
-	hdr, err := ParseMCFB(mcfb)
+func DecodeMCFBChannel(mcfb []byte, channelIndex int, sampleStart, sampleEnd int, bits uint8, verify bool) ([]int32, error) {
+	hdr, err := parseMCFB(mcfb, verify)
 	if err != nil {
 		return nil, err
 	}

@@ -19,6 +19,11 @@ type CandidateMeasurement struct {
 
 // EstimateAudit is a cold-start diagnostic for a single PCM window.
 type EstimateAudit struct {
+	// Keep scalar estimates separate from post-selection dictionary and archive trials.
+	FinalWire             wire.Algo
+	FinalPayload          []byte
+	FinalPlan             wire.Algo
+	FinalEstimate         int
 	Candidates            []CandidateMeasurement
 	Selected              wire.Algo
 	Planning, Competition time.Duration
@@ -60,6 +65,17 @@ func AuditEstimates[T int16 | int32](x []T, rate float64, mode SelectionMode) (E
 		return a, err
 	}
 	a.Selected = winner.plannedAlgo
+	final := winner
+	if mode != SelectionFast {
+		final = considerDiscrete(x, final)
+	}
+	a.FinalPlan, a.FinalEstimate = final.plannedAlgo, final.decisionEstimate
+	switch values := any(x).(type) {
+	case []int16:
+		a.FinalPayload, a.FinalWire = archiveInt16(values, mode, final.payload, final.algo)
+	case []int32:
+		a.FinalPayload, a.FinalWire = refineResidual(values, mode, final.payload, final.algo)
+	}
 	for i, p := range plans {
 		c := &a.Candidates[i]
 		c.Family, c.Estimated = p.algo, p.bytes

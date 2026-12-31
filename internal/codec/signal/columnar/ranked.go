@@ -117,7 +117,12 @@ func RankedIfSmaller[T ~int16 | ~int32](x []T, limit int) []byte {
 
 var errRank = errors.New("invalid ranked PCM dictionary or index")
 
-func decodeRanked(data []byte, n, start, end, sampleBits int) ([]int32, error) {
+// ParseRanked separates the dictionary from its embedded Rice stream.
+func ParseRanked(data []byte, n, sampleBits int) ([]int32, []byte, error) {
+	if len(data) < 2 || data[0] != 1 || data[1] != rankedMode || n < 1 || n > MaxSamples || (sampleBits != 16 && sampleBits != 24) {
+		return nil, nil, errRank
+	}
+	data = data[2:]
 	read := func() uint64 {
 		v, k := binary.Uvarint(data)
 		if k < 1 {
@@ -128,47 +133,62 @@ func decodeRanked(data []byte, n, start, end, sampleBits int) ([]int32, error) {
 	}
 	size, first, gap := read(), read(), read()
 	if size < 2 || size > maxLevels || size > uint64(n) || first > 1<<24-1 || gap == 0 || gap > 65535 {
-		return nil, errRank
+		return nil, nil, errRank
 	}
 	tagBytes := (int(size) - 1 + 3) / 4
 	if len(data) < tagBytes {
-		return nil, errRank
+		return nil, nil, errRank
 	}
 	tags := data[:tagBytes]
 	data = data[tagBytes:]
 	if extra := (size - 1) % 4; extra != 0 && tags[len(tags)-1]>>(2*extra) != 0 {
-		return nil, errRank
+		return nil, nil, errRank
 	}
 	levels := make([]int32, int(size))
 	levels[0] = unmapped(first)
 	if levels[0] < -(1 << (sampleBits - 1)) {
-		return nil, errRank
+		return nil, nil, errRank
 	}
 	for i := 0; i < len(levels)-1; i++ {
 		step := uint64(tags[i/4] >> uint((i%4)*2) & 3)
 		if step == 3 {
 			extra := read()
 			if extra > 65535 {
-				return nil, errRank
+				return nil, nil, errRank
 			}
 			step += extra
 		}
 		v := levels[i] + int32(step+gap)
 		if v >= 1<<(sampleBits-1) || v-levels[0] > 65535 {
-			return nil, errRank
+			return nil, nil, errRank
 		}
 		levels[i+1] = v
 	}
-	ranks, err := rice.DecodePredictiveRiceInt32Range(data, n, start, end)
-	if err != nil {
-		return nil, err
-	}
-	out := make([]int32, len(ranks))
+	return levels, data, nil
+}
+
+// IsRanked identifies the ordered dictionary representation.
+func IsRanked(data []byte) bool { return len(data) >= 2 && data[0] == 1 && data[1] == rankedMode }
+
+// ExpandRanks reuses the caller-owned range buffer.
+func ExpandRanks[T int16 | int32](levels []int32, ranks []T) ([]T, error) {
 	for i, r := range ranks {
 		if r < 0 || int(r) >= len(levels) {
 			return nil, errRank
 		}
-		out[i] = levels[r]
+		ranks[i] = T(levels[r])
 	}
-	return out, nil
+	return ranks, nil
+}
+
+func decodeRanked[T int16 | int32](data []byte, n, start, end, bits int) ([]T, error) {
+	levels, payload, err := ParseRanked(data, n, bits)
+	if err != nil {
+		return nil, err
+	}
+	ranks, err := rice.DecodeRangeInto[T](nil, payload, n, start, end)
+	if err != nil {
+		return nil, err
+	}
+	return ExpandRanks(levels, ranks)
 }

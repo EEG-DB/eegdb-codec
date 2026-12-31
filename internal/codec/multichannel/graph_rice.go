@@ -419,6 +419,10 @@ func frameSlice[T any](buf []T, n int) []T {
 }
 
 func parseGraphRiceFrame(data []byte, buf GraphRiceHeader) (GraphRiceHeader, error) {
+	return parseGraphFrame(data, buf, true)
+}
+
+func parseGraphFrame(data []byte, buf GraphRiceHeader, verify bool) (GraphRiceHeader, error) {
 	if len(data) < grrbHeaderFixedSize+4 {
 		return GraphRiceHeader{}, fmt.Errorf("grrb: too short")
 	}
@@ -440,7 +444,7 @@ func parseGraphRiceFrame(data []byte, buf GraphRiceHeader) (GraphRiceHeader, err
 		return GraphRiceHeader{}, fmt.Errorf("grrb: truncated header")
 	}
 	wantHdrCRC := binary.LittleEndian.Uint32(data[hdrCRCOff:hdrSize])
-	if crc32.ChecksumIEEE(data[:hdrCRCOff]) != wantHdrCRC {
+	if verify && crc32.ChecksumIEEE(data[:hdrCRCOff]) != wantHdrCRC {
 		return GraphRiceHeader{}, fmt.Errorf("grrb: header CRC mismatch")
 	}
 
@@ -498,7 +502,7 @@ func parseGraphRiceFrame(data []byte, buf GraphRiceHeader) (GraphRiceHeader, err
 		return GraphRiceHeader{}, fmt.Errorf("grrb: missing joint prediction")
 	}
 	wantBundleCRC := binary.LittleEndian.Uint32(data[len(data)-4:])
-	if crc32.ChecksumIEEE(data[:len(data)-4]) != wantBundleCRC {
+	if verify && crc32.ChecksumIEEE(data[:len(data)-4]) != wantBundleCRC {
 		return GraphRiceHeader{}, fmt.Errorf("grrb: bundle CRC mismatch")
 	}
 	return GraphRiceHeader{
@@ -531,17 +535,17 @@ func DecodeGraphRiceInt24Channel(bundle []byte, channelIndex int, sampleStart, s
 }
 
 func DecodeGraphRiceInt16Channels(bundle []byte, indices []int, start, end int) ([][]int16, error) {
-	return decodeGraphChannels[int16](bundle, indices, start, end)
+	return DecodeGraphChannels[int16](bundle, indices, start, end, true)
 }
 
 func DecodeGraphRiceInt24Channels(bundle []byte, indices []int, start, end int) ([][]int32, error) {
-	return decodeGraphChannels[int32](bundle, indices, start, end)
+	return DecodeGraphChannels[int32](bundle, indices, start, end, true)
 }
 
 // Parents always precede children, but each frame may use a different graph.
 // Mark only the requested ancestry and reconstruct it in topological order.
-func decodeGraphFrame[T int16 | int32](scratch *graphScratch, frame []byte, count int, indices []int, lo, hi int, out [][]T, total int) error {
-	h, err := parseGraphRiceFrame(frame, scratch.header)
+func decodeGraphFrame[T int16 | int32](scratch *graphScratch, frame []byte, count int, indices []int, lo, hi int, out [][]T, total int, verify bool) error {
+	h, err := parseGraphFrame(frame, scratch.header, verify)
 	if err != nil {
 		return err
 	}
@@ -606,14 +610,14 @@ func decodeGraphFrame[T int16 | int32](scratch *graphScratch, frame []byte, coun
 	return nil
 }
 
-func decodeGraphChannels[T int16 | int32](bundle []byte, indices []int, sampleStart, sampleEnd int) ([][]T, error) {
+func DecodeGraphChannels[T int16 | int32](bundle []byte, indices []int, sampleStart, sampleEnd int, verify bool) ([][]T, error) {
 	if len(bundle) < 4 || string(bundle[:4]) != graphRiceFramedMagic {
 		return nil, fmt.Errorf("graph rice: only GRF2 top-level bundles are supported")
 	}
 	if len(bundle) < graphRiceFramedHeader+4 {
 		return nil, fmt.Errorf("grf2: invalid payload")
 	}
-	if crc32.ChecksumIEEE(bundle[:len(bundle)-4]) != binary.LittleEndian.Uint32(bundle[len(bundle)-4:]) {
+	if verify && crc32.ChecksumIEEE(bundle[:len(bundle)-4]) != binary.LittleEndian.Uint32(bundle[len(bundle)-4:]) {
 		return nil, fmt.Errorf("grf2: crc mismatch")
 	}
 	if err := checkDepth[T](bundle[4]); err != nil {
@@ -647,7 +651,7 @@ func decodeGraphChannels[T int16 | int32](bundle []byte, indices []int, sampleSt
 			if sampleEnd < frameEnd {
 				hi = sampleEnd - position
 			}
-			if err := decodeGraphFrame(scratch, bundle[offset:offset+size], count, indices, lo, hi, out, sampleEnd-sampleStart); err != nil {
+			if err := decodeGraphFrame(scratch, bundle[offset:offset+size], count, indices, lo, hi, out, sampleEnd-sampleStart, verify); err != nil {
 				return nil, err
 			}
 		}

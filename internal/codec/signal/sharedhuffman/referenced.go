@@ -108,8 +108,9 @@ func (m *ReusableModel) EncodeReferenced(samples []int32, frameSamples int, mode
 	return binary.LittleEndian.AppendUint32(out, crc32.ChecksumIEEE(out)), nil
 }
 
-func ReferencedModelID(payload []byte) (uint32, error) {
-	if len(payload) < headerSize+4 || string(payload[:4]) != "SHR1" || crc32.ChecksumIEEE(payload[:len(payload)-4]) != binary.LittleEndian.Uint32(payload[len(payload)-4:]) {
+func ReferencedModelID(payload []byte) (uint32, error) { return ModelID(payload, true) }
+func ModelID(payload []byte, verify bool) (uint32, error) {
+	if len(payload) < headerSize+4 || string(payload[:4]) != "SHR1" || verify && crc32.ChecksumIEEE(payload[:len(payload)-4]) != binary.LittleEndian.Uint32(payload[len(payload)-4:]) {
 		return 0, fmt.Errorf("invalid SHR1 payload")
 	}
 	id := binary.LittleEndian.Uint32(payload[20:24])
@@ -131,7 +132,10 @@ func OpenReferenced(payload []byte, bits, numSamples int, modelBytes []byte, mod
 // OpenReferencedWithModel validates the original SHR1 directory in place.
 // The caller must keep payload immutable for the decoder's lifetime.
 func OpenReferencedWithModel(payload []byte, bits, numSamples int, model *ReusableModel, modelID uint32) (*Decoder, error) {
-	id, err := ReferencedModelID(payload)
+	return OpenModelPayload(payload, bits, numSamples, model, modelID, true)
+}
+func OpenModelPayload(payload []byte, bits, numSamples int, model *ReusableModel, modelID uint32, verify bool) (*Decoder, error) {
+	id, err := ModelID(payload, verify)
 	if err != nil || id != modelID || model == nil || model.bits != bits || int(payload[4]) != bits || payload[5] != 0 || payload[6] != 0 || payload[7] != 0 || numSamples < 1 || numSamples > MaxSamples || len(payload) > maxPayloadBytes || uint64(binary.LittleEndian.Uint32(payload[8:12])) != uint64(numSamples) {
 		return nil, fmt.Errorf("SHR1 model or shape mismatch")
 	}

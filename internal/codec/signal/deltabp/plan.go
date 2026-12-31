@@ -4,6 +4,7 @@ import (
 	"encoding/binary"
 	"fmt"
 	"math"
+	"math/bits"
 
 	"github.com/EEG-DB/eegdb-codec/internal/codec/block"
 	"github.com/EEG-DB/eegdb-codec/internal/codec/segment"
@@ -11,6 +12,7 @@ import (
 
 // Bounds planner work per tile, independent of recording length.
 const maxLookback = 32
+const planningStride = 16
 
 // One entry per candidate boundary. Backtracking needs only the length
 // of the winning edge and its exact packing parameters.
@@ -65,7 +67,7 @@ func (p Plan[T]) Encode() ([]byte, error) {
 // Analyze prices segment headers, bit widths, and byte padding. The
 // search always includes the full chunk, even when it spans many tiles.
 func Analyze[T int16 | int32](x []T, plan *Plan[T]) int {
-	return analyze(x, 16, maxLookback, plan)
+	return analyze(x, planningStride, maxLookback, plan)
 }
 
 func (p Plan[T]) Segmented() bool {
@@ -124,6 +126,16 @@ func analyze[T int16 | int32](x []T, stride, depth int, plan *Plan[T]) int {
 		end := p.boundary(i)
 		start := p.boundary(i - 1)
 		z, r := deltaStats(x[start:end])
+		// A preceding tile always includes its right-hand bridge when
+		// merged. Store it once instead of rereading samples on each edge.
+		var bridge, rawBridge uint64
+		if i > 1 {
+			diff := int64(x[start]) - int64(x[start-1])
+			bridge, rawBridge = uint64(diff<<1^diff>>63), uint64(diff)
+			prev := &history[(i-2)%len(history)]
+			prev.zigzag |= bridge
+			prev.raw |= rawBridge
+		}
 		history[(i-1)%len(history)] = stats{z, r, start}
 		best := math.MaxInt
 		var winner edge
@@ -131,7 +143,12 @@ func analyze[T int16 | int32](x []T, stride, depth int, plan *Plan[T]) int {
 		var nextCost int
 		consider := func(span stats, count, base int) {
 			n := end - span.start
-			layout := layoutFromStats(n, span.zigzag, span.raw)
+			// An odd delta rules out a common shift. This is the usual
+			// case for the many overlapping edges of an integer waveform.
+			layout := deltaLayout{width: byte(bits.Len64(span.zigzag))}
+			if span.raw != 0 && span.raw&1 == 0 {
+				layout = layoutFromStats(n, span.zigzag, span.raw)
+			}
 			size := layout.size(n, p.header)
 			if count != i || i != tiles {
 				size += 4 + base
@@ -143,27 +160,19 @@ func analyze[T int16 | int32](x []T, stride, depth int, plan *Plan[T]) int {
 			}
 		}
 		if allowLong {
-			whole.zigzag |= z
-			whole.raw |= r
-			if start > 0 {
-				diff := int64(x[start]) - int64(x[start-1])
-				zBridge := uint64(diff<<1 ^ diff>>63)
-				whole.zigzag |= zBridge
-				whole.raw |= uint64(diff)
-				if runTiles >= depth {
-					run.zigzag |= z | zBridge
-					run.raw |= r | uint64(diff)
-					consider(run, runTiles+1, runCost)
-				}
+			whole.zigzag |= z | bridge
+			whole.raw |= r | rawBridge
+			if runTiles >= depth {
+				run.zigzag |= z | bridge
+				run.raw |= r | rawBridge
+				consider(run, runTiles+1, runCost)
 			}
 		}
 		for j := i - 1; j >= max(0, i-depth); j-- {
 			if j < i-1 {
-				// Merging two tiles restores the delta across their shared edge.
-				diff := int64(x[start]) - int64(x[start-1])
 				h := history[j%len(history)]
-				z |= h.zigzag | uint64(diff<<1^diff>>63)
-				r |= h.raw | uint64(diff)
+				z |= h.zigzag
+				r |= h.raw
 				start = h.start
 			}
 			consider(stats{z, r, start}, i-j, cost[j%len(cost)])

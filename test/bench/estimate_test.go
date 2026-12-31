@@ -184,7 +184,7 @@ func compareCold[T int16 | int32](t *testing.T, x []T, rate float64, winner code
 		t.Fatalf("public estimate differs from candidate ranking: %s/%d vs %s/%d", family, size, best.Family, best.Estimated)
 	}
 	for _, c := range a.Candidates {
-		if c.Family == a.Selected && a.Selected == winner.PlannedAlgo && c.Wire == winner.Algo && c.Estimated == winner.EstimatedBytes && bytes.Equal(c.Payload, winner.Payload) {
+		if c.Family == a.Selected && a.FinalPlan == winner.PlannedAlgo && a.FinalWire == winner.Algo && a.FinalEstimate == winner.EstimatedBytes && bytes.Equal(a.FinalPayload, winner.Payload) {
 			return
 		}
 	}

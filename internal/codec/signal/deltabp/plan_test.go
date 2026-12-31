@@ -208,3 +208,25 @@ func TestExtendLongRunsAroundBurst(t *testing.T) {
 		require.Equal(t, x[8187:8301], got)
 	}
 }
+
+func TestBudgetedDeltaPreservesWinner(t *testing.T) {
+	for _, n := range []int{257, 511, 512, 1025, 9601} {
+		for shift := range 9 {
+			values := make([]int32, n)
+			for i := range values {
+				values[i] = int32(i*i%197-98) << shift
+			}
+			payload, err := Encode(values)
+			require.NoError(t, err)
+			for _, budget := range []int{len(payload), len(payload) + 1, math.MaxInt} {
+				candidate, err := EncodeIfSmaller(values, budget)
+				require.NoError(t, err)
+				if budget == len(payload) {
+					require.Nil(t, candidate)
+				} else {
+					require.Equal(t, payload, candidate)
+				}
+			}
+		}
+	}
+}

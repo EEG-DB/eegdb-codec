@@ -7,6 +7,7 @@ import (
 	"github.com/EEG-DB/eegdb-codec/internal/codec/block"
 	"github.com/EEG-DB/eegdb-codec/internal/codec/format/flac"
 	"github.com/EEG-DB/eegdb-codec/internal/codec/segment"
+	"github.com/EEG-DB/eegdb-codec/internal/codec/signal/columnar"
 	"github.com/EEG-DB/eegdb-codec/internal/codec/signal/deltabp"
 	"github.com/EEG-DB/eegdb-codec/internal/codec/signal/raw"
 	"github.com/EEG-DB/eegdb-codec/pkg/wire"
@@ -19,6 +20,7 @@ const balancedMaxChunkAuditInterval = 64
 const maxBundleAuditInterval = 64
 
 type adaptiveChoice struct {
+	ranked             rankedHistory
 	algo               wire.Algo
 	profile            SignalProfile
 	uses               uint32
@@ -112,6 +114,45 @@ func (s *AdaptiveSelector) observeChunk(key chunkChoiceKey, profile SignalProfil
 	s.chunks[key] = choice
 }
 
+// Keep the expensive scalar plan for periodic comparisons. Only bypass
+// that work after two decisive wins on the same stable stream. A change
+// in the measured rank cost or the input profile forces a new comparison.
+type rankedHistory struct {
+	wins, skipped   uint8
+	bytes, baseline int
+}
+
+func (s *AdaptiveSelector) observeRanked(key chunkChoiceKey, previous rankedHistory, base int, payload []byte, algo wire.Algo) {
+	if s.mode == SelectionFast {
+		return
+	}
+	choice := s.chunks[key]
+	choice.ranked = rankedHistory{}
+	if algo == wire.AlgoColumnar && columnar.IsRanked(payload) && len(payload) <= base-base/4 {
+		choice.ranked = rankedHistory{wins: min(2, previous.wins+1), bytes: len(payload), baseline: base}
+	}
+	s.chunks[key] = choice
+}
+
+func tryRanked[T int16 | int32](s *AdaptiveSelector, key chunkChoiceKey, choice adaptiveChoice, profile SignalProfile, x []T) (AdaptiveEncoding, bool) {
+	h := choice.ranked
+	if h.wins < 2 || h.skipped >= 7 {
+		return AdaptiveEncoding{}, false
+	}
+	limit := min(h.bytes+h.bytes/8, h.baseline-h.baseline/8)
+	payload := columnar.RankedIfSmaller(x, limit+1)
+	if payload == nil || len(payload) < h.bytes-h.bytes/8 {
+		return AdaptiveEncoding{}, false
+	}
+	s.clock++
+	choice.lastUse = s.clock
+	choice.uses++
+	choice.ranked.skipped++
+	s.chunks[key] = choice
+	profile.archiveSavings = h.baseline - len(payload)
+	return AdaptiveEncoding{Payload: payload, Algo: wire.AlgoColumnar, PlannedAlgo: wire.AlgoColumnar, Profile: profile, Reused: true}, true
+}
+
 // EncodeInt16 selects, encodes, and records a winner as one operation.
 func (s *AdaptiveSelector) EncodeInt16(streamKey uint64, samples []int16, sampleRate float64) (AdaptiveEncoding, error) {
 	key := chunkKey(streamKey, wire.DataTypeADC_RAW_INT16, len(samples), sampleRate)
@@ -119,6 +160,9 @@ func (s *AdaptiveSelector) EncodeInt16(streamKey uint64, samples []int16, sample
 	profile := profileValuesForMode(samples, segmentSamples, 2, s.mode)
 	choice, reuse := s.preferredChunk(key, profile)
 	if reuse {
+		if ranked, ok := tryRanked(s, key, choice, profile, samples); ok {
+			return ranked, nil
+		}
 		payload, algo, encodingPlan, err := encodeInt16PreferredWithPlan(samples, choice.algo, sampleRate, choice.encodingPlan)
 		if err == nil {
 			payload, algo = enforceInt16Baselines(samples, payload, algo)
@@ -127,6 +171,7 @@ func (s *AdaptiveSelector) EncodeInt16(streamKey uint64, samples []int16, sample
 			before := len(payload)
 			payload, algo = archiveInt16(samples, s.mode, payload, algo)
 			profile.archiveSavings = before - len(payload)
+			s.observeRanked(key, choice.ranked, before, payload, algo)
 			return AdaptiveEncoding{Payload: payload, Algo: algo, Reused: reused, Profile: profile, PlannedAlgo: choice.algo}, nil
 		}
 	}
@@ -138,6 +183,7 @@ func (s *AdaptiveSelector) EncodeInt16(streamKey uint64, samples []int16, sample
 	s.observeChunk(key, profile, result.algo, result.plannedAlgo, reused, result.winnerBytes, result.winnerEstimate, result.runnerUpBytes, result.encodingPlan)
 	result.payload, result.algo = archiveInt16(samples, s.mode, result.payload, result.algo)
 	profile.archiveSavings = result.winnerBytes - len(result.payload)
+	s.observeRanked(key, choice.ranked, result.winnerBytes, result.payload, result.algo)
 	return AdaptiveEncoding{Payload: result.payload, Algo: result.algo, Reused: reused, Profile: profile, Explored: true, PlannedAlgo: result.plannedAlgo, EstimatedBytes: result.decisionEstimate, RunnerUpBytes: result.runnerUpBytes}, nil
 }
 
@@ -148,12 +194,17 @@ func (s *AdaptiveSelector) EncodeInt32(streamKey uint64, samples []int32, sample
 	profile := profileValuesForMode(samples, segmentSamples, 3, s.mode)
 	choice, reuse := s.preferredChunk(key, profile)
 	if reuse {
+		if ranked, ok := tryRanked(s, key, choice, profile, samples); ok {
+			return ranked, nil
+		}
 		payload, algo, encodingPlan, err := encodeInt32PreferredWithPlan(samples, choice.algo, sampleRate, choice.encodingPlan)
 		if err == nil {
 			payload, algo = enforceInt32Baselines(samples, payload, algo)
 			reused := algo == choice.algo
 			s.observeChunk(key, profile, algo, choice.algo, reused, len(payload), 0, choice.lastReferenceBytes, encodingPlan)
+			before := len(payload)
 			payload, algo = refineResidual(samples, s.mode, payload, algo)
+			s.observeRanked(key, choice.ranked, before, payload, algo)
 			return AdaptiveEncoding{Payload: payload, Algo: algo, Reused: reused, Profile: profile, PlannedAlgo: choice.algo}, nil
 		}
 	}
@@ -164,6 +215,7 @@ func (s *AdaptiveSelector) EncodeInt32(streamKey uint64, samples []int32, sample
 	reused := reuse && result.algo == choice.algo
 	s.observeChunk(key, profile, result.algo, result.plannedAlgo, reused, result.winnerBytes, result.winnerEstimate, result.runnerUpBytes, result.encodingPlan)
 	result.payload, result.algo = refineResidual(samples, s.mode, result.payload, result.algo)
+	s.observeRanked(key, choice.ranked, result.winnerBytes, result.payload, result.algo)
 	return AdaptiveEncoding{Payload: result.payload, Algo: result.algo, Reused: reused, Profile: profile, Explored: true, PlannedAlgo: result.plannedAlgo, EstimatedBytes: result.decisionEstimate, RunnerUpBytes: result.runnerUpBytes}, nil
 }
 

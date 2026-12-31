@@ -3,6 +3,7 @@ package deltabp
 import (
 	"encoding/binary"
 	"fmt"
+	"math/bits"
 
 	"github.com/EEG-DB/eegdb-codec/internal/codec/segment"
 )
@@ -18,6 +19,24 @@ func Encode[T int16 | int32](samples []T) ([]byte, error) {
 
 // EncodeIfSmaller skips packing if the plan cannot beat a positive budget.
 func EncodeIfSmaller[T int16 | int32](samples []T, maxBytes int) ([]byte, error) {
+	// All candidate cuts lie on tile boundaries. Within each tile the
+	// deltas must be stored even if we drop every bridge, header and pad bit.
+	// This conservative lower bound rejects losing cache-hit challengers
+	// before allocating a path or running dynamic programming.
+	if maxBytes > 0 && maxBytes <= len(samples)*5 && len(samples) >= 256 {
+		budget := uint64(maxBytes) * 8
+		var lower uint64
+		for i := 0; i < len(samples); i += planningStride {
+			tile := samples[i:min(i+planningStride, len(samples))]
+			z, r := deltaStats(tile)
+			if r != 0 {
+				lower += uint64(len(tile)-1) * uint64(bits.Len64(z)-bits.TrailingZeros64(r))
+				if lower >= budget {
+					return nil, nil
+				}
+			}
+		}
+	}
 	var p Plan[T]
 	if size := Analyze(samples, &p); maxBytes > 0 && size >= maxBytes {
 		return nil, nil

@@ -121,6 +121,10 @@ func encodeMCRice[T int16 | int32](channels [][]T, channelIDs []uint16, bits uin
 
 // ParseMCRice parses and validates a multi-channel Rice bundle.
 func ParseMCRice(data []byte) (MCRiceHeader, error) {
+	return parseMCRice(data, true)
+}
+
+func parseMCRice(data []byte, verify bool) (MCRiceHeader, error) {
 	if len(data) < mcrbHeaderFixedSize+4 {
 		return MCRiceHeader{}, fmt.Errorf("mcrb: too short")
 	}
@@ -141,7 +145,7 @@ func ParseMCRice(data []byte) (MCRiceHeader, error) {
 		return MCRiceHeader{}, fmt.Errorf("mcrb: truncated header")
 	}
 	wantHdrCRC := binary.LittleEndian.Uint32(data[hdrCRCOff:hdrSize])
-	if crc32.ChecksumIEEE(data[:hdrCRCOff]) != wantHdrCRC {
+	if verify && crc32.ChecksumIEEE(data[:hdrCRCOff]) != wantHdrCRC {
 		return MCRiceHeader{}, fmt.Errorf("mcrb: header CRC mismatch")
 	}
 
@@ -158,7 +162,7 @@ func ParseMCRice(data []byte) (MCRiceHeader, error) {
 		payloads[i] = data[payloadOff : payloadOff+payloadSize]
 	}
 	wantBundleCRC := binary.LittleEndian.Uint32(data[len(data)-4:])
-	if crc32.ChecksumIEEE(data[:len(data)-4]) != wantBundleCRC {
+	if verify && crc32.ChecksumIEEE(data[:len(data)-4]) != wantBundleCRC {
 		return MCRiceHeader{}, fmt.Errorf("mcrb: bundle CRC mismatch")
 	}
 	return MCRiceHeader{
@@ -187,15 +191,15 @@ func DecodeMCRiceInt24Channel(bundle []byte, channelIndex, start, end int) ([]in
 }
 
 func DecodeMCRiceInt16Channels(bundle []byte, indices []int, start, end int) ([][]int16, error) {
-	return decodeMCRiceChannels[int16](bundle, indices, start, end)
+	return DecodeMCRiceChannels[int16](bundle, indices, start, end, true)
 }
 
 func DecodeMCRiceInt24Channels(bundle []byte, indices []int, start, end int) ([][]int32, error) {
-	return decodeMCRiceChannels[int32](bundle, indices, start, end)
+	return DecodeMCRiceChannels[int32](bundle, indices, start, end, true)
 }
 
-func decodeMCRiceChannels[T int16 | int32](bundle []byte, indices []int, sampleStart, sampleEnd int) ([][]T, error) {
-	hdr, err := ParseMCRice(bundle)
+func DecodeMCRiceChannels[T int16 | int32](bundle []byte, indices []int, sampleStart, sampleEnd int, verify bool) ([][]T, error) {
+	hdr, err := parseMCRice(bundle, verify)
 	if err != nil {
 		return nil, err
 	}

@@ -4,6 +4,7 @@ import (
 	"testing"
 
 	"github.com/EEG-DB/eegdb-codec/internal/codec/block"
+	"github.com/EEG-DB/eegdb-codec/internal/codec/signal/columnar"
 	"github.com/EEG-DB/eegdb-codec/pkg/wire"
 	"github.com/stretchr/testify/require"
 )
@@ -294,4 +295,33 @@ func TestJointSelectionMatchesSplitCacheAndExploration(t *testing.T) {
 		require.Equal(t, want, got)
 		require.Equal(t, old.bundles, next.bundles)
 	}
+}
+
+func TestRankedHistoryRechecksAndRejectsDrift(t *testing.T) {
+	x := make([]int16, 4096)
+	for i := range x {
+		x[i] = int16((i*i%61 - 30) * 101)
+	}
+	s := NewAdaptiveSelector(block.BlockCodecBalanced)
+	key := chunkKey(4, wire.DataTypeADC_RAW_INT16, len(x), 256)
+	p := profileValues(x, 256)
+	encoded := columnar.RankedIfSmaller(x, len(x)*2)
+	require.NotEmpty(t, encoded)
+	s.chunks[key] = adaptiveChoice{profile: p, algo: wire.AlgoPredictiveRice}
+	for i := range 2 {
+		s.observeRanked(key, s.chunks[key].ranked, 2*len(encoded), encoded, wire.AlgoColumnar)
+		require.Equal(t, uint8(i+1), s.chunks[key].ranked.wins)
+	}
+	for range 7 {
+		got, ok := tryRanked(s, key, s.chunks[key], p, x)
+		require.True(t, ok)
+		require.Equal(t, encoded, got.Payload)
+	}
+	_, ok := tryRanked(s, key, s.chunks[key], p, x)
+	require.False(t, ok)
+	s.observeRanked(key, s.chunks[key].ranked, 2*len(encoded), encoded, wire.AlgoColumnar)
+	_, ok = tryRanked(s, key, s.chunks[key], p, make([]int16, len(x)))
+	require.False(t, ok)
+	s.observeRanked(key, rankedHistory{}, len(encoded), encoded, wire.AlgoDeltaBitPack)
+	require.Zero(t, s.chunks[key].ranked)
 }

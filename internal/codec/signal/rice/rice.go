@@ -140,6 +140,11 @@ func (analyzer *riceAnalyzer) prepareLimited(samples []int32, maxK uint8, maxByt
 	partSize := choosePredictiveRicePartitionSize(samples)
 	plan := analyzer.analyzeLimited(samples, maxK, partSize, 0, maxBytes)
 	if partSize != predictiveRicePartitionStable && len(samples) > partSize {
+		// A tie retains the first layout. Bound the second search by its
+		// actual size, even if the caller supplied no upper bound.
+		if plan.size > 0 {
+			maxBytes = plan.size
+		}
 		stable := analyzer.analyzeLimited(samples, maxK, predictiveRicePartitionStable, 1, maxBytes)
 		if stable.size > 0 && (plan.size == 0 || stable.size < plan.size) {
 			plan = stable
@@ -590,45 +595,70 @@ func decodePredictiveRice[T int16 | int32](dst []T, payload []byte, numSamples, 
 	if numSamples == 0 {
 		return nil, nil
 	}
+	partSize, parts, err := partitionHeader(payload, numSamples)
+	if err != nil {
+		return nil, err
+	}
+	return decodePartitions(dst, payload, numSamples, start, end, partSize, 0, parts, riceHeaderSize)
+}
+
+func partitionHeader(payload []byte, numSamples int) (int, int, error) {
 	if len(payload) < riceHeaderSize || string(payload[:4]) != predictiveRiceMagic {
-		return nil, fmt.Errorf("invalid predictive rice payload")
+		return 0, 0, fmt.Errorf("invalid predictive rice payload")
 	}
 	if payload[4] != predictiveRiceVersion {
-		return nil, fmt.Errorf("unsupported predictive rice version: %d", payload[4])
+		return 0, 0, fmt.Errorf("unsupported predictive rice version: %d", payload[4])
 	}
 
 	partSize := int(binary.LittleEndian.Uint16(payload[5:7]))
 	parts := int(binary.LittleEndian.Uint16(payload[7:9]))
 	if partSize <= 0 || parts <= 0 || numSamples <= 0 || parts != (numSamples-1)/partSize+1 {
-		return nil, fmt.Errorf("invalid adaptive predictive rice header")
+		return 0, 0, fmt.Errorf("invalid adaptive predictive rice header")
 	}
+	if parts > (len(payload)-riceHeaderSize)/3 {
+		return 0, 0, fmt.Errorf("truncated Rice directory")
+	}
+	return partSize, parts, nil
+}
+
+func partitionAt(payload []byte, off, p int) (int, int, int32, byte, byte, error) {
+	if off >= len(payload) {
+		return 0, 0, 0, 0, 0, fmt.Errorf("adaptive predictive rice partition header truncated")
+	}
+
+	predictor, k := payload[off]&3, payload[off]>>2
+	off++
+	mappedFirst, used := binary.Uvarint(payload[off:])
+	if used <= 0 || mappedFirst > uint64(^uint32(0)) {
+		return 0, 0, 0, 0, 0, fmt.Errorf("invalid Rice first value")
+	}
+	off += used
+	first := int32(zigZagDecode64(mappedFirst))
+	encodedBytes, used := binary.Uvarint(payload[off:])
+	if used <= 0 {
+		return 0, 0, 0, 0, 0, fmt.Errorf("invalid Rice payload length")
+	}
+	off += used
+	if (k > 31 && k != sparseK) || encodedBytes > uint64(len(payload)-off) {
+		return 0, 0, 0, 0, 0, fmt.Errorf("invalid adaptive predictive rice partition %d", p)
+	}
+	byteLen := int(encodedBytes)
+	return off, byteLen, first, predictor, k, nil
+}
+
+func decodePartitions[T int16 | int32](dst []T, payload []byte, numSamples, start, end, partSize, begin, parts, off int) ([]T, error) {
 	out := dst[:0]
 	if cap(out) < end-start || out == nil {
 		out = make([]T, 0, end-start)
 	}
-	sample, off := 0, riceHeaderSize
-	for p := 0; p < parts; p++ {
-		if off >= len(payload) {
-			return nil, fmt.Errorf("adaptive predictive rice partition header truncated")
-		}
+	sample := begin * partSize
+	for p := begin; p < parts; p++ {
 		count := min(partSize, numSamples-sample)
-		predictor, k := payload[off]&3, payload[off]>>2
-		off++
-		mappedFirst, used := binary.Uvarint(payload[off:])
-		if used <= 0 || mappedFirst > uint64(^uint32(0)) {
-			return nil, fmt.Errorf("invalid Rice first value")
+		pos, byteLen, first, predictor, k, err := partitionAt(payload, off, p)
+		if err != nil {
+			return nil, err
 		}
-		off += used
-		first := int32(zigZagDecode64(mappedFirst))
-		encodedBytes, used := binary.Uvarint(payload[off:])
-		if used <= 0 {
-			return nil, fmt.Errorf("invalid Rice payload length")
-		}
-		off += used
-		if (k > 31 && k != sparseK) || encodedBytes > uint64(len(payload)-off) {
-			return nil, fmt.Errorf("invalid adaptive predictive rice partition %d", p)
-		}
-		byteLen := int(encodedBytes)
+		off = pos
 		partEnd := sample + count
 		if partEnd > numSamples {
 			return nil, fmt.Errorf("adaptive predictive rice has too many samples")
@@ -686,7 +716,7 @@ func decodePredictiveRice[T int16 | int32](dst []T, payload []byte, numSamples, 
 		off += byteLen
 		sample = partEnd
 	}
-	if sample != numSamples || len(out) != end-start || off != len(payload) {
+	if sample < end || len(out) != end-start || off != len(payload) {
 		return nil, fmt.Errorf("adaptive predictive rice sample count mismatch")
 	}
 	return out, nil

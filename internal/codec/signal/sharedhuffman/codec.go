@@ -241,6 +241,9 @@ func baseline(samples []int32, bits int) ([]byte, wire.Algo, error) {
 // Open validates lengths, bounds, checksum, alphabet and the entire directory
 // before any output allocation. It does not decode unrelated frames.
 func Open(payload []byte, bits, numSamples int) (*Decoder, error) {
+	return OpenPayload(payload, bits, numSamples, true)
+}
+func OpenPayload(payload []byte, bits, numSamples int, verify bool) (*Decoder, error) {
 	if len(payload) < headerSize+4 || len(payload) > maxPayloadBytes || string(payload[:4]) != "SHF1" || (bits != 16 && bits != 24) || int(payload[4]) != bits || payload[5] != 0 || payload[6] != 0 || payload[7] != 0 {
 		return nil, fmt.Errorf("invalid SHF1 header")
 	}
@@ -261,7 +264,7 @@ func Open(payload []byte, bits, numSamples int) (*Decoder, error) {
 	if dataStart > len(payload)-4 {
 		return nil, fmt.Errorf("truncated SHF1 directory")
 	}
-	if crc32.ChecksumIEEE(payload[:len(payload)-4]) != binary.LittleEndian.Uint32(payload[len(payload)-4:]) {
+	if verify && crc32.ChecksumIEEE(payload[:len(payload)-4]) != binary.LittleEndian.Uint32(payload[len(payload)-4:]) {
 		return nil, fmt.Errorf("SHF1 checksum mismatch")
 	}
 	m, err := parseModel(payload[headerSize:headerSize+treeBytes], bits)

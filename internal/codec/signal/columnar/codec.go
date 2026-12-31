@@ -220,6 +220,9 @@ func shuffle[T ~int16 | ~int32](samples []T, sampleBits int, planes bool) []byte
 }
 
 func Decode16(data []byte, n, start, end int) ([]int16, error) {
+	if IsRanked(data) {
+		return decodeRanked[int16](data, n, start, end, 16)
+	}
 	values, err := Decode(data, n, start, end, 16)
 	if err != nil {
 		return nil, err
@@ -239,7 +242,7 @@ func Decode(data []byte, n, start, end, sampleBits int) ([]int32, error) {
 	}
 	mode := data[1]
 	if mode == rankedMode {
-		return decodeRanked(data[2:], n, start, end, sampleBits)
+		return decodeRanked[int32](data, n, start, end, sampleBits)
 	}
 	offset := 2
 	out := make([]int32, end-start)
